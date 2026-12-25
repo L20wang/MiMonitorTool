@@ -54,7 +54,7 @@ jar cf "$work/classes.jar" -C "$work/classes" .
 "$tools/zipalign" -f 4 "$work/unsigned.apk" "$work/aligned.apk"
 
 keystore="${ANDROID_KEYSTORE_PATH:-.keystore/gprocontrol.jks}"
-ks_alias="${ANDROID_KEY_ALIAS:-gprocontrol}"
+ks_alias="${ANDROID_KEY_ALIAS:-}"
 ks_pass="${ANDROID_KEYSTORE_PASS:-android}"
 key_pass="${ANDROID_KEY_PASS:-$ks_pass}"
 if [[ ! -f "$keystore" ]]; then
@@ -62,14 +62,23 @@ if [[ ! -f "$keystore" ]]; then
         echo "Keystore not found: $keystore" >&2
         exit 1
     fi
+    ks_alias="${ks_alias:-gprocontrol}"
     keytool -genkeypair -storetype JKS -keystore "$work/gprocontrol.jks" \
         -storepass "$ks_pass" -keypass "$key_pass" -alias "$ks_alias" \
         -dname 'CN=GProControl BLE' -keyalg RSA -keysize 2048 -validity 10000
     ln "$work/gprocontrol.jks" "$keystore" 2>/dev/null || [[ -f "$keystore" ]]
 fi
 
-"$tools/apksigner" sign --ks "$keystore" --ks-key-alias "$ks_alias" \
-    --ks-pass "pass:$ks_pass" --key-pass "pass:$key_pass" --out "$work/GProControlBLE.apk" "$work/aligned.apk"
+if [[ -z "$ks_alias" ]]; then
+    ks_alias="$(LC_ALL=C keytool -list -keystore "$keystore" -storepass "$ks_pass" 2>/dev/null \
+        | awk -F',' '/PrivateKeyEntry/ {gsub(/^[ \t]+|[ \t]+$/, "", $1); print $1; exit}')"
+fi
+
+sign_args=(--ks "$keystore" --ks-pass "pass:$ks_pass" --key-pass "pass:$key_pass")
+if [[ -n "$ks_alias" ]]; then
+    sign_args+=(--ks-key-alias "$ks_alias")
+fi
+"$tools/apksigner" sign "${sign_args[@]}" --out "$work/GProControlBLE.apk" "$work/aligned.apk"
 "$tools/apksigner" verify --verbose "$work/GProControlBLE.apk"
 chmod 644 "$work/GProControlBLE.apk"
 mv "$work/GProControlBLE.apk" build/GProControlBLE.apk
