@@ -118,15 +118,29 @@ MainWindow::MainWindow(TrayProtocol::Snapshot const& state, SendCommand send, Se
 
 MainWindow::~MainWindow()
 {
-    if (m_hwnd) RemoveWindowSubclass(m_hwnd, &MainWindow::FrameSubclassProc, 1);
+    if (m_hwnd)
+    {
+        RemoveWindowSubclass(m_hwnd, &MainWindow::FrameSubclassProc, 1);
+        m_hwnd = nullptr;
+    }
 }
 
 LRESULT CALLBACK MainWindow::FrameSubclassProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam,
-    UINT_PTR subclassId, DWORD_PTR)
+    UINT_PTR subclassId, DWORD_PTR refData)
 {
     if (message == WM_NCCALCSIZE) return 0;
-    if (message == WM_NCDESTROY) RemoveWindowSubclass(window, &MainWindow::FrameSubclassProc, subclassId);
-    return DefSubclassProc(window, message, wParam, lParam);
+    if (message == WM_NCDESTROY)
+    {
+        RemoveWindowSubclass(window, &MainWindow::FrameSubclassProc, subclassId);
+        return DefSubclassProc(window, message, wParam, lParam);
+    }
+    LRESULT result = DefSubclassProc(window, message, wParam, lParam);
+    if (refData && (message == WM_DISPLAYCHANGE || message == WM_DPICHANGED ||
+        (message == WM_SETTINGCHANGE && wParam == SPI_SETWORKAREA)))
+    {
+        reinterpret_cast<MainWindow*>(refData)->ScheduleDisplayRelayout();
+    }
+    return result;
 }
 
 void MainWindow::SetupWindow()
@@ -145,7 +159,7 @@ void MainWindow::SetupWindow()
     if (DebugNoAutoHide()) exStyle = (exStyle | WS_EX_APPWINDOW) & ~WS_EX_TOOLWINDOW;
     else exStyle = (exStyle | WS_EX_TOOLWINDOW) & ~WS_EX_APPWINDOW;
     SetWindowLongPtrW(m_hwnd, GWL_EXSTYLE, exStyle);
-    check_bool(SetWindowSubclass(m_hwnd, &MainWindow::FrameSubclassProc, 1, 0));
+    check_bool(SetWindowSubclass(m_hwnd, &MainWindow::FrameSubclassProc, 1, reinterpret_cast<DWORD_PTR>(this)));
     check_bool(SetWindowPos(m_hwnd, nullptr, 0, 0, 0, 0,
         SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED));
 
@@ -300,12 +314,21 @@ void MainWindow::BuildUi()
     m_window.Content(m_root);
 
     m_root.Loaded([this](auto const&, auto const&) {
-        if (auto xamlRoot = m_root.XamlRoot())
+        if (!m_xamlRootHooked)
         {
-            xamlRoot.Changed([this](auto const&, auto const&) {
-                ResizeToFitContent();
-                if (m_appWindow && m_appWindow.IsVisible()) PositionPanel();
-            });
+            if (auto xamlRoot = m_root.XamlRoot())
+            {
+                m_xamlRootHooked = true;
+                m_lastScale = xamlRoot.RasterizationScale();
+                xamlRoot.Changed([this](auto const& sender, auto const&) {
+                    double scale = sender.RasterizationScale();
+                    if (scale > 0.0 && std::abs(scale - m_lastScale) > 0.001)
+                    {
+                        m_lastScale = scale;
+                        ScheduleDisplayRelayout();
+                    }
+                });
+            }
         }
     });
     m_root.ActualThemeChanged([this](auto const&, auto const&) {
@@ -1288,7 +1311,13 @@ void MainWindow::CommitBacklight()
 double MainWindow::ScaleFactor() const
 {
     UINT dpi = m_hwnd ? GetDpiForWindow(m_hwnd) : 96;
-    return dpi == 0 ? 1.0 : static_cast<double>(dpi) / 96.0;
+    if (dpi != 0) return static_cast<double>(dpi) / 96.0;
+    if (m_root && m_root.XamlRoot())
+    {
+        double s = m_root.XamlRoot().RasterizationScale();
+        if (s > 0.0) return s;
+    }
+    return 1.0;
 }
 
 void MainWindow::ResizeToFitContent()
@@ -1296,6 +1325,25 @@ void MainWindow::ResizeToFitContent()
     if (!m_panelRoot || !m_appWindow || m_resizing) return;
     m_resizing = true;
     struct Reset { bool& f; ~Reset() { f = false; } } r{ m_resizing };
+
+    double scale = ScaleFactor();
+    double maxPanelH = 680.0;
+    if (m_panelAnchor)
+    {
+        double workH = static_cast<double>(m_panelAnchor->workArea.bottom - m_panelAnchor->workArea.top) / scale;
+        if (workH > 100.0)
+            maxPanelH = std::clamp(std::floor(workH - 24.0), 260.0, 680.0);
+    }
+    else if (m_hwnd)
+    {
+        MONITORINFO info{ sizeof(info) };
+        if (GetMonitorInfoW(MonitorFromWindow(m_hwnd, MONITOR_DEFAULTTONEAREST), &info))
+        {
+            double workH = static_cast<double>(info.rcWork.bottom - info.rcWork.top) / scale;
+            if (workH > 100.0)
+                maxPanelH = std::clamp(std::floor(workH - 24.0), 260.0, 680.0);
+        }
+    }
 
     float width = static_cast<float>(m_panelWidthDip);
     float inf = std::numeric_limits<float>::infinity();
@@ -1314,19 +1362,20 @@ void MainWindow::ResizeToFitContent()
         double topH = std::ceil(static_cast<double>(m_topArea.DesiredSize().Height));
         double footerH = std::ceil(static_cast<double>(m_footerWrap.DesiredSize().Height));
         double contentH = std::ceil(static_cast<double>(activePanel.DesiredSize().Height)) + 18.0; // 2 top + 16 bottom
-        double scrollH = std::clamp(contentH, 80.0, 520.0);
+        double maxScrollH = std::max(80.0, std::min(520.0, maxPanelH - topH - footerH));
+        double scrollH = std::clamp(contentH, 80.0, maxScrollH);
 
+        m_scroll.MaxHeight(maxScrollH);
         m_scroll.Height(scrollH);
         m_scroll.InvalidateMeasure();
-        height = std::clamp(std::ceil(topH + scrollH + footerH), 220.0, 680.0);
+        height = std::clamp(std::ceil(topH + scrollH + footerH), 220.0, maxPanelH);
     }
     else
     {
         m_panelRoot.Measure({ width, inf });
-        height = std::clamp(std::ceil(static_cast<double>(m_panelRoot.DesiredSize().Height)), 220.0, 680.0);
+        height = std::clamp(std::ceil(static_cast<double>(m_panelRoot.DesiredSize().Height)), 220.0, maxPanelH);
     }
 
-    double scale = ScaleFactor();
     int w = static_cast<int>(std::ceil(m_panelWidthDip * scale));
     int h = static_cast<int>(std::ceil(height * scale));
     m_appWindow.Resize({ w, h });
@@ -1375,6 +1424,31 @@ void MainWindow::PositionPanel()
     m_appWindow.Move({ pos.x, pos.y });
 }
 
+void MainWindow::ScheduleDisplayRelayout()
+{
+    if (m_relayoutPending) return;
+    auto dq = m_window ? m_window.DispatcherQueue() : nullptr;
+    if (!dq) return;
+    m_relayoutPending = true;
+    dq.TryEnqueue([this] {
+        m_relayoutPending = false;
+        RelayoutForDisplayChange();
+    });
+}
+
+void MainWindow::RelayoutForDisplayChange()
+{
+    if (!m_appWindow || !m_hwnd) return;
+    m_panelAnchor.reset();
+    if (!IsVisible()) return;
+    CapturePanelAnchor();
+    ResizeToFitContent();
+    PositionPanel();
+    SetWindowPos(m_hwnd, nullptr, 0, 0, 0, 0,
+        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    if (m_root) m_root.UpdateLayout();
+}
+
 void MainWindow::TogglePanel()
 {
     auto now = std::chrono::steady_clock::now();
@@ -1386,12 +1460,15 @@ void MainWindow::TogglePanel()
 void MainWindow::ShowPanel()
 {
     if (!m_appWindow) return;
+    double scaleBefore = ScaleFactor();
     CapturePanelAnchor();
     ResizeToFitContent();
     PositionPanel();
     m_appWindow.Show();
     m_window.Activate();
     SetForegroundWindow(m_hwnd);
+    if (std::abs(ScaleFactor() - scaleBefore) > 0.001)
+        ScheduleDisplayRelayout();
     m_send(TrayProtocol::Command::Refresh, 0);
 }
 

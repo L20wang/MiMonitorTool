@@ -101,7 +101,7 @@ void AppState::ShowActionHud(std::wstring const& title, std::wstring const& subt
 void AppState::ShowVolumeHud()
 {
     m_hudIsVolume = true;
-    m_hudTitle = L"G Pro 27U · 显示器音量";
+    m_hudTitle = L"G Pro 32U · 显示器音量";
     m_hudSubtitle.clear();
     Notify();
     if (OnHudRequested) OnHudRequested();

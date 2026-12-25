@@ -158,7 +158,7 @@ public final class BleControlService extends Service {
             Notification notification = new Notification.Builder(this, CHANNEL)
                     .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
                     .setContentTitle("GProControl BLE")
-                    .setContentText("Redmi G Pro 27U 蓝牙控制服务")
+                    .setContentText("Redmi G Pro 32U 蓝牙控制服务")
                     .setOngoing(true)
                     .build();
             try {

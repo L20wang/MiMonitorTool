@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <commctrl.h>
 #include <limits>
 #include <microsoft.ui.xaml.window.h>
 
@@ -94,6 +95,7 @@ SettingsWindow::SettingsWindow()
         presenter.IsMaximizable(false);
         presenter.IsMinimizable(false);
     }
+    SetWindowSubclass(m_hwnd, &SettingsWindow::FrameSubclassProc, 1, reinterpret_cast<DWORD_PTR>(this));
     m_appWindow.Closing([this](auto const&, AppWindowClosingEventArgs const& args) {
         args.Cancel(true);
         Hide();
@@ -104,9 +106,49 @@ SettingsWindow::SettingsWindow()
     m_root.ActualThemeChanged([this](auto const&, auto const&) { ApplyTheme(); });
     m_root.Loaded([this](auto const&, auto const&) {
         ResizeToContent();
-        if (auto xamlRoot = m_root.XamlRoot())
-            xamlRoot.Changed([this](auto const&, auto const&) { ResizeToContent(); });
+        if (!m_xamlRootHooked)
+        {
+            if (auto xamlRoot = m_root.XamlRoot())
+            {
+                m_xamlRootHooked = true;
+                m_lastScale = xamlRoot.RasterizationScale();
+                xamlRoot.Changed([this](auto const& sender, auto const&) {
+                    double scale = sender.RasterizationScale();
+                    if (scale > 0.0 && std::abs(scale - m_lastScale) > 0.001)
+                    {
+                        m_lastScale = scale;
+                        ScheduleDisplayRelayout();
+                    }
+                });
+            }
+        }
     });
+}
+
+SettingsWindow::~SettingsWindow()
+{
+    if (m_hwnd)
+    {
+        RemoveWindowSubclass(m_hwnd, &SettingsWindow::FrameSubclassProc, 1);
+        m_hwnd = nullptr;
+    }
+}
+
+LRESULT CALLBACK SettingsWindow::FrameSubclassProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam,
+    UINT_PTR subclassId, DWORD_PTR refData)
+{
+    if (message == WM_NCDESTROY)
+    {
+        RemoveWindowSubclass(window, &SettingsWindow::FrameSubclassProc, subclassId);
+        return DefSubclassProc(window, message, wParam, lParam);
+    }
+    LRESULT result = DefSubclassProc(window, message, wParam, lParam);
+    if (refData && (message == WM_DISPLAYCHANGE || message == WM_DPICHANGED ||
+        (message == WM_SETTINGCHANGE && wParam == SPI_SETWORKAREA)))
+    {
+        reinterpret_cast<SettingsWindow*>(refData)->ScheduleDisplayRelayout();
+    }
+    return result;
 }
 
 void SettingsWindow::BuildUi()
@@ -1176,7 +1218,8 @@ void SettingsWindow::SyncSystemSwitches()
 void SettingsWindow::Show(int initialTab)
 {
     SyncSystemSwitches();
-    if (!m_appWindow.IsVisible())
+    bool wasVisible = m_appWindow.IsVisible();
+    if (!wasVisible)
     {
         m_addressField.Text(Config::DeviceAddress().value_or(L""));
         m_tokenField.Password(Config::BleToken());
@@ -1184,6 +1227,7 @@ void SettingsWindow::Show(int initialTab)
         m_errorInfo.IsOpen(false);
         m_presetInfo.IsOpen(false);
         SelectTab(initialTab);
+        ResizeToContent();
         CenterOnScreen();
     }
     else
@@ -1194,29 +1238,77 @@ void SettingsWindow::Show(int initialTab)
     m_window.Activate();
     SetForegroundWindow(m_hwnd);
     ResizeToContent();
+    if (!wasVisible) CenterOnScreen();
+    else EnsureOnScreen();
 }
 
 void SettingsWindow::Hide() { m_appWindow.Hide(); }
 
 void SettingsWindow::ResizeToContent()
 {
+    if (!m_root || !m_appWindow || !m_hwnd) return;
     constexpr float widthDip = 560.0f;
     m_root.Measure({ widthDip, std::numeric_limits<float>::infinity() });
-    double scale = static_cast<double>(GetDpiForWindow(m_hwnd)) / 96.0;
+    UINT dpi = GetDpiForWindow(m_hwnd);
+    double scale = dpi == 0 ? 1.0 : static_cast<double>(dpi) / 96.0;
     auto height = std::clamp(m_root.DesiredSize().Height, 400.0f, 700.0f);
     MONITORINFO monitor{ sizeof(monitor) };
     if (GetMonitorInfoW(MonitorFromWindow(m_hwnd, MONITOR_DEFAULTTONEAREST), &monitor))
-        height = std::min(height, static_cast<float>((monitor.rcWork.bottom - monitor.rcWork.top) / scale - 60));
+    {
+        float maxH = static_cast<float>((monitor.rcWork.bottom - monitor.rcWork.top) / scale - 60.0);
+        height = std::min(height, std::max(320.0f, maxH));
+    }
     m_appWindow.ResizeClient({ static_cast<int>(std::ceil(widthDip * scale)), static_cast<int>(std::ceil(height * scale)) });
 }
 
 void SettingsWindow::CenterOnScreen()
 {
+    if (!m_appWindow) return;
     POINT cursor{}; GetCursorPos(&cursor);
     MONITORINFO info{ sizeof(info) };
     if (!GetMonitorInfoW(MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST), &info)) return;
     auto size = m_appWindow.Size();
     int x = info.rcWork.left + (info.rcWork.right - info.rcWork.left - size.Width) / 2;
     int y = info.rcWork.top + (info.rcWork.bottom - info.rcWork.top - size.Height) / 2;
-    m_appWindow.Move({ x, y });
+    int maxX = std::max<int>(info.rcWork.left, info.rcWork.right - size.Width);
+    int maxY = std::max<int>(info.rcWork.top, info.rcWork.bottom - size.Height);
+    m_appWindow.Move({ std::clamp(x, static_cast<int>(info.rcWork.left), maxX),
+                       std::clamp(y, static_cast<int>(info.rcWork.top), maxY) });
+}
+
+void SettingsWindow::EnsureOnScreen()
+{
+    if (!m_appWindow || !m_hwnd) return;
+    MONITORINFO info{ sizeof(info) };
+    if (!GetMonitorInfoW(MonitorFromWindow(m_hwnd, MONITOR_DEFAULTTONEAREST), &info)) return;
+    auto pos = m_appWindow.Position();
+    auto size = m_appWindow.Size();
+    int maxX = std::max<int>(info.rcWork.left, info.rcWork.right - size.Width);
+    int maxY = std::max<int>(info.rcWork.top, info.rcWork.bottom - size.Height);
+    int clampedX = std::clamp(pos.X, static_cast<int>(info.rcWork.left), maxX);
+    int clampedY = std::clamp(pos.Y, static_cast<int>(info.rcWork.top), maxY);
+    if (clampedX != pos.X || clampedY != pos.Y)
+        m_appWindow.Move({ clampedX, clampedY });
+}
+
+void SettingsWindow::ScheduleDisplayRelayout()
+{
+    if (m_relayoutPending) return;
+    auto dq = m_window ? m_window.DispatcherQueue() : nullptr;
+    if (!dq) return;
+    m_relayoutPending = true;
+    dq.TryEnqueue([this] {
+        m_relayoutPending = false;
+        RelayoutForDisplayChange();
+    });
+}
+
+void SettingsWindow::RelayoutForDisplayChange()
+{
+    if (!m_appWindow || !m_hwnd || !IsVisible()) return;
+    ResizeToContent();
+    EnsureOnScreen();
+    SetWindowPos(m_hwnd, nullptr, 0, 0, 0, 0,
+        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    if (m_root) m_root.UpdateLayout();
 }

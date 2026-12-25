@@ -34,7 +34,7 @@ import java.util.Set;
 /**
  * Full-featured on-monitor controller combining MonitorSwitch's native Android BLE
  * execution path with Mimonitor_Toolbox's complete MTK JNI / Settings / LED / Audio /
- * Game / Preset hardware mapping for Redmi G Pro 27U (2025 & 2026).
+ * Game / Preset hardware mapping for Redmi G Pro 32U (2025 & 2026).
  *
  * Called exclusively on BleControlService's serial worker thread.
  */

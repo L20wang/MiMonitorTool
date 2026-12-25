@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include <winrt/Microsoft.UI.Dispatching.h>
 #include <winrt/Microsoft.UI.Windowing.h>
 #include <winrt/Microsoft.UI.Xaml.Controls.h>
 #include <winrt/Microsoft.UI.Xaml.Controls.Primitives.h>
@@ -18,7 +19,7 @@ class SettingsWindow
 {
 public:
     SettingsWindow();
-    ~SettingsWindow() = default;
+    ~SettingsWindow();
 
     SettingsWindow(SettingsWindow const&) = delete;
     SettingsWindow& operator=(SettingsWindow const&) = delete;
@@ -63,11 +64,19 @@ private:
     void RefreshDisplaysList();
     void ResizeToContent();
     void CenterOnScreen();
+    void EnsureOnScreen();
+    void ScheduleDisplayRelayout();
+    void RelayoutForDisplayChange();
+    static LRESULT CALLBACK FrameSubclassProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam,
+        UINT_PTR subclassId, DWORD_PTR refData);
 
     winrt::Microsoft::UI::Xaml::Window m_window{ nullptr };
     winrt::Microsoft::UI::Windowing::AppWindow m_appWindow{ nullptr };
     HWND m_hwnd{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::Grid m_root{ nullptr };
+    bool m_xamlRootHooked{ false };
+    bool m_relayoutPending{ false };
+    double m_lastScale{ 0.0 };
 
     int m_activeTab{ 0 };
     std::vector<winrt::Microsoft::UI::Xaml::Controls::Primitives::ToggleButton> m_tabButtons;

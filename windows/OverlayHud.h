@@ -27,6 +27,7 @@ private:
     static LRESULT CALLBACK FrameProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam,
         UINT_PTR subclassId, DWORD_PTR refData);
     void PositionAndReveal(int widthDip, int heightDip);
+    void ScheduleDisplayRelayout();
 
     winrt::Microsoft::UI::Xaml::Window m_window{ nullptr };
     winrt::Microsoft::UI::Windowing::AppWindow m_appWindow{ nullptr };
@@ -41,4 +42,7 @@ private:
     winrt::Microsoft::UI::Xaml::Controls::TextBlock m_value{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::TextBlock m_subtitle{ nullptr };
     winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer m_hideTimer{ nullptr };
+    int m_lastWidthDip{ 308 };
+    int m_lastHeightDip{ 78 };
+    bool m_relayoutPending{ false };
 };

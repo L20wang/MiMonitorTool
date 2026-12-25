@@ -1,4 +1,4 @@
-# GProControl — Redmi G Pro 27U 原生 Windows 托盘控制台
+# GProControl — Redmi G Pro 32U 原生 Windows 托盘控制台
 
 融合 [Mimonitor_Toolbox](https://github.com/YiHoooong/Mimonitor_Toolbox) 的完整硬件参数控制与 [MonitorSwitch](https://github.com/HanHan666666/redmi-g-pro-27u-monitorswitch) 的 Windows 11 原生 WinUI 3 托盘弹出面板与离线蓝牙（BLE）架构，并原生内置 **SDR / HDR 双槽位预设组切换系统**。
 

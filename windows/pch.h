@@ -1,4 +1,4 @@
-// GProControl — Redmi G Pro 27U 桌面控制台（Windows / WinUI 3 + BLE/ADB 双通道）
+// GProControl — Redmi G Pro 32U 桌面控制台（Windows / WinUI 3 + BLE/ADB 双通道）
 #pragma once
 
 #include <winsock2.h>

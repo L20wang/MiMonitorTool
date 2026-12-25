@@ -102,6 +102,8 @@ private:
     void ResizeToFitContent();
     void CapturePanelAnchor();
     void PositionPanel();
+    void ScheduleDisplayRelayout();
+    void RelayoutForDisplayChange();
     static LRESULT CALLBACK FrameSubclassProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam,
         UINT_PTR subclassId, DWORD_PTR refData);
     void ApplyRoundedRegion(int width, int height, double scale);
@@ -124,6 +126,9 @@ private:
     bool m_dwmCorners{ false };
     std::optional<PanelPlacement::Anchor> m_panelAnchor;
     bool m_resizing{ false };
+    bool m_xamlRootHooked{ false };
+    bool m_relayoutPending{ false };
+    double m_lastScale{ 0.0 };
     bool m_dark{ false };
     UiPalette m_palette{};
     int m_activeTab{ 0 };

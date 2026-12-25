@@ -2,6 +2,7 @@
 #include "OverlayHud.h"
 #include "UiTheme.h"
 
+#include <cmath>
 #include <commctrl.h>
 #include <microsoft.ui.xaml.window.h>
 
@@ -26,7 +27,7 @@ OverlayHud::OverlayHud()
     }
     auto style = GetWindowLongPtrW(m_hwnd, GWL_EXSTYLE);
     SetWindowLongPtrW(m_hwnd, GWL_EXSTYLE, (style | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT) & ~WS_EX_APPWINDOW);
-    SetWindowSubclass(m_hwnd, &OverlayHud::FrameProc, 1, 0);
+    SetWindowSubclass(m_hwnd, &OverlayHud::FrameProc, 1, reinterpret_cast<DWORD_PTR>(this));
     SetWindowPos(m_hwnd, nullptr, 0, 0, 0, 0,
         SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     DWM_WINDOW_CORNER_PREFERENCE corner = DWMWCP_ROUND;
@@ -41,7 +42,7 @@ OverlayHud::OverlayHud()
     root.Spacing(4);
 
     m_title = TextBlock();
-    m_title.Text(L"G Pro 27U");
+    m_title.Text(L"G Pro 32U");
     m_title.FontSize(13);
     m_title.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
     root.Children().Append(m_title);
@@ -120,39 +121,78 @@ OverlayHud::~OverlayHud()
 {
     if (m_hideTimer) m_hideTimer.Stop();
     if (m_backdrop) m_backdrop.Close();
-    if (m_hwnd) RemoveWindowSubclass(m_hwnd, &OverlayHud::FrameProc, 1);
+    if (m_hwnd)
+    {
+        RemoveWindowSubclass(m_hwnd, &OverlayHud::FrameProc, 1);
+        m_hwnd = nullptr;
+    }
 }
 
-LRESULT CALLBACK OverlayHud::FrameProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam, UINT_PTR, DWORD_PTR)
+LRESULT CALLBACK OverlayHud::FrameProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam,
+    UINT_PTR subclassId, DWORD_PTR refData)
 {
     if (message == WM_NCCALCSIZE) return 0;
     if (message == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
     if (message == WM_NCHITTEST) return HTTRANSPARENT;
-    return DefSubclassProc(window, message, wParam, lParam);
+    if (message == WM_NCDESTROY)
+    {
+        RemoveWindowSubclass(window, &OverlayHud::FrameProc, subclassId);
+        return DefSubclassProc(window, message, wParam, lParam);
+    }
+    LRESULT result = DefSubclassProc(window, message, wParam, lParam);
+    if (refData && (message == WM_DISPLAYCHANGE || message == WM_DPICHANGED ||
+        (message == WM_SETTINGCHANGE && wParam == SPI_SETWORKAREA)))
+    {
+        reinterpret_cast<OverlayHud*>(refData)->ScheduleDisplayRelayout();
+    }
+    return result;
+}
+
+void OverlayHud::ScheduleDisplayRelayout()
+{
+    if (m_relayoutPending) return;
+    auto dq = m_window ? m_window.DispatcherQueue() : nullptr;
+    if (!dq) return;
+    m_relayoutPending = true;
+    dq.TryEnqueue([this] {
+        m_relayoutPending = false;
+        if (IsVisible())
+            PositionAndReveal(m_lastWidthDip, m_lastHeightDip);
+    });
 }
 
 void OverlayHud::PositionAndReveal(int widthDip, int heightDip)
 {
+    m_lastWidthDip = widthDip;
+    m_lastHeightDip = heightDip;
     HWND foreground = GetForegroundWindow();
     MONITORINFO info{ sizeof(info) };
     if (GetMonitorInfoW(MonitorFromWindow(foreground, MONITOR_DEFAULTTOPRIMARY), &info))
     {
-        double scale = static_cast<double>(GetDpiForWindow(m_hwnd)) / 96.0;
-        int width = static_cast<int>(widthDip * scale);
-        int height = static_cast<int>(heightDip * scale);
-        int x = info.rcWork.left + (info.rcWork.right - info.rcWork.left - width) / 2;
-        int y = info.rcWork.bottom - height - static_cast<int>(28 * scale);
-        m_appWindow.MoveAndResize({ x, y, width, height });
+        auto place = [&](UINT dpi) {
+            double scale = dpi == 0 ? 1.0 : static_cast<double>(dpi) / 96.0;
+            int width = static_cast<int>(std::lround(widthDip * scale));
+            int height = static_cast<int>(std::lround(heightDip * scale));
+            int x = info.rcWork.left + (info.rcWork.right - info.rcWork.left - width) / 2;
+            int y = info.rcWork.bottom - height - static_cast<int>(std::lround(28 * scale));
+            m_appWindow.MoveAndResize({ x, y, width, height });
+        };
+        UINT dpiBefore = GetDpiForWindow(m_hwnd);
+        place(dpiBefore);
+        UINT dpiAfter = GetDpiForWindow(m_hwnd);
+        if (dpiAfter != 0 && dpiAfter != dpiBefore)
+            place(dpiAfter);
     }
     m_appWindow.Show(false);
-    SetWindowPos(m_hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    SetWindowPos(m_hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED);
     m_hideTimer.Stop();
     m_hideTimer.Start();
 }
 
 void OverlayHud::UpdateVolume(int volume, int maximum, bool muted)
 {
-    m_title.Text(L"G Pro 27U · 显示器音量");
+    m_title.Text(L"G Pro 32U · 显示器音量");
     m_volumeRow.Visibility(Visibility::Visible);
     m_subtitle.Visibility(Visibility::Collapsed);
     double ratio = static_cast<double>(volume) / std::max(1, maximum);
