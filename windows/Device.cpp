@@ -365,11 +365,16 @@ bool Device::SetParamAdb(std::string const& key, int value, GPro::MonitorState c
         if (isDp)
         {
             if (key == "freesync")
-                Mtk::JniSet(L"g_video__dp_adaptive_sync", value == 1 ? 1 : 0);
-            else
-                Mtk::JniSet(L"g_fusion_picture__dp_edid_version", value == 1 ? 3 : 2);
+            {
+                int v = value == 1 ? 1 : 0;
+                bool okA = Mtk::JniSet(L"g_video__dp_adaptive_sync", v);
+                bool okB = Mtk::JniSet(L"g_video__freesync_switch", v);
+                Mtk::RefreshPQ();
+                return okA || okB;
+            }
+            bool ok = Mtk::JniSet(L"g_fusion_picture__dp_edid_version", value == 1 ? 3 : 2);
             Mtk::RefreshPQ();
-            return true;
+            return ok;
         }
         auto jni = Mtk::BatchGetJni({ L"g_fusion_picture__hdmi_edid_version", L"g_video__freesync_switch" });
         int edid = jni.count("g_fusion_picture__hdmi_edid_version") ? jni["g_fusion_picture__hdmi_edid_version"] : 1;
@@ -425,8 +430,8 @@ bool Device::QueryQuickStateAdb(GPro::MonitorState& s)
 {
     auto vals = ReadGlobalBatch({
         "mitv.tvplayer.hdmi.last.source",
-        "picture_backlight",
         "xiaomi_picture_backlight",
+        "picture_backlight",
         "picture_mode",
         "picture_preset_scenario",
         "picture_local_dimming",
@@ -434,10 +439,10 @@ bool Device::QueryQuickStateAdb(GPro::MonitorState& s)
     });
     if (vals.empty()) return false;
     if (vals.count("mitv.tvplayer.hdmi.last.source")) s.source = vals["mitv.tvplayer.hdmi.last.source"];
-    if (vals.count("picture_backlight") && vals["picture_backlight"] >= 1)
-        s.backlight = vals["picture_backlight"];
-    else if (vals.count("xiaomi_picture_backlight") && vals["xiaomi_picture_backlight"] >= 1)
+    if (vals.count("xiaomi_picture_backlight") && vals["xiaomi_picture_backlight"] >= 1)
         s.backlight = vals["xiaomi_picture_backlight"];
+    else if (vals.count("picture_backlight") && vals["picture_backlight"] >= 1)
+        s.backlight = vals["picture_backlight"];
     if (vals.count("picture_mode")) s.pictureMode = vals["picture_mode"];
     if (vals.count("picture_preset_scenario")) s.pictureScenario = vals["picture_preset_scenario"];
     if (vals.count("picture_local_dimming")) s.localDimming = std::clamp(vals["picture_local_dimming"], 0, 3);
@@ -505,6 +510,7 @@ bool Device::QueryFullStateAdb(GPro::MonitorState& s)
     {
         if (jni.count("g_fusion_picture__dp_edid_version")) s.mode320 = jni["g_fusion_picture__dp_edid_version"] == 3 ? 1 : 0;
         if (jni.count("g_video__dp_adaptive_sync")) s.freesync = jni["g_video__dp_adaptive_sync"] != 0 ? 1 : 0;
+        else if (jni.count("g_video__freesync_switch")) s.freesync = jni["g_video__freesync_switch"] != 0 ? 1 : 0;
     }
     else
     {
@@ -516,7 +522,7 @@ bool Device::QueryFullStateAdb(GPro::MonitorState& s)
             int fs = hasFs ? jni["g_video__freesync_switch"] : 0;
             bool knownEdid = (edid == 1 || edid == 3 || edid == 5 || edid == 6);
             if (hasEdid) s.mode320 = (edid == 5 || edid == 6) ? 1 : 0;
-            bool fsOn = (hasFs && fs == 3) || (knownEdid && (edid == 3 || edid == 5));
+            bool fsOn = (hasFs && fs != 0) || (knownEdid && (edid == 3 || edid == 5));
             s.freesync = fsOn ? 1 : 0;
         }
     }

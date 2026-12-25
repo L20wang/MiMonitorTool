@@ -177,9 +177,9 @@ void MainWindow::BuildUi()
     m_panelRoot.Child(layout);
 
     // Top Header + Segmented Tabs
-    StackPanel topArea;
-    topArea.Spacing(12);
-    topArea.Padding(Thickness{ 20, 18, 20, 12 });
+    m_topArea = StackPanel();
+    m_topArea.Spacing(12);
+    m_topArea.Padding(Thickness{ 20, 18, 20, 12 });
 
     Grid header;
     header.ColumnSpacing(8);
@@ -218,7 +218,7 @@ void MainWindow::BuildUi()
     m_configureButton.Click([this](auto const&, auto const&) { OpenSettings(false); });
     Grid::SetColumn(m_configureButton, 3);
     header.Children().Append(m_configureButton);
-    topArea.Children().Append(header);
+    m_topArea.Children().Append(header);
 
     // 4-Tab Segmented Bar
     Grid tabBar;
@@ -238,35 +238,35 @@ void MainWindow::BuildUi()
         tabBar.Children().Append(tab);
         m_tabButtons.push_back(tab);
     }
-    topArea.Children().Append(tabBar);
+    m_topArea.Children().Append(tabBar);
 
     auto topDivider = CreateDivider();
     m_dividers.push_back(topDivider);
-    topArea.Children().Append(topDivider);
-    layout.Children().Append(topArea);
+    m_topArea.Children().Append(topDivider);
+    layout.Children().Append(m_topArea);
 
     // Scrollable Center Content
-    ScrollViewer scroll;
-    scroll.HorizontalScrollBarVisibility(ScrollBarVisibility::Disabled);
-    scroll.VerticalScrollBarVisibility(ScrollBarVisibility::Auto);
-    scroll.MaxHeight(520);
+    m_scroll = ScrollViewer();
+    m_scroll.HorizontalScrollBarVisibility(ScrollBarVisibility::Disabled);
+    m_scroll.VerticalScrollBarVisibility(ScrollBarVisibility::Auto);
+    m_scroll.MaxHeight(520);
 
-    StackPanel contentHost;
-    contentHost.Padding(Thickness{ 20, 2, 20, 16 });
+    m_contentHost = StackPanel();
+    m_contentHost.Padding(Thickness{ 20, 2, 20, 16 });
     m_tabPanels.push_back(BuildQuickTab());
     m_tabPanels.push_back(BuildPictureTab());
     m_tabPanels.push_back(BuildGameTab());
     m_tabPanels.push_back(BuildLightRemoteTab());
-    for (auto const& panel : m_tabPanels) contentHost.Children().Append(panel);
-    scroll.Content(contentHost);
-    Grid::SetRow(scroll, 1);
-    layout.Children().Append(scroll);
+    for (auto const& panel : m_tabPanels) m_contentHost.Children().Append(panel);
+    m_scroll.Content(m_contentHost);
+    Grid::SetRow(m_scroll, 1);
+    layout.Children().Append(m_scroll);
 
     // Bottom Footer Surface (matching MonitorSwitch screenshot)
-    StackPanel footerWrap;
+    m_footerWrap = StackPanel();
     auto footerDivider = CreateDivider();
     m_dividers.push_back(footerDivider);
-    footerWrap.Children().Append(footerDivider);
+    m_footerWrap.Children().Append(footerDivider);
 
     Grid footer;
     footer.ColumnSpacing(8);
@@ -292,9 +292,9 @@ void MainWindow::BuildUi()
     m_footerSurface = Border();
     m_footerSurface.Padding(Thickness{ 20, 12, 20, 12 });
     m_footerSurface.Child(footer);
-    footerWrap.Children().Append(m_footerSurface);
-    Grid::SetRow(footerWrap, 2);
-    layout.Children().Append(footerWrap);
+    m_footerWrap.Children().Append(m_footerSurface);
+    Grid::SetRow(m_footerWrap, 2);
+    layout.Children().Append(m_footerWrap);
 
     m_root.Children().Append(m_panelRoot);
     m_window.Content(m_root);
@@ -981,6 +981,7 @@ void MainWindow::SelectTab(int index)
         m_tabButtons[i].IsChecked(active);
         m_tabPanels[i].Visibility(active ? Visibility::Visible : Visibility::Collapsed);
     }
+    if (m_scroll) m_scroll.ChangeView(nullptr, 0.0, nullptr, true);
     if (m_activeTab > 0 && m_state.online)
     {
         auto now = std::chrono::steady_clock::now();
@@ -1296,8 +1297,35 @@ void MainWindow::ResizeToFitContent()
     m_resizing = true;
     struct Reset { bool& f; ~Reset() { f = false; } } r{ m_resizing };
 
-    m_panelRoot.Measure(winrt::Windows::Foundation::Size(static_cast<float>(m_panelWidthDip), std::numeric_limits<float>::infinity()));
-    double height = std::clamp(std::ceil(static_cast<double>(m_panelRoot.DesiredSize().Height)), 220.0, 680.0);
+    float width = static_cast<float>(m_panelWidthDip);
+    float inf = std::numeric_limits<float>::infinity();
+    double height = 220.0;
+
+    if (m_topArea && m_scroll && m_footerWrap && m_activeTab >= 0 && m_activeTab < static_cast<int>(m_tabPanels.size()))
+    {
+        m_topArea.Measure({ width, inf });
+        m_footerWrap.Measure({ width, inf });
+
+        auto activePanel = m_tabPanels[static_cast<size_t>(m_activeTab)];
+        activePanel.InvalidateMeasure();
+        float innerWidth = std::max(100.0f, width - 40.0f); // m_contentHost Padding: 20 left + 20 right
+        activePanel.Measure({ innerWidth, inf });
+
+        double topH = std::ceil(static_cast<double>(m_topArea.DesiredSize().Height));
+        double footerH = std::ceil(static_cast<double>(m_footerWrap.DesiredSize().Height));
+        double contentH = std::ceil(static_cast<double>(activePanel.DesiredSize().Height)) + 18.0; // 2 top + 16 bottom
+        double scrollH = std::clamp(contentH, 80.0, 520.0);
+
+        m_scroll.Height(scrollH);
+        m_scroll.InvalidateMeasure();
+        height = std::clamp(std::ceil(topH + scrollH + footerH), 220.0, 680.0);
+    }
+    else
+    {
+        m_panelRoot.Measure({ width, inf });
+        height = std::clamp(std::ceil(static_cast<double>(m_panelRoot.DesiredSize().Height)), 220.0, 680.0);
+    }
+
     double scale = ScaleFactor();
     int w = static_cast<int>(std::ceil(m_panelWidthDip * scale));
     int h = static_cast<int>(std::ceil(height * scale));

@@ -131,6 +131,10 @@ private:
 
     winrt::Microsoft::UI::Xaml::Controls::Grid m_root{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::Border m_panelRoot{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::StackPanel m_topArea{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::ScrollViewer m_scroll{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::StackPanel m_contentHost{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::StackPanel m_footerWrap{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::Border m_footerSurface{ nullptr };
     winrt::Microsoft::UI::Xaml::Shapes::Ellipse m_statusDot{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::TextBlock m_statusText{ nullptr };

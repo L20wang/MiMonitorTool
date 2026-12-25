@@ -58,6 +58,7 @@ private:
     void SaveEditorToPreset();
     void LoadSlotFieldsToEditor(bool hdrSlot);
     void SaveSlotFieldsFromEditor(bool hdrSlot);
+    void UpdatePresetSectionVisibility();
     void RebuildScanResults(std::string const& json);
     void RefreshDisplaysList();
     void ResizeToContent();
@@ -105,6 +106,15 @@ private:
     winrt::Microsoft::UI::Xaml::Controls::CheckBox m_optLight{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::CheckBox m_optAudio{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::CheckBox m_optSource{ nullptr };
+
+    // Dynamic parameter group sections (shown only when corresponding CheckBox is checked)
+    winrt::Microsoft::UI::Xaml::Controls::TextBlock m_emptyOptHint{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::Border m_secPicture{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::Border m_secSync{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::Border m_secGame{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::Border m_secLight{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::Border m_secAudio{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::Border m_secSource{ nullptr };
 
     // Display Sync (320Hz / FreeSync)
     winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_edMode320{ nullptr };

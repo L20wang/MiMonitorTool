@@ -477,9 +477,10 @@ final class MonitorController {
         int value = Math.max(1, Math.min(100, level));
         if (!TvServiceBridge.isAvailable()) return "unsupported";
         if (!jniSet("g_disp__disp_back_light", value, 3, true)) return "unavailable";
-        int prevGlobal = setting("picture_backlight");
-        boolean savedA = putGlobalDirect("picture_backlight", value);
-        boolean savedB = putGlobalDirect("xiaomi_picture_backlight", value);
+        int prevGlobal = setting("xiaomi_picture_backlight");
+        if (prevGlobal < 1 || prevGlobal > 100) prevGlobal = setting("picture_backlight");
+        boolean savedA = putGlobalDirect("xiaomi_picture_backlight", value);
+        boolean savedB = putGlobalDirect("picture_backlight", value);
         if (savedA || savedB) {
             lastSetBacklight = -1;
             lastGlobalBacklightAtSet = -1;
@@ -696,8 +697,11 @@ final class MonitorController {
         int src = setting(LAST_SOURCE, 23);
         if (isDpSource(src)) {
             if (wantFreesync != null) {
+                int v = wantFreesync ? 1 : 0;
                 boolean refresh = (want320 == null);
-                if (!jniSet("g_video__dp_adaptive_sync", wantFreesync ? 1 : 0, 3, refresh)) return "unavailable";
+                boolean okA = jniSet("g_video__dp_adaptive_sync", v, 3, false);
+                boolean okB = jniSet("g_video__freesync_switch", v, 3, refresh);
+                if (!okA && !okB) return "unavailable";
             }
             if (want320 != null) {
                 if (!jniSet("g_fusion_picture__dp_edid_version", want320 ? 3 : 2, 3, true)) return "unavailable";
@@ -710,7 +714,7 @@ final class MonitorController {
         boolean knownEdid = (curEdid == 1 || curEdid == 3 || curEdid == 5 || curEdid == 6);
         boolean is320 = want320 != null ? want320 : (curEdid == 5 || curEdid == 6);
         boolean isFs = wantFreesync != null ? wantFreesync
-                : (knownEdid ? (curEdid == 3 || curEdid == 5) : (curFs == 3));
+                : (knownEdid ? (curEdid == 3 || curEdid == 5) : (curFs != 0));
         if (!jniSet("g_video__freesync_switch", isFs ? 3 : 0, 3, false)) return "unavailable";
         if (!jniSet("g_fusion_picture__hdmi_edid_version", hdmiEdidFor(is320, isFs), 3, true)) return "unavailable";
         return null;
@@ -904,8 +908,8 @@ final class MonitorController {
 
     void addState(JSONObject body) throws JSONException {
         addSource(body);
-        int bl = setting("picture_backlight");
-        if (bl < 1 || bl > 100) bl = setting("xiaomi_picture_backlight");
+        int bl = setting("xiaomi_picture_backlight");
+        if (bl < 1 || bl > 100) bl = setting("picture_backlight");
         if (lastSetBacklight >= 1 && lastSetBacklight <= 100) {
             if (bl == lastGlobalBacklightAtSet) {
                 bl = lastSetBacklight;
@@ -985,6 +989,8 @@ final class MonitorController {
             }
             if (jni.containsKey("g_video__dp_adaptive_sync")) {
                 body.put("freesync", jni.get("g_video__dp_adaptive_sync") != 0 ? 1 : 0);
+            } else if (jni.containsKey("g_video__freesync_switch")) {
+                body.put("freesync", jni.get("g_video__freesync_switch") != 0 ? 1 : 0);
             }
         } else {
             Integer hdmiEdid = jni.get("g_fusion_picture__hdmi_edid_version");
@@ -995,7 +1001,7 @@ final class MonitorController {
             boolean knownEdid = hdmiEdid != null
                     && (hdmiEdid == 1 || hdmiEdid == 3 || hdmiEdid == 5 || hdmiEdid == 6);
             if (knownEdid || hdmiFs != null) {
-                boolean fsOn = (hdmiFs != null && hdmiFs == 3)
+                boolean fsOn = (hdmiFs != null && hdmiFs != 0)
                         || (knownEdid && (hdmiEdid == 3 || hdmiEdid == 5));
                 body.put("freesync", fsOn ? 1 : 0);
             }

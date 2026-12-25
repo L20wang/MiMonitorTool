@@ -71,7 +71,13 @@ final class TvServiceBridge {
             Log.w(TAG, "Rejected unsafe TvService command");
             return false;
         }
-        return transact("sh -c eval" + encodedCommand);
+        StringBuilder script = new StringBuilder();
+        String[] segments = encodedCommand.split(";", -1);
+        for (int i = 0; i < segments.length; i++) {
+            if (i > 0) script.append(';');
+            script.append("eval").append(segments[i]);
+        }
+        return transact("sh -c " + script);
     }
 
     private static boolean transact(String command) {

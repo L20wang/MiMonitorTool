@@ -428,7 +428,17 @@ StackPanel SettingsWindow::BuildPresetsTab()
     grpGrid.RowDefinitions().Append(gr0);
     grpGrid.RowDefinitions().Append(gr1);
 
-    auto makeChk = [](wchar_t const* text) { CheckBox c; c.Content(box_value(text)); return c; };
+    auto makeChk = [this](wchar_t const* text) {
+        CheckBox c;
+        c.Content(box_value(text));
+        c.Checked([this](auto const&, auto const&) {
+            if (!m_syncingEditor) UpdatePresetSectionVisibility();
+        });
+        c.Unchecked([this](auto const&, auto const&) {
+            if (!m_syncingEditor) UpdatePresetSectionVisibility();
+        });
+        return c;
+    };
     m_optPicture = makeChk(L"画面参数");   Grid::SetRow(m_optPicture, 0); Grid::SetColumn(m_optPicture, 0); grpGrid.Children().Append(m_optPicture);
     m_optSync    = makeChk(L"320Hz/同步"); Grid::SetRow(m_optSync,    0); Grid::SetColumn(m_optSync,    1); grpGrid.Children().Append(m_optSync);
     m_optGame    = makeChk(L"游戏工具");   Grid::SetRow(m_optGame,    0); Grid::SetColumn(m_optGame,    2); grpGrid.Children().Append(m_optGame);
@@ -436,6 +446,32 @@ StackPanel SettingsWindow::BuildPresetsTab()
     m_optAudio   = makeChk(L"音频设置");   Grid::SetRow(m_optAudio,   1); Grid::SetColumn(m_optAudio,   1); grpGrid.Children().Append(m_optAudio);
     m_optSource  = makeChk(L"信号源");     Grid::SetRow(m_optSource,  1); Grid::SetColumn(m_optSource,  2); grpGrid.Children().Append(m_optSource);
     ed.Children().Append(grpGrid);
+
+    m_emptyOptHint = TextBlock();
+    m_emptyOptHint.Text(L"未勾选任何参数大项，勾选上方大项后将在此展开对应详细参数。");
+    m_emptyOptHint.FontSize(12);
+    m_emptyOptHint.Opacity(0.7);
+    m_emptyOptHint.TextWrapping(TextWrapping::Wrap);
+    m_emptyOptHint.Visibility(Visibility::Collapsed);
+    ed.Children().Append(m_emptyOptHint);
+
+    auto makeSectionCard = [](wchar_t const* title, StackPanel& outBody) {
+        Border card;
+        card.CornerRadius(CornerRadius{ 6, 6, 6, 6 });
+        card.Padding(Thickness{ 12, 10, 12, 10 });
+        card.Background(Application::Current().Resources().Lookup(box_value(L"CardBackgroundFillColorSecondaryBrush")).as<Brush>());
+        card.Visibility(Visibility::Collapsed);
+
+        outBody = StackPanel();
+        outBody.Spacing(8);
+        TextBlock hdr;
+        hdr.Text(title);
+        hdr.FontSize(13);
+        hdr.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
+        outBody.Children().Append(hdr);
+        card.Child(outBody);
+        return card;
+    };
 
     auto makeCombo = [](wchar_t const* h, std::vector<std::wstring> const& items) {
         ComboBox cb; cb.Header(box_value(h)); cb.HorizontalAlignment(HorizontalAlignment::Stretch);
@@ -466,22 +502,10 @@ StackPanel SettingsWindow::BuildPresetsTab()
         return row;
     };
 
-    // 320Hz / FreeSync Sync Row (prominently visible right below group checkboxes)
-    Grid syncRow; syncRow.ColumnSpacing(8);
-    AddCol(syncRow, GridUnitType::Star, 1); AddCol(syncRow, GridUnitType::Star, 1);
-    m_edMode320 = makeToggle(L"320Hz 竞技模式");
-    m_edMode320.Toggled([this](auto const&, auto const&) {
-        if (!m_syncingEditor && m_optSync) m_optSync.IsChecked(true);
-    });
-    m_edFreesync = makeToggle(L"FreeSync Pro");
-    m_edFreesync.Toggled([this](auto const&, auto const&) {
-        if (!m_syncingEditor && m_optSync) m_optSync.IsChecked(true);
-    });
-    syncRow.Children().Append(m_edMode320);
-    Grid::SetColumn(m_edFreesync, 1); syncRow.Children().Append(m_edFreesync);
-    ed.Children().Append(syncRow);
+    // 1. Picture Parameters Section
+    StackPanel picBody{ nullptr };
+    m_secPicture = makeSectionCard(L"画面参数（SDR / HDR 独立槽位）", picBody);
 
-    // SDR / HDR Slot Switcher
     Grid slotBar;
     slotBar.ColumnSpacing(8);
     AddCol(slotBar, GridUnitType::Star, 1);
@@ -508,14 +532,14 @@ StackPanel SettingsWindow::BuildPresetsTab()
     });
     Grid::SetColumn(m_slotHdrBtn, 1);
     slotBar.Children().Append(m_slotHdrBtn);
-    ed.Children().Append(slotBar);
+    picBody.Children().Append(slotBar);
 
     Grid pRow1; pRow1.ColumnSpacing(8); AddCol(pRow1, GridUnitType::Star, 1); AddCol(pRow1, GridUnitType::Star, 1);
     m_edPicMode = makeCombo(L"画面模式", { L"标准", L"游戏", L"电影" });
     m_edLocalDimming = makeCombo(L"精密控光", { L"关", L"低", L"中", L"高" });
     pRow1.Children().Append(m_edPicMode);
     Grid::SetColumn(m_edLocalDimming, 1); pRow1.Children().Append(m_edLocalDimming);
-    ed.Children().Append(pRow1);
+    picBody.Children().Append(pRow1);
 
     Grid pRow2; pRow2.ColumnSpacing(8); AddCol(pRow2, GridUnitType::Star, 1); AddCol(pRow2, GridUnitType::Star, 1);
     m_edColorTemp = makeCombo(L"色温", { L"冷色", L"标准", L"暖色", L"原色", L"自定义" });
@@ -526,7 +550,7 @@ StackPanel SettingsWindow::BuildPresetsTab()
     m_edGamut = makeCombo(L"色域", { L"自动", L"sRGB", L"DCI-P3", L"AdobeRGB", L"BT2020", L"BT709" });
     pRow2.Children().Append(m_edColorTemp);
     Grid::SetColumn(m_edGamut, 1); pRow2.Children().Append(m_edGamut);
-    ed.Children().Append(pRow2);
+    picBody.Children().Append(pRow2);
 
     m_edRgbSection = StackPanel();
     m_edRgbSection.Spacing(6);
@@ -538,29 +562,28 @@ StackPanel SettingsWindow::BuildPresetsTab()
     addGain(L"红增益 (524-1524)", m_edRedGain);
     addGain(L"绿增益 (524-1524)", m_edGreenGain);
     addGain(L"蓝增益 (524-1524)", m_edBlueGain);
-    ed.Children().Append(m_edRgbSection);
+    picBody.Children().Append(m_edRgbSection);
 
     Grid pRow3; pRow3.ColumnSpacing(8); AddCol(pRow3, GridUnitType::Star, 1); AddCol(pRow3, GridUnitType::Star, 1);
     m_edResponse = makeCombo(L"灰阶响应", { L"普通", L"快速", L"高速" });
     m_edMemc = makeCombo(L"运动补偿", { L"关", L"低", L"中", L"高" });
     pRow3.Children().Append(m_edResponse);
     Grid::SetColumn(m_edMemc, 1); pRow3.Children().Append(m_edMemc);
-    ed.Children().Append(pRow3);
+    picBody.Children().Append(pRow3);
 
     m_edHdrTone = makeCombo(L"HDR 色调映射（仅 HDR 槽位生效）", { L"自动", L"关闭", L"明亮", L"标准" });
     m_edHdrTone.Visibility(Visibility::Collapsed);
-    ed.Children().Append(m_edHdrTone);
+    picBody.Children().Append(m_edHdrTone);
 
     Grid pSwRow; pSwRow.ColumnSpacing(8); AddCol(pSwRow, GridUnitType::Star, 1); AddCol(pSwRow, GridUnitType::Star, 1);
     m_edLightSensor = makeToggle(L"自动光感");
     m_edDynDef = makeToggle(L"动态清晰度");
     pSwRow.Children().Append(m_edLightSensor);
     Grid::SetColumn(m_edDynDef, 1); pSwRow.Children().Append(m_edDynDef);
-    ed.Children().Append(pSwRow);
+    picBody.Children().Append(pSwRow);
 
-    ed.Children().Append(makeSliderRow(L"亮度", 1, 100, 50, m_edBacklight, m_edBacklightText));
+    picBody.Children().Append(makeSliderRow(L"亮度", 1, 100, 50, m_edBacklight, m_edBacklightText));
 
-    // Collapsible Fine Picture Sliders
     Expander fineExp;
     fineExp.Header(box_value(L"画面微调（黑色级别 / 对比度 / 饱和度 / 色调 / 锐度）"));
     fineExp.HorizontalAlignment(HorizontalAlignment::Stretch);
@@ -572,14 +595,24 @@ StackPanel SettingsWindow::BuildPresetsTab()
     fineBody.Children().Append(makeSliderRow(L"色调",     0, 100, 50, m_edHue,        m_edHueText));
     fineBody.Children().Append(makeSliderRow(L"锐度",     0, 100, 50, m_edSharpness,  m_edSharpnessText));
     fineExp.Content(fineBody);
-    ed.Children().Append(fineExp);
+    picBody.Children().Append(fineExp);
+    ed.Children().Append(m_secPicture);
 
-    // Collapsible Game Tools Section
-    Expander gameExp;
-    gameExp.Header(box_value(L"游戏工具配置（准星 / 狙击镜 / FPS / 定时器）"));
-    gameExp.HorizontalAlignment(HorizontalAlignment::Stretch);
-    gameExp.HorizontalContentAlignment(HorizontalAlignment::Stretch);
-    StackPanel gameBody; gameBody.Spacing(8);
+    // 2. Display Sync (320Hz / FreeSync Pro) Section
+    StackPanel syncBody{ nullptr };
+    m_secSync = makeSectionCard(L"320Hz / 刷新同步", syncBody);
+    Grid syncRow; syncRow.ColumnSpacing(8);
+    AddCol(syncRow, GridUnitType::Star, 1); AddCol(syncRow, GridUnitType::Star, 1);
+    m_edMode320 = makeToggle(L"320Hz 竞技模式");
+    m_edFreesync = makeToggle(L"FreeSync Pro");
+    syncRow.Children().Append(m_edMode320);
+    Grid::SetColumn(m_edFreesync, 1); syncRow.Children().Append(m_edFreesync);
+    syncBody.Children().Append(syncRow);
+    ed.Children().Append(m_secSync);
+
+    // 3. Game Tools Section
+    StackPanel gameBody{ nullptr };
+    m_secGame = makeSectionCard(L"游戏工具", gameBody);
 
     Grid gRow1; gRow1.ColumnSpacing(8); AddCol(gRow1, GridUnitType::Star, 1); AddCol(gRow1, GridUnitType::Auto, 0);
     m_edCrosshair = makeCombo(L"游戏准星", { L"关", L"准星 1", L"准星 2", L"准星 3", L"准星 4", L"准星 5" });
@@ -604,15 +637,11 @@ StackPanel SettingsWindow::BuildPresetsTab()
 
     m_edStopwatch = makeToggle(L"屏幕秒表");
     gameBody.Children().Append(m_edStopwatch);
-    gameExp.Content(gameBody);
-    ed.Children().Append(gameExp);
+    ed.Children().Append(m_secGame);
 
-    // Collapsible Screen Light Section
-    Expander lightExp;
-    lightExp.Header(box_value(L"屏幕炫彩灯配置"));
-    lightExp.HorizontalAlignment(HorizontalAlignment::Stretch);
-    lightExp.HorizontalContentAlignment(HorizontalAlignment::Stretch);
-    StackPanel lightBody; lightBody.Spacing(8);
+    // 4. Screen Light Section
+    StackPanel lightBody{ nullptr };
+    m_secLight = makeSectionCard(L"屏幕炫彩灯", lightBody);
     m_edLightMode = makeCombo(L"灯效模式", { L"照明", L"氛围", L"纯色", L"循环", L"关" });
     lightBody.Children().Append(m_edLightMode);
     lightBody.Children().Append(makeSliderRow(L"灯效亮度", 1, 15, 10, m_edLightBright, m_edLightBrightText));
@@ -622,26 +651,24 @@ StackPanel SettingsWindow::BuildPresetsTab()
     lRow.Children().Append(m_edLightTemp);
     Grid::SetColumn(m_edLightColor, 1); lRow.Children().Append(m_edLightColor);
     lightBody.Children().Append(lRow);
-    lightExp.Content(lightBody);
-    ed.Children().Append(lightExp);
+    ed.Children().Append(m_secLight);
 
-    // Collapsible Audio & Input Source Section
-    Expander audioExp;
-    audioExp.Header(box_value(L"音频与信号源配置"));
-    audioExp.HorizontalAlignment(HorizontalAlignment::Stretch);
-    audioExp.HorizontalContentAlignment(HorizontalAlignment::Stretch);
-    StackPanel audioBody; audioBody.Spacing(8);
-    Grid aRow; aRow.ColumnSpacing(8); AddCol(aRow, GridUnitType::Star, 1); AddCol(aRow, GridUnitType::Star, 1);
+    // 5. Audio Section
+    StackPanel audioBody{ nullptr };
+    m_secAudio = makeSectionCard(L"音频设置", audioBody);
     m_edSoundOutput = makeCombo(L"声音输出设备", { L"扬声器", L"HDMI eARC", L"耳机孔" });
-    m_edSource = makeCombo(L"目标信号源", { L"DP", L"HDMI 1", L"HDMI 2", L"USB-C" });
-    aRow.Children().Append(m_edSoundOutput);
-    Grid::SetColumn(m_edSource, 1); aRow.Children().Append(m_edSource);
-    audioBody.Children().Append(aRow);
+    audioBody.Children().Append(m_edSoundOutput);
     audioBody.Children().Append(makeSliderRow(L"音量", 0, 100, 20, m_edVolume, m_edVolumeText));
     m_edMuted = makeToggle(L"静音");
     audioBody.Children().Append(m_edMuted);
-    audioExp.Content(audioBody);
-    ed.Children().Append(audioExp);
+    ed.Children().Append(m_secAudio);
+
+    // 6. Input Source Section
+    StackPanel sourceBody{ nullptr };
+    m_secSource = makeSectionCard(L"信号源", sourceBody);
+    m_edSource = makeCombo(L"目标信号源", { L"DP", L"HDMI 1", L"HDMI 2", L"USB-C" });
+    sourceBody.Children().Append(m_edSource);
+    ed.Children().Append(m_secSource);
 
     m_presetInfo = InfoBar();
     m_presetInfo.Severity(InfoBarSeverity::Success);
@@ -948,6 +975,35 @@ void SettingsWindow::LoadPresetIntoEditor(std::string const& id)
 
     m_syncingEditor = false;
     LoadSlotFieldsToEditor(m_editingHdrSlot);
+    UpdatePresetSectionVisibility();
+}
+
+void SettingsWindow::UpdatePresetSectionVisibility()
+{
+    auto isChecked = [](CheckBox const& box) {
+        if (!box) return false;
+        auto v = box.IsChecked();
+        return v && v.Value();
+    };
+    bool pic = isChecked(m_optPicture);
+    bool sync = isChecked(m_optSync);
+    bool game = isChecked(m_optGame);
+    bool light = isChecked(m_optLight);
+    bool audio = isChecked(m_optAudio);
+    bool source = isChecked(m_optSource);
+
+    if (m_secPicture) m_secPicture.Visibility(pic ? Visibility::Visible : Visibility::Collapsed);
+    if (m_secSync)    m_secSync.Visibility(sync ? Visibility::Visible : Visibility::Collapsed);
+    if (m_secGame)    m_secGame.Visibility(game ? Visibility::Visible : Visibility::Collapsed);
+    if (m_secLight)   m_secLight.Visibility(light ? Visibility::Visible : Visibility::Collapsed);
+    if (m_secAudio)   m_secAudio.Visibility(audio ? Visibility::Visible : Visibility::Collapsed);
+    if (m_secSource)  m_secSource.Visibility(source ? Visibility::Visible : Visibility::Collapsed);
+    if (m_emptyOptHint)
+    {
+        bool any = pic || sync || game || light || audio || source;
+        m_emptyOptHint.Visibility(any ? Visibility::Collapsed : Visibility::Visible);
+    }
+    if (m_appWindow && m_appWindow.IsVisible()) ResizeToContent();
 }
 
 void SettingsWindow::LoadSlotFieldsToEditor(bool hdrSlot)

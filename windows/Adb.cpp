@@ -239,13 +239,14 @@ std::wstring Adb::BuildTvServiceCommand(std::vector<std::vector<std::wstring>> c
     for (size_t i = 0; i < commands.size(); ++i)
     {
         if (i > 0) encoded += L";";
+        encoded += L"eval";
         for (auto const& part : commands[i])
         {
             encoded += L"\\${IFS}";
             encoded += part;
         }
     }
-    std::wstring command = L"service call TvService 3 s16 \"sh -c eval";
+    std::wstring command = L"service call TvService 3 s16 \"sh -c ";
     command += encoded;
     command += L"\"";
     return command;
