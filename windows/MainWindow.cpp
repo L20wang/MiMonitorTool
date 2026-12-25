@@ -1138,7 +1138,7 @@ void MainWindow::UpdateStatusRow()
         {
             std::wstring text = L"局域网 · " + Ble::Detail(m_state.bleStatus, m_state.bleError, m_state.bleCommand);
             if (m_state.online && m_state.bleError == Ble::Error::None)
-                text = L"局域网已连接 · " + GPro::SourceNameW(m_state.monitor.source);
+                text = std::wstring(L"局域网已连接 · ") + GPro::SourceNameW(m_state.monitor.source);
             m_statusText.Text(hstring(text));
             m_statusText.Foreground(Ui::Brush(m_state.online ? m_palette.PrimaryText : m_palette.Offline));
             m_statusDot.Fill(Ui::Brush(m_state.online ? m_palette.Online : m_palette.Offline));
