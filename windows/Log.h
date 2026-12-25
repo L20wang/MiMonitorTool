@@ -35,6 +35,9 @@ namespace Log
         return DirectoryPath() + L"\\gprocontrol.log";
     }
 
+    inline std::wstring Directory() { return DirectoryPath(); }
+    inline std::wstring Path() { return FilePath(); }
+
     inline void Line(std::wstring const& message)
     {
         static std::mutex lock;
