@@ -106,6 +106,11 @@ private:
     winrt::Microsoft::UI::Xaml::Controls::CheckBox m_optAudio{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::CheckBox m_optSource{ nullptr };
 
+    // Display Sync (320Hz / FreeSync)
+    winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_edMode320{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_edFreesync{ nullptr };
+
+    // Picture Slot (SDR / HDR)
     winrt::Microsoft::UI::Xaml::Controls::Primitives::ToggleButton m_slotSdrBtn{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::Primitives::ToggleButton m_slotHdrBtn{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ComboBox m_edPicMode{ nullptr };
@@ -113,11 +118,49 @@ private:
     winrt::Microsoft::UI::Xaml::Controls::TextBlock m_edBacklightText{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ComboBox m_edLocalDimming{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ComboBox m_edColorTemp{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::StackPanel m_edRgbSection{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::Slider m_edRedGain{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::Slider m_edGreenGain{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::Slider m_edBlueGain{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ComboBox m_edGamut{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ComboBox m_edResponse{ nullptr };
-    winrt::Microsoft::UI::Xaml::Controls::ComboBox m_edSource{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::ComboBox m_edMemc{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::ComboBox m_edHdrTone{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_edLightSensor{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_edDynDef{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::Slider m_edBlackLevel{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::TextBlock m_edBlackLevelText{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::Slider m_edContrast{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::TextBlock m_edContrastText{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::Slider m_edSaturation{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::TextBlock m_edSaturationText{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::Slider m_edHue{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::TextBlock m_edHueText{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::Slider m_edSharpness{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::TextBlock m_edSharpnessText{ nullptr };
+
+    // Game Tools
+    winrt::Microsoft::UI::Xaml::Controls::ComboBox m_edCrosshair{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_edDynCrosshair{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::ComboBox m_edSniperScope{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_edSniperNight{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::ComboBox m_edFpsCounter{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::ComboBox m_edGameTimer{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_edStopwatch{ nullptr };
+
+    // Screen Light
+    winrt::Microsoft::UI::Xaml::Controls::ComboBox m_edLightMode{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::Slider m_edLightBright{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::TextBlock m_edLightBrightText{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::ComboBox m_edLightTemp{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::ComboBox m_edLightColor{ nullptr };
+
+    // Audio & Source
+    winrt::Microsoft::UI::Xaml::Controls::ComboBox m_edSoundOutput{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::Slider m_edVolume{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::TextBlock m_edVolumeText{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_edMuted{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::ComboBox m_edSource{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::InfoBar m_presetInfo{ nullptr };
 
     // System Tab

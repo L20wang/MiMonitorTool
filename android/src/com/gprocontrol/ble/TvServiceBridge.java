@@ -18,11 +18,11 @@ final class TvServiceBridge {
     private static final String DESCRIPTOR = "mitv.internal.ITvService";
     private static final int TRANSACTION_RUN_SYSTEM_COMMAND = 3;
     private static final String IFS = "${IFS}";
-    private static final int MAX_COMMAND_LENGTH = 1024;
+    private static final int MAX_COMMAND_LENGTH = 2048;
     private static final int MAX_TOKEN_LENGTH = 240;
 
     private static final String[] PROGRAMS = {
-            "am", "cp", "input", "setprop", "settings", "wm", "/system/bin/app_process",
+            "am", "chmod", "cp", "input", "mkdir", "rm", "setprop", "settings", "wm", "/system/bin/app_process",
     };
 
     private TvServiceBridge() {}
@@ -31,22 +31,39 @@ final class TvServiceBridge {
         return binder() != null;
     }
 
-    static boolean runArgs(String... parts) {
-        if (parts == null || parts.length == 0) return false;
+    static String encodeArgs(String... parts) {
+        if (parts == null || parts.length == 0) return null;
         int program = isEnvAssignment(parts[0]) ? 1 : 0;
         if (program >= parts.length || !isProgram(parts[program])) {
             Log.w(TAG, "Rejected non-whitelisted TvService program: " + (program < parts.length ? parts[program] : ""));
-            return false;
+            return null;
         }
         StringBuilder encoded = new StringBuilder();
         for (String part : parts) {
             if (!isSafeToken(part)) {
                 Log.w(TAG, "Rejected unsafe TvService token");
-                return false;
+                return null;
             }
             encoded.append(IFS).append(part);
         }
-        return runShell(encoded.toString());
+        return encoded.toString();
+    }
+
+    static boolean runArgs(String... parts) {
+        String encoded = encodeArgs(parts);
+        return encoded != null && runShell(encoded);
+    }
+
+    static boolean runChain(String[]... commands) {
+        if (commands == null || commands.length == 0) return false;
+        StringBuilder chain = new StringBuilder();
+        for (int i = 0; i < commands.length; i++) {
+            String segment = encodeArgs(commands[i]);
+            if (segment == null) return false;
+            if (i > 0) chain.append(';');
+            chain.append(segment);
+        }
+        return runShell(chain.toString());
     }
 
     static boolean runShell(String encodedCommand) {

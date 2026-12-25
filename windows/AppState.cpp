@@ -207,6 +207,7 @@ void AppState::PollOnce(bool needDeploy, bool full, uint64_t volumeRevision, uin
     std::optional<std::wstring> address;
     bool adbFound = false;
     bool online = false;
+    bool deployedOk = false;
     GPro::MonitorState polled = m_monitor;
 
     try
@@ -220,7 +221,8 @@ void AppState::PollOnce(bool needDeploy, bool full, uint64_t volumeRevision, uin
             {
                 if (needDeploy)
                 {
-                    Mtk::DeployAllJars();
+                    deployedOk = Mtk::DeployAllJars();
+                    if (!deployedOk) Log::Line(L"ADB: DeployAllJars failed, will retry");
                 }
                 if (full || needDeploy)
                 {
@@ -236,7 +238,7 @@ void AppState::PollOnce(bool needDeploy, bool full, uint64_t volumeRevision, uin
     catch (...) {}
 
     auto self = shared_from_this();
-    Post([self, address, adbFound, online, polled, needDeploy, volumeRevision, connection] {
+    Post([self, address, adbFound, online, deployedOk, polled, needDeploy, volumeRevision, connection] {
         if (connection != self->m_connection || Config::DeviceAddress() != address)
         {
             self->m_polling = false;
@@ -278,7 +280,7 @@ void AppState::PollOnce(bool needDeploy, bool full, uint64_t volumeRevision, uin
             {
                 self->m_lastKnownVolume = polled.volume;
             }
-            if (needDeploy) self->m_jarReady = true;
+            if (needDeploy && deployedOk) self->m_jarReady = true;
         }
         self->m_polling = false;
         self->Notify();
@@ -476,9 +478,21 @@ void AppState::SetBacklight(int target)
     Notify();
     auto self = shared_from_this();
     auto connection = m_connection.load();
-    std::thread([self, predicted, connection] {
+    bool needDeploy = !m_jarReady;
+    std::thread([self, predicted, connection, needDeploy] {
         if (connection != self->m_connection) return;
-        Mtk::SetBacklight(predicted);
+        if (needDeploy && Mtk::DeployAllJars())
+            self->Post([self, connection] { if (connection == self->m_connection) self->m_jarReady = true; });
+        if (!Mtk::SetBacklight(predicted))
+        {
+            Log::Line(L"ADB: SetBacklight failed, re-deploying JARs and retrying");
+            if (Mtk::DeployAllJars())
+            {
+                self->Post([self, connection] { if (connection == self->m_connection) self->m_jarReady = true; });
+                if (!Mtk::SetBacklight(predicted))
+                    Log::Line(L"ADB: SetBacklight retry failed for value=" + std::to_wstring(predicted));
+            }
+        }
     }).detach();
 }
 

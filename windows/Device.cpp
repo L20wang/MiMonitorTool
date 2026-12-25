@@ -15,7 +15,10 @@ namespace
     constexpr wchar_t kMtkJarPath[] = L"/data/data/mitv.service/cache/MtkDirectTool.jar";
     constexpr wchar_t kVolJarPath[] = L"/data/data/mitv.service/cache/VolDirectTool.jar";
     constexpr wchar_t kLedJarPath[] = L"/data/data/mitv.service/cache/ColorfulLedTool.jar";
+    constexpr wchar_t kJniResultFile[] = L"/data/data/mitv.service/cache/.jni_result";
+    constexpr wchar_t kResultDir[] = L"/sdcard/Download/Mimonitor_Toolbox";
     constexpr wchar_t kBatchResultFile[] = L"/sdcard/Download/Mimonitor_Toolbox/.mtk_batch_result.txt";
+    constexpr wchar_t kSetDoneFile[] = L"/sdcard/Download/Mimonitor_Toolbox/.mtk_set_done.txt";
     constexpr wchar_t kProcessPath[] = L"/system/bin/app_process";
 
     std::wstring FindAsset(std::wstring const& name)
@@ -34,7 +37,47 @@ namespace
         if (local.empty()) return false;
         std::wstring staged = std::wstring(L"/sdcard/") + jarName;
         if (!Adb::Push(local, staged)) return false;
-        Adb::TvServiceRun({ L"cp", staged, remotePath });
+        auto copied = Adb::TvServiceRunChained({
+            { L"cp", staged, remotePath },
+            { L"chmod", L"644", remotePath },
+        }, 6000);
+        if (!copied) return false;
+        std::this_thread::sleep_for(std::chrono::milliseconds(250));
+        return true;
+    }
+
+    bool RunMtkSync(std::vector<std::wstring> const& mtkArgs, bool refreshPq, int timeoutMs = 6000)
+    {
+        std::vector<std::wstring> appProc = {
+            std::wstring(L"CLASSPATH=") + kMtkJarPath,
+            kProcessPath, kCacheDir, L"MtkDirectTool",
+        };
+        appProc.insert(appProc.end(), mtkArgs.begin(), mtkArgs.end());
+
+        std::vector<std::vector<std::wstring>> chain;
+        chain.push_back({ L"rm", L"-f", kJniResultFile, kSetDoneFile });
+        chain.push_back(std::move(appProc));
+        if (refreshPq)
+        {
+            chain.push_back({
+                L"am", L"broadcast", L"-a", L"com.xiaomi.mitv.action.PIC_MODE_CHANGED",
+                L"--ei", L"picmode", L"7",
+            });
+        }
+        chain.push_back({ L"cp", kJniResultFile, kSetDoneFile });
+
+        std::wstring tvCmd = Adb::BuildTvServiceCommand(chain);
+        std::wstring shellCmd =
+            std::wstring(L"mkdir -p ") + kResultDir + L"; rm -f " + kSetDoneFile + L"; " +
+            tvCmd + L" >/dev/null; " +
+            L"i=0; while [ $i -lt 25 ] && [ ! -f " + kSetDoneFile + L" ]; do sleep 0.1; i=$((i+1)); done; " +
+            L"cat " + kSetDoneFile + L" 2>/dev/null";
+
+        auto raw = Adb::Shell(shellCmd, timeoutMs);
+        if (!raw) return false;
+        auto trimmed = Util::Trim(*raw);
+        if (trimmed.empty()) return false;
+        if (trimmed.rfind(L"ERROR", 0) == 0 || trimmed.rfind(L"FATAL", 0) == 0) return false;
         return true;
     }
 
@@ -93,13 +136,7 @@ bool Mtk::DeployAllJars()
 
 bool Mtk::JniSet(std::wstring const& key, int value, int updateFlag)
 {
-    auto res = Adb::TvServiceRun({
-        std::wstring(L"CLASSPATH=") + kMtkJarPath,
-        kProcessPath, kCacheDir,
-        L"MtkDirectTool", L"set", key,
-        std::to_wstring(value), std::to_wstring(updateFlag),
-    });
-    return res.has_value();
+    return RunMtkSync({ L"set", key, std::to_wstring(value), std::to_wstring(updateFlag) }, false);
 }
 
 std::map<std::string, int> Mtk::BatchGetJni(std::vector<std::wstring> const& keys)
@@ -112,9 +149,13 @@ std::map<std::string, int> Mtk::BatchGetJni(std::vector<std::wstring> const& key
         L"MtkDirectTool", L"batchGet",
     };
     parts.insert(parts.end(), keys.begin(), keys.end());
-    if (!Adb::TvServiceRun(parts, 6000)) return out;
-    std::this_thread::sleep_for(std::chrono::milliseconds(450));
-    auto raw = Adb::Shell(std::wstring(L"cat ") + kBatchResultFile, 4000);
+    std::wstring tvCmd = Adb::BuildTvServiceCommand({ parts });
+    std::wstring shellCmd =
+        std::wstring(L"mkdir -p ") + kResultDir + L"; rm -f " + kBatchResultFile + L"; " +
+        tvCmd + L" >/dev/null; " +
+        L"i=0; while [ $i -lt 30 ] && [ ! -f " + kBatchResultFile + L" ]; do sleep 0.1; i=$((i+1)); done; " +
+        L"cat " + kBatchResultFile + L" 2>/dev/null";
+    auto raw = Adb::Shell(shellCmd, 8000);
     if (!raw) return out;
     std::wistringstream iss(*raw);
     std::wstring line;
@@ -132,8 +173,8 @@ std::map<std::string, int> Mtk::BatchGetJni(std::vector<std::wstring> const& key
 bool Mtk::SetBacklight(int value)
 {
     int clamped = std::clamp(value, 1, 100);
-    if (!JniSet(L"g_disp__disp_back_light", clamped, 3)) return false;
-    RefreshPQ();
+    if (!RunMtkSync({ L"set", L"g_disp__disp_back_light", std::to_wstring(clamped), L"3" }, true))
+        return false;
     PutGlobal(L"picture_backlight", clamped);
     PutGlobal(L"xiaomi_picture_backlight", clamped);
     return true;
@@ -144,40 +185,22 @@ bool Mtk::SetColorGains(int r, int g, int b)
     if (r < 524 || r > 1524 || g < 524 || g > 1524 || b < 524 || b > 1524) return false;
     if (!JniSet(L"g_video__clr_temp", 0, 3)) return false;
     PutGlobal(L"picture_color_temperature", 0);
-    auto res = Adb::TvServiceRun({
-        std::wstring(L"CLASSPATH=") + kMtkJarPath,
-        kProcessPath, kCacheDir,
-        L"MtkDirectTool", L"setColorGains",
-        std::to_wstring(r), std::to_wstring(g), std::to_wstring(b),
-    });
-    if (!res) return false;
+    if (!RunMtkSync({ L"setColorGains", std::to_wstring(r), std::to_wstring(g), std::to_wstring(b) }, true))
+        return false;
     PutGlobal(L"picture_red_gain", r);
     PutGlobal(L"picture_green_gain", g);
     PutGlobal(L"picture_blue_gain", b);
-    RefreshPQ();
     return true;
 }
 
 bool Mtk::SetHdrToneMapping(int mtkValue)
 {
-    auto res = Adb::TvServiceRun({
-        std::wstring(L"CLASSPATH=") + kMtkJarPath,
-        kProcessPath, kCacheDir,
-        L"MtkDirectTool", L"hdrToneMapping",
-        std::to_wstring(mtkValue), L"3",
-    });
-    return res.has_value();
+    return RunMtkSync({ L"setHdrToneMapping", std::to_wstring(mtkValue), L"3" }, true);
 }
 
 bool Mtk::SetSoundOutput(int deviceId)
 {
-    auto res = Adb::TvServiceRun({
-        std::wstring(L"CLASSPATH=") + kMtkJarPath,
-        kProcessPath, kCacheDir,
-        L"MtkDirectTool", L"setSoundOutput",
-        std::to_wstring(deviceId),
-    });
-    if (!res) return false;
+    if (!RunMtkSync({ L"setSoundOutput", std::to_wstring(deviceId) }, false)) return false;
     PutGlobal(L"mitv.settings.db.sound.device.output_device", deviceId);
     return true;
 }
@@ -481,15 +504,21 @@ bool Device::QueryFullStateAdb(GPro::MonitorState& s)
     if (GPro::IsDpSource(s.source))
     {
         if (jni.count("g_fusion_picture__dp_edid_version")) s.mode320 = jni["g_fusion_picture__dp_edid_version"] == 3 ? 1 : 0;
-        if (jni.count("g_video__dp_adaptive_sync")) s.freesync = jni["g_video__dp_adaptive_sync"] == 1 ? 1 : 0;
+        if (jni.count("g_video__dp_adaptive_sync")) s.freesync = jni["g_video__dp_adaptive_sync"] != 0 ? 1 : 0;
     }
     else
     {
-        int edid = jni.count("g_fusion_picture__hdmi_edid_version") ? jni["g_fusion_picture__hdmi_edid_version"] : 1;
-        int fs = jni.count("g_video__freesync_switch") ? jni["g_video__freesync_switch"] : 0;
-        auto flags = GPro::ParseHdmiEdidFlags(edid, fs);
-        s.mode320 = flags.mode320 ? 1 : 0;
-        s.freesync = flags.freesync ? 1 : 0;
+        bool hasEdid = jni.count("g_fusion_picture__hdmi_edid_version") > 0;
+        bool hasFs = jni.count("g_video__freesync_switch") > 0;
+        if (hasEdid || hasFs)
+        {
+            int edid = hasEdid ? jni["g_fusion_picture__hdmi_edid_version"] : -1;
+            int fs = hasFs ? jni["g_video__freesync_switch"] : 0;
+            bool knownEdid = (edid == 1 || edid == 3 || edid == 5 || edid == 6);
+            if (hasEdid) s.mode320 = (edid == 5 || edid == 6) ? 1 : 0;
+            bool fsOn = (hasFs && fs == 3) || (knownEdid && (edid == 3 || edid == 5));
+            s.freesync = fsOn ? 1 : 0;
+        }
     }
 
     auto setIf = [&](char const* k, int& dst) { if (vals.count(k)) dst = vals[k]; };

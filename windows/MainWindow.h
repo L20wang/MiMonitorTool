@@ -145,9 +145,6 @@ private:
     winrt::Microsoft::UI::Xaml::Controls::Grid m_presetGrid{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::Button m_restoreBaselineBtn{ nullptr };
     std::vector<PresetCard> m_presetCards;
-    winrt::Microsoft::UI::Xaml::Controls::Grid m_sourceGrid{ nullptr };
-    std::vector<SourceCard> m_cards;
-    std::vector<OptionButton> m_quickLdButtons;
     winrt::Microsoft::UI::Xaml::Controls::Slider m_backlightSlider{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::TextBlock m_backlightValue{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::FontIcon m_backlightIcon{ nullptr };
@@ -191,6 +188,7 @@ private:
     winrt::Microsoft::UI::Xaml::Controls::TextBlock m_lightBrightValue{ nullptr };
     std::vector<OptionButton> m_lightTempButtons;
     std::vector<OptionButton> m_lightColorButtons;
+    std::vector<OptionButton> m_sourceButtons;
     std::vector<OptionButton> m_soundOutputButtons;
 
     std::vector<winrt::Microsoft::UI::Xaml::Shapes::Rectangle> m_dividers;
@@ -204,8 +202,11 @@ private:
     std::function<bool(RECT&)> m_trayRectProvider;
     bool m_volumeDragging{ false };
     bool m_backlightDragging{ false };
+    bool m_volumeThumbWired{ false };
+    bool m_backlightThumbWired{ false };
     bool m_syncingVolume{ false };
     bool m_syncingBacklight{ false };
     double m_panelWidthDip{ 384.0 };
     std::chrono::steady_clock::time_point m_lastHidden{};
+    std::chrono::steady_clock::time_point m_lastFullRefresh{};
 };

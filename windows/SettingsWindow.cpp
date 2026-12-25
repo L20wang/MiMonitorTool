@@ -54,12 +54,26 @@ namespace
         return L"VK" + std::to_wstring(vk);
     }
 
-    constexpr int kSdrModes[] = { 14, 10, 9 };
-    constexpr int kHdrModes[] = { 18, 16, 17 };
-    constexpr int kColorTemps[] = { 0, 1, 2, 8, 3 };
-    constexpr int kGamuts[] = { 0, 3, 6, 4, 5, 7 };
-    constexpr int kResponses[] = { 1, 2, 3 };
-    constexpr int kSources[] = { 29, 23, 24, 30 };
+    constexpr int kSdrModes[]        = { 14, 10, 9 };
+    constexpr int kHdrModes[]        = { 18, 16, 17 };
+    constexpr int kColorTemps[]      = { 0, 1, 2, 8, 3 };
+    constexpr int kGamuts[]          = { 0, 3, 6, 4, 5, 7 };
+    constexpr int kResponses[]       = { 1, 2, 3 };
+    constexpr int kMemcValues[]      = { 0, 1, 2, 3 };
+    constexpr int kHdrToneValues[]   = { 0, 1, 2, 3 };
+    constexpr int kCrosshairValues[] = { 0, 1, 2, 3, 4, 5 };
+    constexpr int kSniperValues[]    = { 0, 1, 3, 5, 7, 10 };
+    constexpr int kFpsValues[]       = { 0, 1, 2 };
+    constexpr int kTimerValues[]     = { 0, 60, 300, 1800, 3600 };
+    constexpr int kSoundOutputs[]    = { 0, 8, 5 };
+    constexpr int kSources[]         = { 29, 23, 24, 30 };
+
+    template<size_t N>
+    int IndexOf(int const (&arr)[N], int value, int fallback = 0)
+    {
+        for (size_t i = 0; i < N; ++i) if (arr[i] == value) return static_cast<int>(i);
+        return fallback;
+    }
 
     void AddCol(Grid const& g, GridUnitType t, double v)
     {
@@ -423,6 +437,50 @@ StackPanel SettingsWindow::BuildPresetsTab()
     m_optSource  = makeChk(L"信号源");     Grid::SetRow(m_optSource,  1); Grid::SetColumn(m_optSource,  2); grpGrid.Children().Append(m_optSource);
     ed.Children().Append(grpGrid);
 
+    auto makeCombo = [](wchar_t const* h, std::vector<std::wstring> const& items) {
+        ComboBox cb; cb.Header(box_value(h)); cb.HorizontalAlignment(HorizontalAlignment::Stretch);
+        for (auto const& s : items) cb.Items().Append(box_value(s));
+        return cb;
+    };
+    auto makeToggle = [](wchar_t const* h) {
+        ToggleSwitch ts; ts.Header(box_value(h));
+        ts.OnContent(box_value(L"开")); ts.OffContent(box_value(L"关"));
+        return ts;
+    };
+    auto makeSliderRow = [](wchar_t const* label, int minVal, int maxVal, int defVal, Slider& outSlider, TextBlock& outText) {
+        Grid row; row.ColumnSpacing(8);
+        AddCol(row, GridUnitType::Pixel, 64);
+        AddCol(row, GridUnitType::Star, 1);
+        AddCol(row, GridUnitType::Pixel, 32);
+        TextBlock lbl; lbl.Text(label); lbl.FontSize(12); lbl.VerticalAlignment(VerticalAlignment::Center);
+        row.Children().Append(lbl);
+        outSlider = Slider(); outSlider.Minimum(minVal); outSlider.Maximum(maxVal); outSlider.StepFrequency(1); outSlider.Value(defVal);
+        outSlider.IsThumbToolTipEnabled(false); outSlider.VerticalAlignment(VerticalAlignment::Center);
+        outText = TextBlock(); outText.Text(std::to_wstring(defVal)); outText.FontSize(12);
+        outText.TextAlignment(TextAlignment::Right); outText.VerticalAlignment(VerticalAlignment::Center);
+        outSlider.ValueChanged([txt = outText](auto const&, RangeBaseValueChangedEventArgs const& a) {
+            txt.Text(std::to_wstring(static_cast<int>(std::lround(a.NewValue()))));
+        });
+        Grid::SetColumn(outSlider, 1); row.Children().Append(outSlider);
+        Grid::SetColumn(outText, 2); row.Children().Append(outText);
+        return row;
+    };
+
+    // 320Hz / FreeSync Sync Row (prominently visible right below group checkboxes)
+    Grid syncRow; syncRow.ColumnSpacing(8);
+    AddCol(syncRow, GridUnitType::Star, 1); AddCol(syncRow, GridUnitType::Star, 1);
+    m_edMode320 = makeToggle(L"320Hz 竞技模式");
+    m_edMode320.Toggled([this](auto const&, auto const&) {
+        if (!m_syncingEditor && m_optSync) m_optSync.IsChecked(true);
+    });
+    m_edFreesync = makeToggle(L"FreeSync Pro");
+    m_edFreesync.Toggled([this](auto const&, auto const&) {
+        if (!m_syncingEditor && m_optSync) m_optSync.IsChecked(true);
+    });
+    syncRow.Children().Append(m_edMode320);
+    Grid::SetColumn(m_edFreesync, 1); syncRow.Children().Append(m_edFreesync);
+    ed.Children().Append(syncRow);
+
     // SDR / HDR Slot Switcher
     Grid slotBar;
     slotBar.ColumnSpacing(8);
@@ -452,12 +510,6 @@ StackPanel SettingsWindow::BuildPresetsTab()
     slotBar.Children().Append(m_slotHdrBtn);
     ed.Children().Append(slotBar);
 
-    auto makeCombo = [](wchar_t const* h, std::vector<std::wstring> const& items) {
-        ComboBox cb; cb.Header(box_value(h)); cb.HorizontalAlignment(HorizontalAlignment::Stretch);
-        for (auto const& s : items) cb.Items().Append(box_value(s));
-        return cb;
-    };
-
     Grid pRow1; pRow1.ColumnSpacing(8); AddCol(pRow1, GridUnitType::Star, 1); AddCol(pRow1, GridUnitType::Star, 1);
     m_edPicMode = makeCombo(L"画面模式", { L"标准", L"游戏", L"电影" });
     m_edLocalDimming = makeCombo(L"精密控光", { L"关", L"低", L"中", L"高" });
@@ -467,39 +519,129 @@ StackPanel SettingsWindow::BuildPresetsTab()
 
     Grid pRow2; pRow2.ColumnSpacing(8); AddCol(pRow2, GridUnitType::Star, 1); AddCol(pRow2, GridUnitType::Star, 1);
     m_edColorTemp = makeCombo(L"色温", { L"冷色", L"标准", L"暖色", L"原色", L"自定义" });
+    m_edColorTemp.SelectionChanged([this](auto const&, auto const&) {
+        if (m_edRgbSection)
+            m_edRgbSection.Visibility(m_edColorTemp.SelectedIndex() == 4 ? Visibility::Visible : Visibility::Collapsed);
+    });
     m_edGamut = makeCombo(L"色域", { L"自动", L"sRGB", L"DCI-P3", L"AdobeRGB", L"BT2020", L"BT709" });
     pRow2.Children().Append(m_edColorTemp);
     Grid::SetColumn(m_edGamut, 1); pRow2.Children().Append(m_edGamut);
     ed.Children().Append(pRow2);
 
+    m_edRgbSection = StackPanel();
+    m_edRgbSection.Spacing(6);
+    m_edRgbSection.Visibility(Visibility::Collapsed);
+    auto addGain = [&](wchar_t const* title, Slider& s) {
+        s = Slider(); s.Header(box_value(title)); s.Minimum(524); s.Maximum(1524); s.StepFrequency(10); s.Value(1024);
+        m_edRgbSection.Children().Append(s);
+    };
+    addGain(L"红增益 (524-1524)", m_edRedGain);
+    addGain(L"绿增益 (524-1524)", m_edGreenGain);
+    addGain(L"蓝增益 (524-1524)", m_edBlueGain);
+    ed.Children().Append(m_edRgbSection);
+
     Grid pRow3; pRow3.ColumnSpacing(8); AddCol(pRow3, GridUnitType::Star, 1); AddCol(pRow3, GridUnitType::Star, 1);
     m_edResponse = makeCombo(L"灰阶响应", { L"普通", L"快速", L"高速" });
-    m_edSource = makeCombo(L"目标信号源（勾选信号源时生效）", { L"DP", L"HDMI 1", L"HDMI 2", L"USB-C" });
+    m_edMemc = makeCombo(L"运动补偿", { L"关", L"低", L"中", L"高" });
     pRow3.Children().Append(m_edResponse);
-    Grid::SetColumn(m_edSource, 1); pRow3.Children().Append(m_edSource);
+    Grid::SetColumn(m_edMemc, 1); pRow3.Children().Append(m_edMemc);
     ed.Children().Append(pRow3);
 
-    Grid blRow; blRow.ColumnSpacing(8); AddCol(blRow, GridUnitType::Pixel, 52); AddCol(blRow, GridUnitType::Star, 1); AddCol(blRow, GridUnitType::Pixel, 32);
-    TextBlock blL; blL.Text(L"背光"); blL.VerticalAlignment(VerticalAlignment::Center); blRow.Children().Append(blL);
-    m_edBacklight = Slider(); m_edBacklight.Minimum(1); m_edBacklight.Maximum(100); m_edBacklight.Value(50);
-    m_edBacklightText = TextBlock(); m_edBacklightText.Text(L"50"); m_edBacklightText.VerticalAlignment(VerticalAlignment::Center);
-    m_edBacklight.ValueChanged([this](auto const&, RangeBaseValueChangedEventArgs const& a) {
-        m_edBacklightText.Text(std::to_wstring(static_cast<int>(std::lround(a.NewValue()))));
-    });
-    Grid::SetColumn(m_edBacklight, 1); blRow.Children().Append(m_edBacklight);
-    Grid::SetColumn(m_edBacklightText, 2); blRow.Children().Append(m_edBacklightText);
-    ed.Children().Append(blRow);
+    m_edHdrTone = makeCombo(L"HDR 色调映射（仅 HDR 槽位生效）", { L"自动", L"关闭", L"明亮", L"标准" });
+    m_edHdrTone.Visibility(Visibility::Collapsed);
+    ed.Children().Append(m_edHdrTone);
 
-    Grid volRow; volRow.ColumnSpacing(8); AddCol(volRow, GridUnitType::Pixel, 52); AddCol(volRow, GridUnitType::Star, 1); AddCol(volRow, GridUnitType::Pixel, 32);
-    TextBlock vL; vL.Text(L"音量"); vL.VerticalAlignment(VerticalAlignment::Center); volRow.Children().Append(vL);
-    m_edVolume = Slider(); m_edVolume.Minimum(0); m_edVolume.Maximum(100); m_edVolume.Value(20);
-    m_edVolumeText = TextBlock(); m_edVolumeText.Text(L"20"); m_edVolumeText.VerticalAlignment(VerticalAlignment::Center);
-    m_edVolume.ValueChanged([this](auto const&, RangeBaseValueChangedEventArgs const& a) {
-        m_edVolumeText.Text(std::to_wstring(static_cast<int>(std::lround(a.NewValue()))));
-    });
-    Grid::SetColumn(m_edVolume, 1); volRow.Children().Append(m_edVolume);
-    Grid::SetColumn(m_edVolumeText, 2); volRow.Children().Append(m_edVolumeText);
-    ed.Children().Append(volRow);
+    Grid pSwRow; pSwRow.ColumnSpacing(8); AddCol(pSwRow, GridUnitType::Star, 1); AddCol(pSwRow, GridUnitType::Star, 1);
+    m_edLightSensor = makeToggle(L"自动光感");
+    m_edDynDef = makeToggle(L"动态清晰度");
+    pSwRow.Children().Append(m_edLightSensor);
+    Grid::SetColumn(m_edDynDef, 1); pSwRow.Children().Append(m_edDynDef);
+    ed.Children().Append(pSwRow);
+
+    ed.Children().Append(makeSliderRow(L"亮度", 1, 100, 50, m_edBacklight, m_edBacklightText));
+
+    // Collapsible Fine Picture Sliders
+    Expander fineExp;
+    fineExp.Header(box_value(L"画面微调（黑色级别 / 对比度 / 饱和度 / 色调 / 锐度）"));
+    fineExp.HorizontalAlignment(HorizontalAlignment::Stretch);
+    fineExp.HorizontalContentAlignment(HorizontalAlignment::Stretch);
+    StackPanel fineBody; fineBody.Spacing(6);
+    fineBody.Children().Append(makeSliderRow(L"黑色级别", 0, 100, 50, m_edBlackLevel, m_edBlackLevelText));
+    fineBody.Children().Append(makeSliderRow(L"对比度",   0, 100, 50, m_edContrast,   m_edContrastText));
+    fineBody.Children().Append(makeSliderRow(L"饱和度",   0, 100, 50, m_edSaturation, m_edSaturationText));
+    fineBody.Children().Append(makeSliderRow(L"色调",     0, 100, 50, m_edHue,        m_edHueText));
+    fineBody.Children().Append(makeSliderRow(L"锐度",     0, 100, 50, m_edSharpness,  m_edSharpnessText));
+    fineExp.Content(fineBody);
+    ed.Children().Append(fineExp);
+
+    // Collapsible Game Tools Section
+    Expander gameExp;
+    gameExp.Header(box_value(L"游戏工具配置（准星 / 狙击镜 / FPS / 定时器）"));
+    gameExp.HorizontalAlignment(HorizontalAlignment::Stretch);
+    gameExp.HorizontalContentAlignment(HorizontalAlignment::Stretch);
+    StackPanel gameBody; gameBody.Spacing(8);
+
+    Grid gRow1; gRow1.ColumnSpacing(8); AddCol(gRow1, GridUnitType::Star, 1); AddCol(gRow1, GridUnitType::Auto, 0);
+    m_edCrosshair = makeCombo(L"游戏准星", { L"关", L"准星 1", L"准星 2", L"准星 3", L"准星 4", L"准星 5" });
+    m_edDynCrosshair = makeToggle(L"动态准星");
+    gRow1.Children().Append(m_edCrosshair);
+    Grid::SetColumn(m_edDynCrosshair, 1); gRow1.Children().Append(m_edDynCrosshair);
+    gameBody.Children().Append(gRow1);
+
+    Grid gRow2; gRow2.ColumnSpacing(8); AddCol(gRow2, GridUnitType::Star, 1); AddCol(gRow2, GridUnitType::Auto, 0);
+    m_edSniperScope = makeCombo(L"狙击镜", { L"关", L"1.1x", L"1.3x", L"1.5x", L"1.7x", L"2.0x" });
+    m_edSniperNight = makeToggle(L"狙击夜视");
+    gRow2.Children().Append(m_edSniperScope);
+    Grid::SetColumn(m_edSniperNight, 1); gRow2.Children().Append(m_edSniperNight);
+    gameBody.Children().Append(gRow2);
+
+    Grid gRow3; gRow3.ColumnSpacing(8); AddCol(gRow3, GridUnitType::Star, 1); AddCol(gRow3, GridUnitType::Star, 1);
+    m_edFpsCounter = makeCombo(L"FPS 计数器", { L"关", L"刷新率", L"柱状图" });
+    m_edGameTimer = makeCombo(L"游戏定时器", { L"关", L"1 分钟", L"5 分钟", L"30 分钟", L"60 分钟" });
+    gRow3.Children().Append(m_edFpsCounter);
+    Grid::SetColumn(m_edGameTimer, 1); gRow3.Children().Append(m_edGameTimer);
+    gameBody.Children().Append(gRow3);
+
+    m_edStopwatch = makeToggle(L"屏幕秒表");
+    gameBody.Children().Append(m_edStopwatch);
+    gameExp.Content(gameBody);
+    ed.Children().Append(gameExp);
+
+    // Collapsible Screen Light Section
+    Expander lightExp;
+    lightExp.Header(box_value(L"屏幕炫彩灯配置"));
+    lightExp.HorizontalAlignment(HorizontalAlignment::Stretch);
+    lightExp.HorizontalContentAlignment(HorizontalAlignment::Stretch);
+    StackPanel lightBody; lightBody.Spacing(8);
+    m_edLightMode = makeCombo(L"灯效模式", { L"照明", L"氛围", L"纯色", L"循环", L"关" });
+    lightBody.Children().Append(m_edLightMode);
+    lightBody.Children().Append(makeSliderRow(L"灯效亮度", 1, 15, 10, m_edLightBright, m_edLightBrightText));
+    Grid lRow; lRow.ColumnSpacing(8); AddCol(lRow, GridUnitType::Star, 1); AddCol(lRow, GridUnitType::Star, 1);
+    m_edLightTemp = makeCombo(L"照明色温", { L"冷白", L"标准", L"暖光" });
+    m_edLightColor = makeCombo(L"纯色预设", { L"青", L"红", L"蓝", L"绿", L"紫" });
+    lRow.Children().Append(m_edLightTemp);
+    Grid::SetColumn(m_edLightColor, 1); lRow.Children().Append(m_edLightColor);
+    lightBody.Children().Append(lRow);
+    lightExp.Content(lightBody);
+    ed.Children().Append(lightExp);
+
+    // Collapsible Audio & Input Source Section
+    Expander audioExp;
+    audioExp.Header(box_value(L"音频与信号源配置"));
+    audioExp.HorizontalAlignment(HorizontalAlignment::Stretch);
+    audioExp.HorizontalContentAlignment(HorizontalAlignment::Stretch);
+    StackPanel audioBody; audioBody.Spacing(8);
+    Grid aRow; aRow.ColumnSpacing(8); AddCol(aRow, GridUnitType::Star, 1); AddCol(aRow, GridUnitType::Star, 1);
+    m_edSoundOutput = makeCombo(L"声音输出设备", { L"扬声器", L"HDMI eARC", L"耳机孔" });
+    m_edSource = makeCombo(L"目标信号源", { L"DP", L"HDMI 1", L"HDMI 2", L"USB-C" });
+    aRow.Children().Append(m_edSoundOutput);
+    Grid::SetColumn(m_edSource, 1); aRow.Children().Append(m_edSource);
+    audioBody.Children().Append(aRow);
+    audioBody.Children().Append(makeSliderRow(L"音量", 0, 100, 20, m_edVolume, m_edVolumeText));
+    m_edMuted = makeToggle(L"静音");
+    audioBody.Children().Append(m_edMuted);
+    audioExp.Content(audioBody);
+    ed.Children().Append(audioExp);
 
     m_presetInfo = InfoBar();
     m_presetInfo.Severity(InfoBarSeverity::Success);
@@ -770,15 +912,39 @@ void SettingsWindow::LoadPresetIntoEditor(std::string const& id)
     for (size_t i = 0; i < keys.size(); ++i) if (keys[i].vk == p->hotkey.vkCode) { keyIdx = static_cast<int>(i); break; }
     m_hkKeyCombo.SelectedIndex(keyIdx);
 
-    auto srcIt = p->sharedValues.find("source");
-    int srcIdx = 0;
-    if (srcIt != p->sharedValues.end())
-        for (int i = 0; i < 4; ++i) if (kSources[i] == srcIt->second) srcIdx = i;
-    m_edSource.SelectedIndex(srcIdx);
+    auto sharedOr = [&](char const* k, int def) {
+        auto it = p->sharedValues.find(k);
+        return it != p->sharedValues.end() ? it->second : def;
+    };
 
-    int vol = p->sharedValues.count("volume") ? p->sharedValues.at("volume") : 20;
+    // Display Sync (320Hz / FreeSync Pro)
+    m_edMode320.IsOn(sharedOr("mode_320", 0) == 1);
+    m_edFreesync.IsOn(sharedOr("freesync", 0) == 1);
+
+    // Game Tools
+    m_edCrosshair.SelectedIndex(IndexOf(kCrosshairValues, sharedOr("crosshair", 0)));
+    m_edDynCrosshair.IsOn(sharedOr("dynamic_crosshair", 0) == 1);
+    m_edSniperScope.SelectedIndex(IndexOf(kSniperValues, sharedOr("sniper_scope", 0)));
+    m_edSniperNight.IsOn(sharedOr("sniper_night", 0) == 1);
+    m_edFpsCounter.SelectedIndex(IndexOf(kFpsValues, sharedOr("fps_counter", 0)));
+    m_edGameTimer.SelectedIndex(IndexOf(kTimerValues, sharedOr("game_timer", 0)));
+    m_edStopwatch.IsOn(sharedOr("stopwatch", 0) == 1);
+
+    // Screen Light
+    m_edLightMode.SelectedIndex(std::clamp(sharedOr("light_mode", 4), 0, 4));
+    int lb = std::clamp(sharedOr("light_brightness", 9), 0, 14) + 1;
+    m_edLightBright.Value(lb);
+    m_edLightBrightText.Text(std::to_wstring(lb));
+    m_edLightTemp.SelectedIndex(std::clamp(sharedOr("light_temp", 1), 0, 2));
+    m_edLightColor.SelectedIndex(std::clamp(sharedOr("light_color", 0), 0, 4));
+
+    // Audio & Source
+    m_edSoundOutput.SelectedIndex(IndexOf(kSoundOutputs, sharedOr("sound_output", 0)));
+    m_edSource.SelectedIndex(IndexOf(kSources, sharedOr("source", 29)));
+    int vol = std::clamp(sharedOr("volume", 20), 0, 100);
     m_edVolume.Value(vol);
     m_edVolumeText.Text(std::to_wstring(vol));
+    m_edMuted.IsOn(sharedOr("muted", 0) == 1);
 
     m_syncingEditor = false;
     LoadSlotFieldsToEditor(m_editingHdrSlot);
@@ -801,26 +967,35 @@ void SettingsWindow::LoadSlotFieldsToEditor(bool hdrSlot)
     auto primary = GPro::PrimaryPictureMode(pm).value_or(14);
     m_edPicMode.SelectedIndex(primary == 10 ? 1 : primary == 9 ? 2 : 0);
 
-    int bl = getOr("backlight", hdrSlot ? 80 : 50);
-    m_edBacklight.Value(bl);
-    m_edBacklightText.Text(std::to_wstring(bl));
-
     m_edLocalDimming.SelectedIndex(std::clamp(getOr("local_dimming", hdrSlot ? 2 : 0), 0, 3));
 
     int ct = getOr("color_temp", 1);
-    int ctIdx = 1;
-    for (int i = 0; i < 5; ++i) if (kColorTemps[i] == ct) ctIdx = i;
-    m_edColorTemp.SelectedIndex(ctIdx);
+    m_edColorTemp.SelectedIndex(IndexOf(kColorTemps, ct, 1));
+    m_edRgbSection.Visibility(ct == 3 ? Visibility::Visible : Visibility::Collapsed);
+    m_edRedGain.Value(std::clamp(getOr("red_gain", 1024), 524, 1524));
+    m_edGreenGain.Value(std::clamp(getOr("green_gain", 1024), 524, 1524));
+    m_edBlueGain.Value(std::clamp(getOr("blue_gain", 1024), 524, 1524));
 
-    int gm = getOr("gamut", 0);
-    int gmIdx = 0;
-    for (int i = 0; i < 6; ++i) if (kGamuts[i] == gm) gmIdx = i;
-    m_edGamut.SelectedIndex(gmIdx);
+    m_edGamut.SelectedIndex(IndexOf(kGamuts, getOr("gamut", 0), 0));
+    m_edResponse.SelectedIndex(IndexOf(kResponses, getOr("response_time", 2), 1));
+    m_edMemc.SelectedIndex(IndexOf(kMemcValues, getOr("memc", 0), 0));
 
-    int rt = getOr("response_time", 2);
-    int rtIdx = 1;
-    for (int i = 0; i < 3; ++i) if (kResponses[i] == rt) rtIdx = i;
-    m_edResponse.SelectedIndex(rtIdx);
+    m_edHdrTone.Visibility(hdrSlot ? Visibility::Visible : Visibility::Collapsed);
+    m_edHdrTone.SelectedIndex(IndexOf(kHdrToneValues, getOr("hdr_tone_mapping", 0), 0));
+
+    m_edLightSensor.IsOn(getOr("light_sensor", 0) == 1);
+    m_edDynDef.IsOn(getOr("dynamic_definition", 0) == 1);
+
+    auto setSlider = [](Slider const& s, TextBlock const& t, int v) {
+        s.Value(v);
+        t.Text(std::to_wstring(v));
+    };
+    setSlider(m_edBacklight,  m_edBacklightText,  std::clamp(getOr("backlight", hdrSlot ? 80 : 50), 1, 100));
+    setSlider(m_edBlackLevel, m_edBlackLevelText, std::clamp(getOr("black_level", 50), 0, 100));
+    setSlider(m_edContrast,   m_edContrastText,   std::clamp(getOr("contrast", 50), 0, 100));
+    setSlider(m_edSaturation, m_edSaturationText, std::clamp(getOr("saturation", 50), 0, 100));
+    setSlider(m_edHue,        m_edHueText,        std::clamp(getOr("hue", 50), 0, 100));
+    setSlider(m_edSharpness,  m_edSharpnessText,  std::clamp(getOr("sharpness", 1), 0, 100));
 }
 
 void SettingsWindow::SaveSlotFieldsFromEditor(bool hdrSlot)
@@ -831,11 +1006,28 @@ void SettingsWindow::SaveSlotFieldsFromEditor(bool hdrSlot)
     slot.populated = true;
     int pmIdx = std::clamp(m_edPicMode.SelectedIndex(), 0, 2);
     slot.values["picture_mode"] = hdrSlot ? kHdrModes[pmIdx] : kSdrModes[pmIdx];
-    slot.values["backlight"] = static_cast<int>(std::lround(m_edBacklight.Value()));
     slot.values["local_dimming"] = std::clamp(m_edLocalDimming.SelectedIndex(), 0, 3);
-    slot.values["color_temp"] = kColorTemps[std::clamp(m_edColorTemp.SelectedIndex(), 0, 4)];
+    int ct = kColorTemps[std::clamp(m_edColorTemp.SelectedIndex(), 0, 4)];
+    slot.values["color_temp"] = ct;
+    if (ct == 3)
+    {
+        slot.values["red_gain"] = std::clamp(static_cast<int>(std::lround(m_edRedGain.Value())), 524, 1524);
+        slot.values["green_gain"] = std::clamp(static_cast<int>(std::lround(m_edGreenGain.Value())), 524, 1524);
+        slot.values["blue_gain"] = std::clamp(static_cast<int>(std::lround(m_edBlueGain.Value())), 524, 1524);
+    }
     slot.values["gamut"] = kGamuts[std::clamp(m_edGamut.SelectedIndex(), 0, 5)];
     slot.values["response_time"] = kResponses[std::clamp(m_edResponse.SelectedIndex(), 0, 2)];
+    slot.values["memc"] = kMemcValues[std::clamp(m_edMemc.SelectedIndex(), 0, 3)];
+    if (hdrSlot)
+        slot.values["hdr_tone_mapping"] = kHdrToneValues[std::clamp(m_edHdrTone.SelectedIndex(), 0, 3)];
+    slot.values["light_sensor"] = m_edLightSensor.IsOn() ? 1 : 0;
+    slot.values["dynamic_definition"] = m_edDynDef.IsOn() ? 1 : 0;
+    slot.values["backlight"] = std::clamp(static_cast<int>(std::lround(m_edBacklight.Value())), 1, 100);
+    slot.values["black_level"] = std::clamp(static_cast<int>(std::lround(m_edBlackLevel.Value())), 0, 100);
+    slot.values["contrast"] = std::clamp(static_cast<int>(std::lround(m_edContrast.Value())), 0, 100);
+    slot.values["saturation"] = std::clamp(static_cast<int>(std::lround(m_edSaturation.Value())), 0, 100);
+    slot.values["hue"] = std::clamp(static_cast<int>(std::lround(m_edHue.Value())), 0, 100);
+    slot.values["sharpness"] = std::clamp(static_cast<int>(std::lround(m_edSharpness.Value())), 0, 100);
 }
 
 void SettingsWindow::SaveEditorToPreset()
@@ -861,8 +1053,31 @@ void SettingsWindow::SaveEditorToPreset()
     p->hotkey.modifiers = kModChoices[modIdx];
     p->hotkey.vkCode = (modIdx == 0) ? 0 : KeyChoices()[keyIdx].vk;
 
+    // Display Sync
+    p->sharedValues["mode_320"] = m_edMode320.IsOn() ? 1 : 0;
+    p->sharedValues["freesync"] = m_edFreesync.IsOn() ? 1 : 0;
+
+    // Game Tools
+    p->sharedValues["crosshair"] = kCrosshairValues[std::clamp(m_edCrosshair.SelectedIndex(), 0, 5)];
+    p->sharedValues["dynamic_crosshair"] = m_edDynCrosshair.IsOn() ? 1 : 0;
+    p->sharedValues["sniper_scope"] = kSniperValues[std::clamp(m_edSniperScope.SelectedIndex(), 0, 5)];
+    p->sharedValues["sniper_night"] = m_edSniperNight.IsOn() ? 1 : 0;
+    p->sharedValues["fps_counter"] = kFpsValues[std::clamp(m_edFpsCounter.SelectedIndex(), 0, 2)];
+    p->sharedValues["game_timer"] = kTimerValues[std::clamp(m_edGameTimer.SelectedIndex(), 0, 4)];
+    p->sharedValues["stopwatch"] = m_edStopwatch.IsOn() ? 1 : 0;
+
+    // Screen Light
+    p->sharedValues["light_mode"] = std::clamp(m_edLightMode.SelectedIndex(), 0, 4);
+    p->sharedValues["light_brightness"] = std::clamp(static_cast<int>(std::lround(m_edLightBright.Value())) - 1, 0, 14);
+    p->sharedValues["light_temp"] = std::clamp(m_edLightTemp.SelectedIndex(), 0, 2);
+    p->sharedValues["light_color"] = std::clamp(m_edLightColor.SelectedIndex(), 0, 4);
+
+    // Audio & Source
+    p->sharedValues["sound_output"] = kSoundOutputs[std::clamp(m_edSoundOutput.SelectedIndex(), 0, 2)];
     p->sharedValues["source"] = kSources[std::clamp(m_edSource.SelectedIndex(), 0, 3)];
-    p->sharedValues["volume"] = static_cast<int>(std::lround(m_edVolume.Value()));
+    p->sharedValues["volume"] = std::clamp(static_cast<int>(std::lround(m_edVolume.Value())), 0, 100);
+    p->sharedValues["muted"] = m_edMuted.IsOn() ? 1 : 0;
+
     SaveSlotFieldsFromEditor(m_editingHdrSlot);
 
     if (OnSavePresetsJson) OnSavePresetsJson(m_store.SaveToJson());

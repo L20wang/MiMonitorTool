@@ -43,7 +43,9 @@ final class MonitorController {
     private static final String MTK_JAR = CACHE_DIR + "/MtkDirectTool.jar";
     private static final String VOL_JAR = CACHE_DIR + "/VolDirectTool.jar";
     private static final String LED_JAR = CACHE_DIR + "/ColorfulLedTool.jar";
-    private static final String BATCH_RESULT_FILE = "/sdcard/Download/Mimonitor_Toolbox/.mtk_batch_result.txt";
+    private static final String JNI_RESULT_FILE = CACHE_DIR + "/.jni_result";
+    private static final String BATCH_RESULT_DIR = "/sdcard/Download/Mimonitor_Toolbox";
+    private static final String BATCH_RESULT_FILE = BATCH_RESULT_DIR + "/.mtk_batch_result.txt";
     private static final String PIC_MODE_ACTION = "com.xiaomi.mitv.action.PIC_MODE_CHANGED";
     private static final String STANDBY_MASK = "persist.appcontrol_w_mask";
     private static final String STANDBY_MASK_VALUE = "-134250497";
@@ -80,6 +82,8 @@ final class MonitorController {
     private boolean volDeployed;
     private boolean ledDeployed;
     private long standbyAt;
+    private int lastSetBacklight = -1;
+    private int lastGlobalBacklightAtSet = -1;
 
     MonitorController(Context context) {
         this.context = context;
@@ -116,19 +120,32 @@ final class MonitorController {
         return ledDeployed;
     }
 
+    private File workDir() {
+        File dir = context.getExternalCacheDir();
+        if (dir == null) dir = context.getCacheDir();
+        if (dir != null && !dir.exists()) dir.mkdirs();
+        return dir;
+    }
+
     private boolean deployJar(String asset, String remotePath) {
         if (!TvServiceBridge.isAvailable()) return false;
         File staged = stageAsset(asset);
         if (staged == null) return false;
-        boolean copied = TvServiceBridge.runArgs("cp", staged.getAbsolutePath(), remotePath);
-        if (!copied) Log.w(TAG, "Failed to deploy " + asset + " -> " + remotePath);
-        return copied;
+        boolean copied = TvServiceBridge.runChain(
+                new String[]{"cp", staged.getAbsolutePath(), remotePath},
+                new String[]{"chmod", "644", remotePath});
+        if (!copied) {
+            Log.w(TAG, "Failed to deploy " + asset + " -> " + remotePath);
+            return false;
+        }
+        SystemClock.sleep(250);
+        return true;
     }
 
     private File stageAsset(String asset) {
         try {
-            File dir = context.getExternalCacheDir();
-            if (dir == null) dir = context.getCacheDir();
+            File dir = workDir();
+            if (dir == null) return null;
             File target = new File(dir, asset);
             try (InputStream input = context.getAssets().open(asset);
                  OutputStream output = new FileOutputStream(target)) {
@@ -153,15 +170,96 @@ final class MonitorController {
 
     // MARK: Low-level helpers
 
+    private static String readFirstLine(File file) {
+        try (BufferedReader br = new BufferedReader(
+                new InputStreamReader(new FileInputStream(file), StandardCharsets.UTF_8))) {
+            String line = br.readLine();
+            return line == null ? "" : line.trim();
+        } catch (IOException ignored) {
+            return "";
+        }
+    }
+
+    /**
+     * Runs an MtkDirectTool command sequentially via TvService, optionally followed by
+     * PIC_MODE_CHANGED inside the same sh process (preventing async race conditions),
+     * then copies .jni_result into our app's own externalCacheDir so API 34 can read it.
+     */
+    private boolean runMtkSync(boolean refreshPq, String... mtkArgs) {
+        if (!TvServiceBridge.isAvailable()) return false;
+        for (int attempt = 0; attempt < 2; attempt++) {
+            if (attempt == 1) {
+                mtkDeployed = false;
+                Log.w(TAG, "Retrying MtkDirectTool after re-deploying JAR");
+            }
+            if (!ensureMtkJar()) return false;
+
+            File dir = workDir();
+            File localDone = dir != null ? new File(dir, ".jni_done.txt") : null;
+            if (localDone != null && localDone.exists()) localDone.delete();
+
+            String[] appProc = new String[4 + mtkArgs.length];
+            appProc[0] = "CLASSPATH=" + MTK_JAR;
+            appProc[1] = "/system/bin/app_process";
+            appProc[2] = CACHE_DIR;
+            appProc[3] = "MtkDirectTool";
+            System.arraycopy(mtkArgs, 0, appProc, 4, mtkArgs.length);
+
+            boolean sent;
+            if (localDone != null) {
+                String donePath = localDone.getAbsolutePath();
+                if (refreshPq) {
+                    sent = TvServiceBridge.runChain(
+                            new String[]{"rm", "-f", JNI_RESULT_FILE, donePath},
+                            appProc,
+                            new String[]{"am", "broadcast", "-a", PIC_MODE_ACTION, "--ei", "picmode", "7"},
+                            new String[]{"cp", JNI_RESULT_FILE, donePath},
+                            new String[]{"chmod", "644", donePath});
+                } else {
+                    sent = TvServiceBridge.runChain(
+                            new String[]{"rm", "-f", JNI_RESULT_FILE, donePath},
+                            appProc,
+                            new String[]{"cp", JNI_RESULT_FILE, donePath},
+                            new String[]{"chmod", "644", donePath});
+                }
+            } else if (refreshPq) {
+                sent = TvServiceBridge.runChain(
+                        appProc,
+                        new String[]{"am", "broadcast", "-a", PIC_MODE_ACTION, "--ei", "picmode", "7"});
+            } else {
+                sent = TvServiceBridge.runArgs(appProc);
+            }
+            if (!sent) continue;
+            if (localDone == null) {
+                SystemClock.sleep(450);
+                return true;
+            }
+            long deadline = SystemClock.elapsedRealtime() + 2600L;
+            while (SystemClock.elapsedRealtime() < deadline) {
+                if (localDone.exists() && localDone.length() > 0) {
+                    String res = readFirstLine(localDone);
+                    if (!res.isEmpty() && !res.startsWith("ERROR") && !res.startsWith("FATAL")) {
+                        return true;
+                    }
+                    Log.w(TAG, "MtkDirectTool returned error: " + res);
+                    break;
+                }
+                SystemClock.sleep(50);
+            }
+        }
+        return false;
+    }
+
+    private boolean jniSet(String key, int value, int updateFlag, boolean refreshPq) {
+        return runMtkSync(refreshPq, "set", key, Integer.toString(value), Integer.toString(updateFlag));
+    }
+
     private boolean jniSet(String key, int value, int updateFlag) {
-        if (!TvServiceBridge.isAvailable() || !ensureMtkJar()) return false;
-        return TvServiceBridge.runArgs(
-                "CLASSPATH=" + MTK_JAR, "/system/bin/app_process", CACHE_DIR,
-                "MtkDirectTool", "set", key, Integer.toString(value), Integer.toString(updateFlag));
+        return jniSet(key, value, updateFlag, false);
     }
 
     private boolean jniSet(String key, int value) {
-        return jniSet(key, value, 3);
+        return jniSet(key, value, 3, false);
     }
 
     private void refreshPictureMode() {
@@ -173,11 +271,16 @@ final class MonitorController {
         }
     }
 
-    private boolean putGlobal(String key, int value) {
+    private boolean putGlobalDirect(String key, int value) {
         try {
-            if (Settings.Global.putInt(context.getContentResolver(), key, value)) return true;
+            return Settings.Global.putInt(context.getContentResolver(), key, value);
         } catch (RuntimeException ignored) {
+            return false;
         }
+    }
+
+    private boolean putGlobal(String key, int value) {
+        if (putGlobalDirect(key, value)) return true;
         return TvServiceBridge.runArgs("settings", "put", "global", key, Integer.toString(value));
     }
 
@@ -191,38 +294,61 @@ final class MonitorController {
 
     private Map<String, Integer> batchGetJni(String... keys) {
         Map<String, Integer> map = new HashMap<>();
-        if (!TvServiceBridge.isAvailable() || !ensureMtkJar() || keys.length == 0) return map;
-        String[] args = new String[5 + keys.length];
-        args[0] = "CLASSPATH=" + MTK_JAR;
-        args[1] = "/system/bin/app_process";
-        args[2] = CACHE_DIR;
-        args[3] = "MtkDirectTool";
-        args[4] = "batchGet";
-        System.arraycopy(keys, 0, args, 5, keys.length);
-        File resultFile = new File(BATCH_RESULT_FILE);
-        long beforeModified = resultFile.exists() ? resultFile.lastModified() : 0L;
-        if (!TvServiceBridge.runArgs(args)) return map;
-        long deadline = SystemClock.elapsedRealtime() + 1800L;
-        while (SystemClock.elapsedRealtime() < deadline) {
-            if (resultFile.exists() && resultFile.lastModified() > beforeModified) break;
-            SystemClock.sleep(60);
-        }
-        if (!resultFile.exists()) return map;
-        try (BufferedReader br = new BufferedReader(
-                new InputStreamReader(new FileInputStream(resultFile), StandardCharsets.UTF_8))) {
-            String line;
-            while ((line = br.readLine()) != null) {
-                int eq = line.indexOf('=');
-                if (eq <= 0) continue;
-                String k = line.substring(0, eq).trim();
-                String v = line.substring(eq + 1).trim();
-                if (k.startsWith("__") || v.startsWith("ERROR")) continue;
-                try {
-                    map.put(k, Integer.parseInt(v));
-                } catch (NumberFormatException ignored) {
-                }
+        if (!TvServiceBridge.isAvailable() || keys.length == 0) return map;
+        File dir = workDir();
+        if (dir == null) return map;
+        File localResult = new File(dir, ".mtk_batch_result.txt");
+        String localPath = localResult.getAbsolutePath();
+
+        for (int attempt = 0; attempt < 2; attempt++) {
+            if (attempt == 1) {
+                mtkDeployed = false;
+                Log.w(TAG, "Retrying batchGetJni after re-deploying MtkDirectTool.jar");
             }
-        } catch (IOException ignored) {
+            if (!ensureMtkJar()) return map;
+            if (localResult.exists()) localResult.delete();
+
+            String[] batchCmd = new String[5 + keys.length];
+            batchCmd[0] = "CLASSPATH=" + MTK_JAR;
+            batchCmd[1] = "/system/bin/app_process";
+            batchCmd[2] = CACHE_DIR;
+            batchCmd[3] = "MtkDirectTool";
+            batchCmd[4] = "batchGet";
+            System.arraycopy(keys, 0, batchCmd, 5, keys.length);
+
+            boolean sent = TvServiceBridge.runChain(
+                    new String[]{"mkdir", "-p", BATCH_RESULT_DIR},
+                    new String[]{"rm", "-f", BATCH_RESULT_FILE, localPath},
+                    batchCmd,
+                    new String[]{"cp", BATCH_RESULT_FILE, localPath},
+                    new String[]{"chmod", "644", localPath});
+            if (!sent) continue;
+
+            long deadline = SystemClock.elapsedRealtime() + 3000L;
+            while (SystemClock.elapsedRealtime() < deadline) {
+                if (localResult.exists() && localResult.length() > 0) break;
+                SystemClock.sleep(60);
+            }
+            if (!localResult.exists() || localResult.length() == 0) continue;
+
+            try (BufferedReader br = new BufferedReader(
+                    new InputStreamReader(new FileInputStream(localResult), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = br.readLine()) != null) {
+                    int eq = line.indexOf('=');
+                    if (eq <= 0) continue;
+                    String k = line.substring(0, eq).trim();
+                    String v = line.substring(eq + 1).trim();
+                    if (k.startsWith("__") || v.startsWith("ERROR")) continue;
+                    try {
+                        map.put(k, Integer.parseInt(v));
+                    } catch (NumberFormatException ignored) {
+                    }
+                }
+            } catch (IOException error) {
+                Log.w(TAG, "Unable to read local batchGet result", error);
+            }
+            if (!map.isEmpty()) break;
         }
         return map;
     }
@@ -350,10 +476,19 @@ final class MonitorController {
     String setBacklight(int level) {
         int value = Math.max(1, Math.min(100, level));
         if (!TvServiceBridge.isAvailable()) return "unsupported";
-        if (!jniSet("g_disp__disp_back_light", value)) return "unavailable";
-        refreshPictureMode();
-        putGlobal("picture_backlight", value);
-        putGlobal("xiaomi_picture_backlight", value);
+        if (!jniSet("g_disp__disp_back_light", value, 3, true)) return "unavailable";
+        int prevGlobal = setting("picture_backlight");
+        boolean savedA = putGlobalDirect("picture_backlight", value);
+        boolean savedB = putGlobalDirect("xiaomi_picture_backlight", value);
+        if (savedA || savedB) {
+            lastSetBacklight = -1;
+            lastGlobalBacklightAtSet = -1;
+        } else {
+            // Remember the hardware-applied brightness if WRITE_SECURE_SETTINGS wasn't granted
+            // so STATE polls don't snap the slider back to stale Settings.Global values.
+            lastSetBacklight = value;
+            lastGlobalBacklightAtSet = prevGlobal;
+        }
         return null;
     }
 
@@ -412,7 +547,7 @@ final class MonitorController {
 
             case "light_sensor": {
                 int v = value == 1 ? 1 : 0;
-                if (!jniSet("g_video__light_sensor_switch", v, 1)) return "unavailable";
+                if (!jniSet("g_video__light_sensor_switch", v, 1, false)) return "unavailable";
                 putGlobal("tv_picture_light_sensor", v);
                 return null;
             }
@@ -438,40 +573,32 @@ final class MonitorController {
             case "color_temp": {
                 int mtk = xiaomiToMtkColorTemp(value);
                 if (mtk < 0) return "invalid_argument";
-                if (!jniSet("g_video__clr_temp", mtk)) return "unavailable";
+                if (!jniSet("g_video__clr_temp", mtk, 3, true)) return "unavailable";
                 putGlobal("picture_color_temperature", mtk);
-                refreshPictureMode();
                 return null;
             }
 
             case "local_dimming": {
                 if (value < 0 || value > 3) return "invalid_argument";
-                if (!jniSet("g_video__vid_local_dimming", value)) return "unavailable";
+                if (!jniSet("g_video__vid_local_dimming", value, 3, true)) return "unavailable";
                 putGlobal("picture_local_dimming", value);
                 putGlobal("tv_picture_video_local_dimming", value);
-                refreshPictureMode();
                 return null;
             }
 
             case "hdr_tone_mapping": {
                 int mtk = hdrToneUiToMtk(value);
                 if (mtk < 0) return "invalid_argument";
-                if (!ensureMtkJar()) return "unavailable";
-                boolean ok = TvServiceBridge.runArgs(
-                        "CLASSPATH=" + MTK_JAR, "/system/bin/app_process", CACHE_DIR,
-                        "MtkDirectTool", "hdrToneMapping", Integer.toString(mtk), "3");
-                if (!ok) return "unavailable";
+                if (!runMtkSync(true, "setHdrToneMapping", Integer.toString(mtk), "3")) return "unavailable";
                 putGlobal("picture_hdr_tone_mapping", mtk);
                 putGlobal("settings_display_hdr_color_tone", value);
-                refreshPictureMode();
                 return null;
             }
 
             case "dynamic_definition": {
                 int v = value == 1 ? 1 : 0;
-                if (!jniSet("g_video__vid_insert_black", v)) return "unavailable";
+                if (!jniSet("g_video__vid_insert_black", v, 3, true)) return "unavailable";
                 putGlobal("picture_dynamic_definition", v);
-                refreshPictureMode();
                 return null;
             }
 
@@ -479,32 +606,29 @@ final class MonitorController {
                 if (value < 0 || value > 4) return "invalid_argument";
                 int mode = setting("picture_mode", 14);
                 if (MEMC_GAME_MODES.contains(mode)) {
-                    if (!jniSet("g_video__vid_game_mode_with_memc_switch", value)) return "unavailable";
+                    if (!jniSet("g_video__vid_game_mode_with_memc_switch", value, 3, true)) return "unavailable";
                     putGlobal(MEMC_GAME_SETTINGS_KEY, value);
                     putGlobal(MEMC_GAME_PREF_KEY, value);
                 } else {
-                    if (!jniSet("g_video__vid_mjc_effect", value)) return "unavailable";
+                    if (!jniSet("g_video__vid_mjc_effect", value, 3, true)) return "unavailable";
                     putGlobal(MEMC_SETTINGS_KEY, value);
                 }
                 putGlobal(MEMC_SAVE_KEY, value);
-                refreshPictureMode();
                 return null;
             }
 
             case "response_time": {
                 if (value < 1 || value > 3) return "invalid_argument";
-                if (!jniSet("g_video__vid_od_response_time", value)) return "unavailable";
+                if (!jniSet("g_video__vid_od_response_time", value, 3, true)) return "unavailable";
                 putGlobal("picture_response_time", value);
-                refreshPictureMode();
                 return null;
             }
 
             case "gamut": {
                 if (value < 0 || value > 7) return "invalid_argument";
-                if (!jniSet("g_video__vid_gamut_mapping_mode", value)) return "unavailable";
+                if (!jniSet("g_video__vid_gamut_mapping_mode", value, 3, true)) return "unavailable";
                 putGlobal("tv_picture_advanced_video_color_space", value);
                 putGlobal("tv_picture_video_color_space", value);
-                refreshPictureMode();
                 return null;
             }
 
@@ -539,11 +663,7 @@ final class MonitorController {
 
             case "sound_output": {
                 if (value != 0 && value != 3 && value != 5 && value != 8) return "invalid_argument";
-                if (!ensureMtkJar()) return "unavailable";
-                boolean ok = TvServiceBridge.runArgs(
-                        "CLASSPATH=" + MTK_JAR, "/system/bin/app_process", CACHE_DIR,
-                        "MtkDirectTool", "setSoundOutput", Integer.toString(value));
-                if (!ok) return "unavailable";
+                if (!runMtkSync(false, "setSoundOutput", Integer.toString(value))) return "unavailable";
                 putGlobal(SOUND_OUTPUT_KEY, value);
                 return null;
             }
@@ -576,39 +696,37 @@ final class MonitorController {
         int src = setting(LAST_SOURCE, 23);
         if (isDpSource(src)) {
             if (wantFreesync != null) {
-                if (!jniSet("g_video__dp_adaptive_sync", wantFreesync ? 1 : 0)) return "unavailable";
+                boolean refresh = (want320 == null);
+                if (!jniSet("g_video__dp_adaptive_sync", wantFreesync ? 1 : 0, 3, refresh)) return "unavailable";
             }
             if (want320 != null) {
-                if (!jniSet("g_fusion_picture__dp_edid_version", want320 ? 3 : 2)) return "unavailable";
+                if (!jniSet("g_fusion_picture__dp_edid_version", want320 ? 3 : 2, 3, true)) return "unavailable";
             }
-            refreshPictureMode();
             return null;
         }
         Map<String, Integer> cur = batchGetJni("g_fusion_picture__hdmi_edid_version", "g_video__freesync_switch");
         int curEdid = cur.getOrDefault("g_fusion_picture__hdmi_edid_version", 1);
         int curFs = cur.getOrDefault("g_video__freesync_switch", 0);
+        boolean knownEdid = (curEdid == 1 || curEdid == 3 || curEdid == 5 || curEdid == 6);
         boolean is320 = want320 != null ? want320 : (curEdid == 5 || curEdid == 6);
-        boolean isFs = wantFreesync != null ? wantFreesync : (curEdid == 3 || curEdid == 5 || curFs == 3);
-        if (!jniSet("g_video__freesync_switch", isFs ? 3 : 0)) return "unavailable";
-        if (!jniSet("g_fusion_picture__hdmi_edid_version", hdmiEdidFor(is320, isFs))) return "unavailable";
-        refreshPictureMode();
+        boolean isFs = wantFreesync != null ? wantFreesync
+                : (knownEdid ? (curEdid == 3 || curEdid == 5) : (curFs == 3));
+        if (!jniSet("g_video__freesync_switch", isFs ? 3 : 0, 3, false)) return "unavailable";
+        if (!jniSet("g_fusion_picture__hdmi_edid_version", hdmiEdidFor(is320, isFs), 3, true)) return "unavailable";
         return null;
     }
 
     String setColorGains(int r, int g, int b) {
         if (r < 524 || r > 1524 || g < 524 || g > 1524 || b < 524 || b > 1524) return "invalid_argument";
-        if (!ensureMtkJar()) return "unavailable";
-        if (!jniSet("g_video__clr_temp", 0)) return "unavailable";
+        if (!jniSet("g_video__clr_temp", 0, 3, false)) return "unavailable";
         putGlobal("picture_color_temperature", 0);
-        boolean ok = TvServiceBridge.runArgs(
-                "CLASSPATH=" + MTK_JAR, "/system/bin/app_process", CACHE_DIR,
-                "MtkDirectTool", "setColorGains",
-                Integer.toString(r), Integer.toString(g), Integer.toString(b));
-        if (!ok) return "unavailable";
+        if (!runMtkSync(true, "setColorGains",
+                Integer.toString(r), Integer.toString(g), Integer.toString(b))) {
+            return "unavailable";
+        }
         putGlobal("picture_red_gain", r);
         putGlobal("picture_green_gain", g);
         putGlobal("picture_blue_gain", b);
-        refreshPictureMode();
         return null;
     }
 
@@ -654,8 +772,9 @@ final class MonitorController {
     }
 
     String resetPictureMode() {
-        if (!jniSet("g_fusion_picture__pic_reset_def_bypicmode", 0)) return "unavailable";
-        refreshPictureMode();
+        if (!jniSet("g_fusion_picture__pic_reset_def_bypicmode", 0, 3, true)) return "unavailable";
+        lastSetBacklight = -1;
+        lastGlobalBacklightAtSet = -1;
         return null;
     }
 
@@ -787,6 +906,15 @@ final class MonitorController {
         addSource(body);
         int bl = setting("picture_backlight");
         if (bl < 1 || bl > 100) bl = setting("xiaomi_picture_backlight");
+        if (lastSetBacklight >= 1 && lastSetBacklight <= 100) {
+            if (bl == lastGlobalBacklightAtSet) {
+                bl = lastSetBacklight;
+            } else if (bl >= 1 && bl <= 100) {
+                // Settings.Global changed externally (e.g. monitor remote) -> adopt new value.
+                lastSetBacklight = -1;
+                lastGlobalBacklightAtSet = -1;
+            }
+        }
         if (bl >= 1 && bl <= 100) body.put("backlight", bl);
         addAudio(body);
         int pm = setting("picture_mode");
@@ -818,7 +946,11 @@ final class MonitorController {
                 "g_video__dp_adaptive_sync");
 
         if (jni.containsKey("g_disp__disp_back_light")) {
-            body.put("backlight", jni.get("g_disp__disp_back_light"));
+            int hwBl = jni.get("g_disp__disp_back_light");
+            if (hwBl >= 1 && hwBl <= 100) {
+                body.put("backlight", hwBl);
+                if (lastSetBacklight >= 1) lastSetBacklight = hwBl;
+            }
         }
         int ld = jni.containsKey("g_video__vid_local_dimming")
                 ? jni.get("g_video__vid_local_dimming") : setting("picture_local_dimming", 0);
@@ -848,15 +980,25 @@ final class MonitorController {
         body.put("memc", Math.max(0, Math.min(4, memc)));
 
         if (isDpSource(source)) {
-            int dpEdid = jni.getOrDefault("g_fusion_picture__dp_edid_version", 2);
-            int dpFs = jni.getOrDefault("g_video__dp_adaptive_sync", 0);
-            body.put("mode320", dpEdid == 3 ? 1 : 0);
-            body.put("freesync", dpFs == 1 ? 1 : 0);
+            if (jni.containsKey("g_fusion_picture__dp_edid_version")) {
+                body.put("mode320", jni.get("g_fusion_picture__dp_edid_version") == 3 ? 1 : 0);
+            }
+            if (jni.containsKey("g_video__dp_adaptive_sync")) {
+                body.put("freesync", jni.get("g_video__dp_adaptive_sync") != 0 ? 1 : 0);
+            }
         } else {
-            int hdmiEdid = jni.getOrDefault("g_fusion_picture__hdmi_edid_version", 1);
-            int hdmiFs = jni.getOrDefault("g_video__freesync_switch", 0);
-            body.put("mode320", (hdmiEdid == 5 || hdmiEdid == 6) ? 1 : 0);
-            body.put("freesync", (hdmiEdid == 3 || hdmiEdid == 5 || hdmiFs == 3) ? 1 : 0);
+            Integer hdmiEdid = jni.get("g_fusion_picture__hdmi_edid_version");
+            Integer hdmiFs = jni.get("g_video__freesync_switch");
+            if (hdmiEdid != null) {
+                body.put("mode320", (hdmiEdid == 5 || hdmiEdid == 6) ? 1 : 0);
+            }
+            boolean knownEdid = hdmiEdid != null
+                    && (hdmiEdid == 1 || hdmiEdid == 3 || hdmiEdid == 5 || hdmiEdid == 6);
+            if (knownEdid || hdmiFs != null) {
+                boolean fsOn = (hdmiFs != null && hdmiFs == 3)
+                        || (knownEdid && (hdmiEdid == 3 || hdmiEdid == 5));
+                body.put("freesync", fsOn ? 1 : 0);
+            }
         }
 
         body.put("blackLevel", setting("picture_brightness", 50));

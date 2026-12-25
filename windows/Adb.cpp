@@ -233,16 +233,30 @@ bool Adb::InstallApk(std::wstring const& localApkPath)
     return result && result->exitCode == 0;
 }
 
-std::optional<std::wstring> Adb::TvServiceRun(std::vector<std::wstring> const& parts, int timeoutMs)
+std::wstring Adb::BuildTvServiceCommand(std::vector<std::vector<std::wstring>> const& commands)
 {
     std::wstring encoded;
-    for (auto const& part : parts)
+    for (size_t i = 0; i < commands.size(); ++i)
     {
-        encoded += L"\\${IFS}";
-        encoded += part;
+        if (i > 0) encoded += L";";
+        for (auto const& part : commands[i])
+        {
+            encoded += L"\\${IFS}";
+            encoded += part;
+        }
     }
     std::wstring command = L"service call TvService 3 s16 \"sh -c eval";
     command += encoded;
     command += L"\"";
-    return Shell(command, timeoutMs);
+    return command;
+}
+
+std::optional<std::wstring> Adb::TvServiceRun(std::vector<std::wstring> const& parts, int timeoutMs)
+{
+    return Shell(BuildTvServiceCommand({ parts }), timeoutMs);
+}
+
+std::optional<std::wstring> Adb::TvServiceRunChained(std::vector<std::vector<std::wstring>> const& commands, int timeoutMs)
+{
+    return Shell(BuildTvServiceCommand(commands), timeoutMs);
 }

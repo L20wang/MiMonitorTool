@@ -407,60 +407,8 @@ StackPanel MainWindow::BuildQuickTab()
         return label;
     };
 
-    // Signal Sources 2x2 Grid (exact MonitorSwitch aesthetic!)
-    tab.Children().Append(sectionLabel(L"信号源"));
-    m_sourceGrid = Grid();
-    m_sourceGrid.ColumnSpacing(10);
-    m_sourceGrid.RowSpacing(10);
-    AddColumn(m_sourceGrid, GridUnitType::Star, 1);
-    AddColumn(m_sourceGrid, GridUnitType::Star, 1);
-    AddRow(m_sourceGrid, GridUnitType::Auto, 0);
-    AddRow(m_sourceGrid, GridUnitType::Auto, 0);
-
-    int idx = 0;
-    for (auto const& item : GPro::kSourceItems)
-    {
-        StackPanel tile;
-        tile.Spacing(5);
-        ToggleButton btn;
-        btn.Height(50);
-        btn.HorizontalAlignment(HorizontalAlignment::Stretch);
-        btn.CornerRadius(CornerRadius{ 6, 6, 6, 6 });
-        ToolTipService::SetToolTip(btn, box_value(std::wstring(L"切换到 ") + item.nameWide));
-        FontIcon icon;
-        icon.Glyph(item.id == 30 ? L"\uE88E" : L"\uE7F4");
-        icon.FontSize(20);
-        btn.Content(icon);
-        int srcId = item.id;
-        btn.Click([this, srcId](auto const&, auto const&) {
-            m_send(TrayProtocol::Command::SwitchSource, srcId);
-        });
-        tile.Children().Append(btn);
-
-        TextBlock lbl;
-        lbl.Text(item.nameWide);
-        lbl.FontSize(12);
-        lbl.HorizontalAlignment(HorizontalAlignment::Center);
-        m_primaryTexts.push_back(lbl);
-        tile.Children().Append(lbl);
-
-        Grid::SetRow(tile, idx / 2);
-        Grid::SetColumn(tile, idx % 2);
-        m_sourceGrid.Children().Append(tile);
-        m_cards.push_back({ item.id, btn });
-        ++idx;
-    }
-    tab.Children().Append(m_sourceGrid);
-
-    // Quick Local Dimming Bar
-    tab.Children().Append(sectionLabel(L"精密控光"));
-    tab.Children().Append(BuildOptionRow(
-        { { 0, L"关" }, { 1, L"低" }, { 2, L"中" }, { 3, L"高" } },
-        m_quickLdButtons,
-        [this](int v) { m_sendParam("local_dimming", v); }));
-
-    // Backlight & Volume Sliders
-    tab.Children().Append(sectionLabel(L"背光"));
+    // Brightness & Volume Sliders
+    tab.Children().Append(sectionLabel(L"亮度"));
     tab.Children().Append(BuildBacklightRow());
 
     tab.Children().Append(sectionLabel(L"音量"));
@@ -904,6 +852,12 @@ StackPanel MainWindow::BuildLightRemoteTab()
             applyLight(2, m_state.monitor.lightBrightness, m_state.monitor.lightTemp, c);
         }));
 
+    tab.Children().Append(label(L"信号源"));
+    tab.Children().Append(BuildOptionRow(
+        { { 29, L"DP" }, { 23, L"HDMI 1" }, { 24, L"HDMI 2" }, { 30, L"USB-C" } },
+        m_sourceButtons,
+        [this](int v) { m_send(TrayProtocol::Command::SwitchSource, v); }));
+
     tab.Children().Append(label(L"声音输出设备"));
     tab.Children().Append(BuildOptionRow(
         { { 0, L"扬声器" }, { 8, L"HDMI eARC" }, { 5, L"耳机孔" } },
@@ -1027,9 +981,14 @@ void MainWindow::SelectTab(int index)
         m_tabButtons[i].IsChecked(active);
         m_tabPanels[i].Visibility(active ? Visibility::Visible : Visibility::Collapsed);
     }
-    if (m_activeTab > 0 && m_state.online && !m_state.monitor.fullStateLoaded)
+    if (m_activeTab > 0 && m_state.online)
     {
-        m_send(TrayProtocol::Command::RefreshFull, 0);
+        auto now = std::chrono::steady_clock::now();
+        if (!m_state.monitor.fullStateLoaded || now - m_lastFullRefresh >= std::chrono::seconds(2))
+        {
+            m_lastFullRefresh = now;
+            m_send(TrayProtocol::Command::RefreshFull, 0);
+        }
     }
     ResizeToFitContent();
     if (m_appWindow && m_appWindow.IsVisible()) PositionPanel();
@@ -1059,8 +1018,10 @@ void MainWindow::WireSliders()
             if (!m_backlightDragging) StartCommit(false);
         });
         m_backlightSlider.Loaded([this](auto const&, auto const&) {
+            if (m_backlightThumbWired) return;
             if (auto thumb = FindThumbInTree(m_backlightSlider))
             {
+                m_backlightThumbWired = true;
                 thumb.DragStarted([this](auto const&, auto const&) {
                     m_backlightDragging = true; StopCommit(false);
                     m_send(TrayProtocol::Command::BeginBacklightDrag, 0);
@@ -1079,8 +1040,10 @@ void MainWindow::WireSliders()
             if (!m_volumeDragging) StartCommit(true);
         });
         m_volumeSlider.Loaded([this](auto const&, auto const&) {
+            if (m_volumeThumbWired) return;
             if (auto thumb = FindThumbInTree(m_volumeSlider))
             {
+                m_volumeThumbWired = true;
                 thumb.DragStarted([this](auto const&, auto const&) {
                     m_volumeDragging = true; StopCommit(true);
                     m_send(TrayProtocol::Command::BeginVolumeDrag, 0);
@@ -1185,17 +1148,7 @@ void MainWindow::UpdateQuickControls()
     if (m_restoreBaselineBtn)
         m_restoreBaselineBtn.Visibility(!activeId.empty() && m_presetStore.Baseline() ? Visibility::Visible : Visibility::Collapsed);
 
-    for (auto const& card : m_cards)
-    {
-        card.button.IsChecked(m_state.monitor.source == card.id);
-        card.button.IsEnabled(online);
-    }
-    for (auto const& b : m_quickLdButtons)
-    {
-        b.button.IsChecked(m_state.monitor.localDimming == b.value);
-        b.button.IsEnabled(online);
-    }
-    if (m_backlightSlider) m_backlightSlider.IsEnabled(online && m_state.monitor.backlight > 0);
+    if (m_backlightSlider) m_backlightSlider.IsEnabled(online);
     if (m_volumeSlider) m_volumeSlider.IsEnabled(online);
     if (m_muteButton) m_muteButton.IsEnabled(online);
 }
@@ -1265,6 +1218,7 @@ void MainWindow::UpdateLightControls()
     for (auto const& b : m_lightModeButtons) { b.button.IsChecked(b.value == m.lightMode); b.button.IsEnabled(online); }
     for (auto const& b : m_lightTempButtons) { b.button.IsChecked(b.value == m.lightTemp); b.button.IsEnabled(online); }
     for (auto const& b : m_lightColorButtons) { b.button.IsChecked(b.value == m.lightColor); b.button.IsEnabled(online); }
+    for (auto const& b : m_sourceButtons) { b.button.IsChecked(b.value == m.source); b.button.IsEnabled(online); }
     for (auto const& b : m_soundOutputButtons) { b.button.IsChecked(b.value == m.soundOutput); b.button.IsEnabled(online); }
     m_lightBrightSlider.Value(m.lightBrightness + 1);
     m_lightBrightSlider.IsEnabled(online);
