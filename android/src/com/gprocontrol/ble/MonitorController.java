@@ -90,9 +90,6 @@ final class MonitorController {
     private long standbyAt;
     private int lastSetBacklight = -1;
     private int lastGlobalBacklightAtSet = -1;
-    private Socket daemonSocket;
-    private BufferedReader daemonIn;
-    private BufferedWriter daemonOut;
 
     MonitorController(Context context) {
         this.context = context;
@@ -178,26 +175,20 @@ final class MonitorController {
         TvServiceBridge.runArgs("setprop", STANDBY_MASK, STANDBY_MASK_VALUE);
     }
 
-    // MARK: Persistent MtkDirectTool Localhost Daemon (127.0.0.1:27891, <10ms latency)
+    // MARK: Persistent MtkDirectTool Localhost Daemon (127.0.0.1:27891, one request per TCP connection)
 
-    private void closeDaemonSocket() {
-        try { if (daemonIn != null) daemonIn.close(); } catch (IOException ignored) {}
-        try { if (daemonOut != null) daemonOut.close(); } catch (IOException ignored) {}
-        try { if (daemonSocket != null) daemonSocket.close(); } catch (IOException ignored) {}
-        daemonIn = null;
-        daemonOut = null;
-        daemonSocket = null;
+    private static Socket openDaemonSocket(int connectTimeoutMs) throws IOException {
+        Socket sock = new Socket();
+        sock.setTcpNoDelay(true);
+        sock.connect(new InetSocketAddress("127.0.0.1", DAEMON_PORT), connectTimeoutMs);
+        sock.setSoTimeout(3000);
+        return sock;
     }
 
-    private boolean tryConnectDaemon(int connectTimeoutMs) {
-        closeDaemonSocket();
-        try {
-            Socket sock = new Socket();
-            sock.setTcpNoDelay(true);
-            sock.connect(new InetSocketAddress("127.0.0.1", DAEMON_PORT), connectTimeoutMs);
-            sock.setSoTimeout(3000);
-            BufferedReader in = new BufferedReader(new InputStreamReader(sock.getInputStream(), StandardCharsets.UTF_8));
-            BufferedWriter out = new BufferedWriter(new OutputStreamWriter(sock.getOutputStream(), StandardCharsets.UTF_8));
+    private static boolean pingDaemon(int connectTimeoutMs) {
+        try (Socket sock = openDaemonSocket(connectTimeoutMs);
+             BufferedReader in = new BufferedReader(new InputStreamReader(sock.getInputStream(), StandardCharsets.UTF_8));
+             BufferedWriter out = new BufferedWriter(new OutputStreamWriter(sock.getOutputStream(), StandardCharsets.UTF_8))) {
             out.write("PING\n");
             out.flush();
             String first = in.readLine();
@@ -206,32 +197,22 @@ final class MonitorController {
             while ((line = in.readLine()) != null) {
                 if ("END".equals(line)) break;
             }
-            if (ok) {
-                daemonSocket = sock;
-                daemonIn = in;
-                daemonOut = out;
-                return true;
-            }
-            sock.close();
+            return ok;
         } catch (IOException ignored) {
-            closeDaemonSocket();
+            return false;
         }
-        return false;
     }
 
     private boolean ensureDaemon() {
-        if (daemonSocket != null && !daemonSocket.isClosed() && daemonSocket.isConnected()) {
-            return true;
-        }
-        if (tryConnectDaemon(250)) return true;
+        if (pingDaemon(200)) return true;
         if (!TvServiceBridge.isAvailable() || !ensureMtkJar()) return false;
         Log.i(TAG, "Starting persistent MtkDirectTool daemon on 127.0.0.1:" + DAEMON_PORT);
         if (!TvServiceBridge.startMtkDaemon(MTK_JAR, CACHE_DIR, DAEMON_PORT)) return false;
         long deadline = SystemClock.elapsedRealtime() + 2600L;
         while (SystemClock.elapsedRealtime() < deadline) {
             SystemClock.sleep(120);
-            if (tryConnectDaemon(300)) {
-                Log.i(TAG, "Connected to MtkDirectTool daemon");
+            if (pingDaemon(250)) {
+                Log.i(TAG, "MtkDirectTool daemon is ready on 127.0.0.1:" + DAEMON_PORT);
                 return true;
             }
         }
@@ -242,20 +223,22 @@ final class MonitorController {
     private boolean daemonBatch(String... ops) {
         if (ops == null || ops.length == 0) return true;
         for (int attempt = 0; attempt < 2; attempt++) {
-            if (!ensureDaemon()) return false;
-            try {
-                daemonOut.write("BATCH\n");
+            if (attempt == 1 && !ensureDaemon()) return false;
+            try (Socket sock = openDaemonSocket(400);
+                 BufferedReader in = new BufferedReader(new InputStreamReader(sock.getInputStream(), StandardCharsets.UTF_8));
+                 BufferedWriter out = new BufferedWriter(new OutputStreamWriter(sock.getOutputStream(), StandardCharsets.UTF_8))) {
+                out.write("BATCH\n");
                 for (String op : ops) {
-                    daemonOut.write(op);
-                    daemonOut.write('\n');
+                    out.write(op);
+                    out.write('\n');
                 }
-                daemonOut.write("END\n");
-                daemonOut.flush();
+                out.write("END\n");
+                out.flush();
 
                 boolean sawOk = false;
                 boolean sawErr = false;
                 String line;
-                while ((line = daemonIn.readLine()) != null) {
+                while ((line = in.readLine()) != null) {
                     if ("END".equals(line)) break;
                     if ("OK".equals(line)) sawOk = true;
                     else if (line.startsWith("ERR") || line.contains(" ERR ")) sawErr = true;
@@ -266,9 +249,10 @@ final class MonitorController {
                     return false;
                 }
             } catch (IOException error) {
-                Log.w(TAG, "Daemon BATCH IO error, reconnecting: " + error.getMessage());
+                if (attempt == 1) {
+                    Log.w(TAG, "Daemon BATCH IO error: " + error.getMessage());
+                }
             }
-            closeDaemonSocket();
         }
         return false;
     }
@@ -279,15 +263,17 @@ final class MonitorController {
         StringBuilder jniLine = new StringBuilder("JNI");
         for (String k : keys) jniLine.append(' ').append(k);
         for (int attempt = 0; attempt < 2; attempt++) {
-            if (!ensureDaemon()) return map;
-            try {
-                daemonOut.write("QUERY\n");
-                daemonOut.write(jniLine.toString());
-                daemonOut.write("\nEND\n");
-                daemonOut.flush();
+            if (attempt == 1 && !ensureDaemon()) return map;
+            try (Socket sock = openDaemonSocket(400);
+                 BufferedReader in = new BufferedReader(new InputStreamReader(sock.getInputStream(), StandardCharsets.UTF_8));
+                 BufferedWriter out = new BufferedWriter(new OutputStreamWriter(sock.getOutputStream(), StandardCharsets.UTF_8))) {
+                out.write("QUERY\n");
+                out.write(jniLine.toString());
+                out.write("\nEND\n");
+                out.flush();
 
                 String line;
-                while ((line = daemonIn.readLine()) != null) {
+                while ((line = in.readLine()) != null) {
                     if ("END".equals(line)) break;
                     if (line.startsWith("J ")) {
                         int eq = line.indexOf('=', 2);
@@ -300,10 +286,11 @@ final class MonitorController {
                         }
                     }
                 }
-                return map;
+                if (!map.isEmpty()) return map;
             } catch (IOException error) {
-                Log.w(TAG, "Daemon QUERY IO error, reconnecting: " + error.getMessage());
-                closeDaemonSocket();
+                if (attempt == 1) {
+                    Log.w(TAG, "Daemon QUERY IO error: " + error.getMessage());
+                }
             }
         }
         return map;
