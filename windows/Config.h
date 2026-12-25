@@ -1,0 +1,56 @@
+#pragma once
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+
+namespace Config
+{
+    enum class ConnectionMode { Bluetooth, Adb };
+
+    ConnectionMode Mode();
+    bool HasSavedMode();
+    bool SetMode(ConnectionMode mode);
+
+    std::wstring BleToken();
+    bool SetBleToken(std::wstring const& token);
+
+    struct BlePeer { uint64_t address; int type; };
+    std::optional<BlePeer> RememberedBlePeer();
+    void RememberBlePeer(BlePeer peer);
+
+    std::optional<std::wstring> DeviceAddress();
+    bool SetDeviceAddress(std::optional<std::wstring> const& address);
+
+    std::optional<bool> CaptureVolumeKeys();
+    bool SetCaptureVolumeKeys(bool enabled);
+
+    bool CrosshairGameModeOnly();
+    bool SetCrosshairGameModeOnly(bool enabled);
+
+    bool HdrAutoFollowPreset();
+    bool SetHdrAutoFollowPreset(bool enabled);
+
+    bool HdrLocalDimmingMemoryEnabled();
+    bool SetHdrLocalDimmingMemoryEnabled(bool enabled);
+
+    std::optional<int> SavedSdrLocalDimming();
+    bool SetSavedSdrLocalDimming(int level);
+    std::optional<int> SavedHdrLocalDimming();
+    bool SetSavedHdrLocalDimming(int level);
+
+    std::wstring HdrTargetDisplayId();
+    bool SetHdrTargetDisplayId(std::wstring const& deviceId);
+
+    // Paths under %LOCALAPPDATA%\GProControl
+    std::wstring AppDataDirectory();
+    std::string PresetsFilePathUtf8();
+
+    // UTF-8 <-> UTF-16 helpers
+    std::string WideToUtf8(std::wstring_view wide);
+    std::wstring Utf8ToWide(std::string_view utf8);
+
+    // IPv4[:port] validation & normalization (default port 5555)
+    std::optional<std::wstring> Normalize(std::wstring const& raw);
+}

@@ -1,0 +1,671 @@
+#include "pch.h"
+
+#include "Device.h"
+#include "Adb.h"
+#include "Config.h"
+#include "PresetEngine.h"
+#include "Util.h"
+
+#include <regex>
+#include <sstream>
+
+namespace
+{
+    constexpr wchar_t kCacheDir[] = L"/data/data/mitv.service/cache";
+    constexpr wchar_t kMtkJarPath[] = L"/data/data/mitv.service/cache/MtkDirectTool.jar";
+    constexpr wchar_t kVolJarPath[] = L"/data/data/mitv.service/cache/VolDirectTool.jar";
+    constexpr wchar_t kLedJarPath[] = L"/data/data/mitv.service/cache/ColorfulLedTool.jar";
+    constexpr wchar_t kBatchResultFile[] = L"/sdcard/Download/Mimonitor_Toolbox/.mtk_batch_result.txt";
+    constexpr wchar_t kProcessPath[] = L"/system/bin/app_process";
+
+    std::wstring FindAsset(std::wstring const& name)
+    {
+        auto exeDirectory = Util::ExeDirectory();
+        auto direct = Util::JoinPath(exeDirectory, name);
+        if (Util::FileExists(direct)) return direct;
+        auto nested = Util::JoinPath(Util::JoinPath(exeDirectory, L"Assets"), name);
+        if (Util::FileExists(nested)) return nested;
+        return {};
+    }
+
+    bool DeployJarFile(std::wstring const& jarName, std::wstring const& remotePath)
+    {
+        auto local = FindAsset(jarName);
+        if (local.empty()) return false;
+        std::wstring staged = std::wstring(L"/sdcard/") + jarName;
+        if (!Adb::Push(local, staged)) return false;
+        Adb::TvServiceRun({ L"cp", staged, remotePath });
+        return true;
+    }
+
+    bool PutGlobal(std::wstring const& key, int value)
+    {
+        return Adb::Shell(L"settings put global " + key + L" " + std::to_wstring(value)).has_value();
+    }
+
+    std::optional<int> GetGlobalInt(std::wstring const& key)
+    {
+        auto raw = Adb::Shell(L"settings get global " + key);
+        if (!raw) return std::nullopt;
+        return Util::ParseInt(*raw);
+    }
+
+    std::map<std::string, int> ReadGlobalBatch(std::vector<std::string> const& keys)
+    {
+        std::map<std::string, int> out;
+        std::wstring script;
+        for (auto const& k : keys)
+        {
+            auto wk = Config::Utf8ToWide(k);
+            script += L"echo \"" + wk + L"=$(settings get global " + wk + L")\";";
+        }
+        auto raw = Adb::Shell(script, 8000);
+        if (!raw) return out;
+        std::wistringstream iss(*raw);
+        std::wstring line;
+        while (std::getline(iss, line))
+        {
+            auto eq = line.find(L'=');
+            if (eq == std::wstring::npos || eq == 0) continue;
+            auto k = Config::WideToUtf8(Util::Trim(line.substr(0, eq)));
+            auto v = Util::ParseInt(line.substr(eq + 1));
+            if (v) out[k] = *v;
+        }
+        return out;
+    }
+
+    std::optional<std::pair<int, int>> ParseVolume(std::wstring const& output)
+    {
+        static const std::wregex pattern(L"volume is (\\d+) in range \\[0\\.\\.(\\d+)\\]");
+        std::wsmatch match;
+        if (!std::regex_search(output, match, pattern)) return std::nullopt;
+        return std::make_pair(std::stoi(match[1].str()), std::stoi(match[2].str()));
+    }
+}
+
+bool Mtk::DeployAllJars()
+{
+    bool a = DeployJarFile(L"MtkDirectTool.jar", kMtkJarPath);
+    bool b = DeployJarFile(L"VolDirectTool.jar", kVolJarPath);
+    bool c = DeployJarFile(L"ColorfulLedTool.jar", kLedJarPath);
+    return a && b && c;
+}
+
+bool Mtk::JniSet(std::wstring const& key, int value, int updateFlag)
+{
+    auto res = Adb::TvServiceRun({
+        std::wstring(L"CLASSPATH=") + kMtkJarPath,
+        kProcessPath, kCacheDir,
+        L"MtkDirectTool", L"set", key,
+        std::to_wstring(value), std::to_wstring(updateFlag),
+    });
+    return res.has_value();
+}
+
+std::map<std::string, int> Mtk::BatchGetJni(std::vector<std::wstring> const& keys)
+{
+    std::map<std::string, int> out;
+    if (keys.empty()) return out;
+    std::vector<std::wstring> parts = {
+        std::wstring(L"CLASSPATH=") + kMtkJarPath,
+        kProcessPath, kCacheDir,
+        L"MtkDirectTool", L"batchGet",
+    };
+    parts.insert(parts.end(), keys.begin(), keys.end());
+    if (!Adb::TvServiceRun(parts, 6000)) return out;
+    std::this_thread::sleep_for(std::chrono::milliseconds(450));
+    auto raw = Adb::Shell(std::wstring(L"cat ") + kBatchResultFile, 4000);
+    if (!raw) return out;
+    std::wistringstream iss(*raw);
+    std::wstring line;
+    while (std::getline(iss, line))
+    {
+        auto eq = line.find(L'=');
+        if (eq == std::wstring::npos || eq == 0) continue;
+        auto k = Config::WideToUtf8(Util::Trim(line.substr(0, eq)));
+        auto v = Util::ParseInt(line.substr(eq + 1));
+        if (v && !k.empty() && k[0] != '_') out[k] = *v;
+    }
+    return out;
+}
+
+bool Mtk::SetBacklight(int value)
+{
+    int clamped = std::clamp(value, 1, 100);
+    if (!JniSet(L"g_disp__disp_back_light", clamped, 3)) return false;
+    RefreshPQ();
+    PutGlobal(L"picture_backlight", clamped);
+    PutGlobal(L"xiaomi_picture_backlight", clamped);
+    return true;
+}
+
+bool Mtk::SetColorGains(int r, int g, int b)
+{
+    if (r < 524 || r > 1524 || g < 524 || g > 1524 || b < 524 || b > 1524) return false;
+    if (!JniSet(L"g_video__clr_temp", 0, 3)) return false;
+    PutGlobal(L"picture_color_temperature", 0);
+    auto res = Adb::TvServiceRun({
+        std::wstring(L"CLASSPATH=") + kMtkJarPath,
+        kProcessPath, kCacheDir,
+        L"MtkDirectTool", L"setColorGains",
+        std::to_wstring(r), std::to_wstring(g), std::to_wstring(b),
+    });
+    if (!res) return false;
+    PutGlobal(L"picture_red_gain", r);
+    PutGlobal(L"picture_green_gain", g);
+    PutGlobal(L"picture_blue_gain", b);
+    RefreshPQ();
+    return true;
+}
+
+bool Mtk::SetHdrToneMapping(int mtkValue)
+{
+    auto res = Adb::TvServiceRun({
+        std::wstring(L"CLASSPATH=") + kMtkJarPath,
+        kProcessPath, kCacheDir,
+        L"MtkDirectTool", L"hdrToneMapping",
+        std::to_wstring(mtkValue), L"3",
+    });
+    return res.has_value();
+}
+
+bool Mtk::SetSoundOutput(int deviceId)
+{
+    auto res = Adb::TvServiceRun({
+        std::wstring(L"CLASSPATH=") + kMtkJarPath,
+        kProcessPath, kCacheDir,
+        L"MtkDirectTool", L"setSoundOutput",
+        std::to_wstring(deviceId),
+    });
+    if (!res) return false;
+    PutGlobal(L"mitv.settings.db.sound.device.output_device", deviceId);
+    return true;
+}
+
+bool Mtk::SetScreenLight(int mode, int illumination, int colorTemp, int colorValue)
+{
+    if (mode < 0 || mode > 4 || illumination < 0 || illumination > 14 ||
+        colorTemp < 0 || colorTemp > 2 || colorValue < 0 || colorValue > 4)
+        return false;
+    PutGlobal(L"atmosphere_light_switcher_pm2", mode);
+    PutGlobal(L"atmosphere_light_illumination", illumination);
+    PutGlobal(L"atmosphere_light_color_temp", colorTemp);
+    PutGlobal(L"atmosphere_light_color_value", colorValue);
+
+    std::vector<std::wstring> args = {
+        std::wstring(L"CLASSPATH=") + kLedJarPath,
+        kProcessPath, kCacheDir,
+        L"ColorfulLedTool",
+    };
+    switch (mode)
+    {
+    case 0:
+        args.push_back(L"lighting");
+        args.push_back(std::to_wstring(illumination));
+        args.push_back(std::to_wstring(colorTemp));
+        break;
+    case 1: args.push_back(L"ambient"); break;
+    case 2:
+        args.push_back(L"solid");
+        args.push_back(std::to_wstring(illumination));
+        args.push_back(std::to_wstring(colorValue));
+        break;
+    case 3: args.push_back(L"cycle"); break;
+    default: args.push_back(L"off"); break;
+    }
+    return Adb::TvServiceRun(args).has_value();
+}
+
+void Mtk::RefreshPQ()
+{
+    Adb::Shell(L"am broadcast -a com.xiaomi.mitv.action.PIC_MODE_CHANGED --ei picmode 7");
+}
+
+bool VolDirect::Set(int value)
+{
+    auto result = Adb::TvServiceRun({
+        std::wstring(L"CLASSPATH=") + kVolJarPath,
+        kProcessPath, kCacheDir,
+        L"VolDirectTool", L"set", L"3",
+        std::to_wstring(std::clamp(value, 0, 100)),
+    });
+    return result.has_value();
+}
+
+std::optional<std::pair<int, int>> Device::QueryVolume()
+{
+    auto output = Adb::Shell(L"cmd media_session volume --stream 3 --get");
+    return output ? ParseVolume(*output) : std::nullopt;
+}
+
+bool Device::SwitchSource(int sourceId)
+{
+    if (!GPro::IsValidSource(sourceId)) return false;
+    Adb::Shell(L"am force-stop com.xiaomi.mitv.tvplayer");
+    auto res = Adb::Shell(
+        L"am start -a com.xiaomi.mitv.tvplayer.EXTSRC_PLAY "
+        L"-n com.xiaomi.mitv.tvplayer/.ExternalSourceActivity "
+        L"--ei input " + std::to_wstring(sourceId) + L" -f 0x10000000");
+    return res.has_value();
+}
+
+bool Device::SetParamAdb(std::string const& key, int value, GPro::MonitorState const& currentState)
+{
+    if (key == "picture_mode") return PutGlobal(L"picture_mode", value);
+    if (key == "light_sensor")
+    {
+        int v = value == 1 ? 1 : 0;
+        if (!Mtk::JniSet(L"g_video__light_sensor_switch", v, 1)) return false;
+        return PutGlobal(L"tv_picture_light_sensor", v);
+    }
+    if (key == "backlight") return Mtk::SetBacklight(value);
+    if (key == "black_level") return PutGlobal(L"picture_brightness", std::clamp(value, 0, 100));
+    if (key == "contrast") return PutGlobal(L"picture_contrast", std::clamp(value, 0, 100));
+    if (key == "saturation") return PutGlobal(L"picture_saturation", std::clamp(value, 0, 100));
+    if (key == "hue") return PutGlobal(L"picture_hue", std::clamp(value, 0, 100));
+    if (key == "sharpness") return PutGlobal(L"picture_sharpness", std::clamp(value, 0, 100));
+
+    if (key == "color_temp")
+    {
+        int mtk = GPro::XiaomiToMtkColorTemp(value);
+        if (mtk < 0) return false;
+        if (!Mtk::JniSet(L"g_video__clr_temp", mtk)) return false;
+        PutGlobal(L"picture_color_temperature", mtk);
+        Mtk::RefreshPQ();
+        return true;
+    }
+    if (key == "local_dimming")
+    {
+        int v = std::clamp(value, 0, 3);
+        if (!Mtk::JniSet(L"g_video__vid_local_dimming", v)) return false;
+        PutGlobal(L"picture_local_dimming", v);
+        PutGlobal(L"tv_picture_video_local_dimming", v);
+        Mtk::RefreshPQ();
+        return true;
+    }
+    if (key == "hdr_tone_mapping")
+    {
+        int mtk = GPro::HdrToneUiToMtk(value);
+        if (mtk < 0) return false;
+        if (!Mtk::SetHdrToneMapping(mtk)) return false;
+        PutGlobal(L"picture_hdr_tone_mapping", mtk);
+        PutGlobal(L"settings_display_hdr_color_tone", value);
+        Mtk::RefreshPQ();
+        return true;
+    }
+    if (key == "dynamic_definition")
+    {
+        int v = value == 1 ? 1 : 0;
+        if (!Mtk::JniSet(L"g_video__vid_insert_black", v)) return false;
+        PutGlobal(L"picture_dynamic_definition", v);
+        Mtk::RefreshPQ();
+        return true;
+    }
+    if (key == "memc")
+    {
+        int v = std::clamp(value, 0, 4);
+        if (GPro::IsMemcGamePictureMode(currentState.pictureMode))
+        {
+            if (!Mtk::JniSet(L"g_video__vid_game_mode_with_memc_switch", v)) return false;
+            PutGlobal(L"tv_picture_game_mode_with_memc_switch", v);
+            PutGlobal(L"tv_picture_advanced_settings_game_mode_with_memc", v);
+        }
+        else
+        {
+            if (!Mtk::JniSet(L"g_video__vid_mjc_effect", v)) return false;
+            PutGlobal(L"tv_picture_advance_video_mjc_effect", v);
+        }
+        PutGlobal(L"com.xiaomi.mitv.settings.SAVE_MEMC_VALUE", v);
+        Mtk::RefreshPQ();
+        return true;
+    }
+    if (key == "response_time")
+    {
+        int v = std::clamp(value, 1, 3);
+        if (!Mtk::JniSet(L"g_video__vid_od_response_time", v)) return false;
+        PutGlobal(L"picture_response_time", v);
+        Mtk::RefreshPQ();
+        return true;
+    }
+    if (key == "gamut")
+    {
+        int v = std::clamp(value, 0, 7);
+        if (!Mtk::JniSet(L"g_video__vid_gamut_mapping_mode", v)) return false;
+        PutGlobal(L"tv_picture_advanced_video_color_space", v);
+        PutGlobal(L"tv_picture_video_color_space", v);
+        Mtk::RefreshPQ();
+        return true;
+    }
+    if (key == "freesync" || key == "mode_320")
+    {
+        bool isDp = GPro::IsDpSource(currentState.source);
+        if (isDp)
+        {
+            if (key == "freesync")
+                Mtk::JniSet(L"g_video__dp_adaptive_sync", value == 1 ? 1 : 0);
+            else
+                Mtk::JniSet(L"g_fusion_picture__dp_edid_version", value == 1 ? 3 : 2);
+            Mtk::RefreshPQ();
+            return true;
+        }
+        auto jni = Mtk::BatchGetJni({ L"g_fusion_picture__hdmi_edid_version", L"g_video__freesync_switch" });
+        int edid = jni.count("g_fusion_picture__hdmi_edid_version") ? jni["g_fusion_picture__hdmi_edid_version"] : 1;
+        int fs = jni.count("g_video__freesync_switch") ? jni["g_video__freesync_switch"] : 0;
+        auto flags = GPro::ParseHdmiEdidFlags(edid, fs);
+        bool want320 = (key == "mode_320") ? (value == 1) : flags.mode320;
+        bool wantFs  = (key == "freesync") ? (value == 1) : flags.freesync;
+        Mtk::JniSet(L"g_video__freesync_switch", wantFs ? 3 : 0);
+        Mtk::JniSet(L"g_fusion_picture__hdmi_edid_version", GPro::HdmiEdidFor(want320, wantFs));
+        Mtk::RefreshPQ();
+        return true;
+    }
+
+    auto putPq = [](std::wstring const& sk, int val) {
+        if (!PutGlobal(sk, val)) return false;
+        Mtk::RefreshPQ();
+        return true;
+    };
+    if (key == "crosshair") return putPq(L"front_sight_index", std::clamp(value, 0, 5));
+    if (key == "dynamic_crosshair") return putPq(L"mt_game_dynamic_ft", value == 1 ? 1 : 0);
+    if (key == "sniper_scope") return putPq(L"mt_game_scope", value);
+    if (key == "sniper_night") return putPq(L"mt_game_scope_night", value == 1 ? 1 : 0);
+    if (key == "fps_counter") return putPq(L"monitor_menu_fps_counter", std::clamp(value, 0, 2));
+    if (key == "stopwatch") return putPq(L"monitor_menu_stopwatch", value == 1 ? 1 : 0);
+    if (key == "game_timer") return putPq(L"monitor_menu_timer", value);
+    if (key == "sound_output") return Mtk::SetSoundOutput(value);
+    if (key == "volume") return VolDirect::Set(value);
+    if (key == "muted") return Adb::Shell(L"input keyevent KEYCODE_VOLUME_MUTE").has_value();
+    if (key == "ui_4k")
+    {
+        bool enable = value == 1;
+        bool a = Adb::Shell(enable ? L"wm size 3840x2160" : L"wm size 1920x1080").has_value();
+        bool b = Adb::Shell(enable ? L"wm density 640" : L"wm density 320").has_value();
+        return a && b;
+    }
+    return false;
+}
+
+bool Device::SendKeyAdb(std::string const& keycode)
+{
+    if (keycode.empty()) return false;
+    return Adb::Shell(L"input keyevent " + Config::Utf8ToWide(keycode)).has_value();
+}
+
+bool Device::ResetPictureModeAdb()
+{
+    if (!Mtk::JniSet(L"g_fusion_picture__pic_reset_def_bypicmode", 0, 3)) return false;
+    Mtk::RefreshPQ();
+    return true;
+}
+
+bool Device::QueryQuickStateAdb(GPro::MonitorState& s)
+{
+    auto vals = ReadGlobalBatch({
+        "mitv.tvplayer.hdmi.last.source",
+        "picture_backlight",
+        "xiaomi_picture_backlight",
+        "picture_mode",
+        "picture_preset_scenario",
+        "picture_local_dimming",
+        "power_picture_off",
+    });
+    if (vals.empty()) return false;
+    if (vals.count("mitv.tvplayer.hdmi.last.source")) s.source = vals["mitv.tvplayer.hdmi.last.source"];
+    if (vals.count("picture_backlight") && vals["picture_backlight"] >= 1)
+        s.backlight = vals["picture_backlight"];
+    else if (vals.count("xiaomi_picture_backlight") && vals["xiaomi_picture_backlight"] >= 1)
+        s.backlight = vals["xiaomi_picture_backlight"];
+    if (vals.count("picture_mode")) s.pictureMode = vals["picture_mode"];
+    if (vals.count("picture_preset_scenario")) s.pictureScenario = vals["picture_preset_scenario"];
+    if (vals.count("picture_local_dimming")) s.localDimming = std::clamp(vals["picture_local_dimming"], 0, 3);
+    if (vals.count("power_picture_off")) s.screenOff = (vals["power_picture_off"] == 0);
+    s.monitorHdr = GPro::IsHdrPictureMode(s.pictureScenario >= 0 ? s.pictureScenario : s.pictureMode);
+
+    if (auto vol = QueryVolume())
+    {
+        s.volume = vol->first;
+        s.volumeMax = vol->second > 0 ? vol->second : 100;
+        if (vol->first > 0) s.muted = false;
+    }
+    return true;
+}
+
+bool Device::QueryFullStateAdb(GPro::MonitorState& s)
+{
+    if (!QueryQuickStateAdb(s)) return false;
+
+    auto vals = ReadGlobalBatch({
+        "tv_picture_light_sensor",
+        "picture_brightness", "picture_contrast", "picture_saturation", "picture_hue", "picture_sharpness",
+        "picture_color_temperature", "picture_red_gain", "picture_green_gain", "picture_blue_gain",
+        "picture_hdr_tone_mapping", "settings_display_hdr_color_tone", "picture_dynamic_definition",
+        "tv_picture_advance_video_mjc_effect", "picture_response_time", "tv_picture_advanced_video_color_space",
+        "front_sight_index", "mt_game_dynamic_ft", "mt_game_scope", "mt_game_scope_night",
+        "monitor_menu_fps_counter", "monitor_menu_stopwatch", "monitor_menu_timer",
+        "atmosphere_light_switcher_pm2", "atmosphere_light_illumination",
+        "atmosphere_light_color_temp", "atmosphere_light_color_value",
+        "mitv.settings.db.sound.device.output_device",
+    });
+
+    auto jni = Mtk::BatchGetJni({
+        L"g_disp__disp_back_light",
+        L"g_video__vid_local_dimming",
+        L"g_video__clr_temp",
+        L"g_video__vid_gamut_mapping_mode",
+        L"g_video__vid_hdr_tone_mapping_mode",
+        L"g_video__light_sensor_switch",
+        L"g_video__vid_mjc_effect",
+        L"g_video__vid_game_mode_with_memc_switch",
+        L"g_fusion_picture__hdmi_edid_version",
+        L"g_video__freesync_switch",
+        L"g_fusion_picture__dp_edid_version",
+        L"g_video__dp_adaptive_sync",
+    });
+
+    if (jni.count("g_disp__disp_back_light")) s.backlight = std::clamp(jni["g_disp__disp_back_light"], 1, 100);
+    if (jni.count("g_video__vid_local_dimming")) s.localDimming = std::clamp(jni["g_video__vid_local_dimming"], 0, 3);
+    if (jni.count("g_video__clr_temp")) s.colorTemp = GPro::MtkToXiaomiColorTemp(jni["g_video__clr_temp"]);
+    else if (vals.count("picture_color_temperature")) s.colorTemp = GPro::MtkToXiaomiColorTemp(vals["picture_color_temperature"]);
+    if (jni.count("g_video__vid_gamut_mapping_mode")) s.gamut = jni["g_video__vid_gamut_mapping_mode"];
+    else if (vals.count("tv_picture_advanced_video_color_space")) s.gamut = vals["tv_picture_advanced_video_color_space"];
+    if (jni.count("g_video__vid_hdr_tone_mapping_mode")) s.hdrToneMapping = GPro::HdrToneMtkToUi(jni["g_video__vid_hdr_tone_mapping_mode"]);
+    else if (vals.count("settings_display_hdr_color_tone")) s.hdrToneMapping = vals["settings_display_hdr_color_tone"];
+    if (jni.count("g_video__light_sensor_switch")) s.lightSensor = jni["g_video__light_sensor_switch"] == 1 ? 1 : 0;
+    else if (vals.count("tv_picture_light_sensor")) s.lightSensor = vals["tv_picture_light_sensor"] == 1 ? 1 : 0;
+
+    std::string memcKey = GPro::IsMemcGamePictureMode(s.pictureMode)
+        ? "g_video__vid_game_mode_with_memc_switch" : "g_video__vid_mjc_effect";
+    if (jni.count(memcKey)) s.memc = std::clamp(jni[memcKey], 0, 4);
+    else if (vals.count("tv_picture_advance_video_mjc_effect")) s.memc = vals["tv_picture_advance_video_mjc_effect"];
+
+    if (GPro::IsDpSource(s.source))
+    {
+        if (jni.count("g_fusion_picture__dp_edid_version")) s.mode320 = jni["g_fusion_picture__dp_edid_version"] == 3 ? 1 : 0;
+        if (jni.count("g_video__dp_adaptive_sync")) s.freesync = jni["g_video__dp_adaptive_sync"] == 1 ? 1 : 0;
+    }
+    else
+    {
+        int edid = jni.count("g_fusion_picture__hdmi_edid_version") ? jni["g_fusion_picture__hdmi_edid_version"] : 1;
+        int fs = jni.count("g_video__freesync_switch") ? jni["g_video__freesync_switch"] : 0;
+        auto flags = GPro::ParseHdmiEdidFlags(edid, fs);
+        s.mode320 = flags.mode320 ? 1 : 0;
+        s.freesync = flags.freesync ? 1 : 0;
+    }
+
+    auto setIf = [&](char const* k, int& dst) { if (vals.count(k)) dst = vals[k]; };
+    setIf("picture_brightness", s.blackLevel);
+    setIf("picture_contrast", s.contrast);
+    setIf("picture_saturation", s.saturation);
+    setIf("picture_hue", s.hue);
+    setIf("picture_sharpness", s.sharpness);
+    setIf("picture_red_gain", s.redGain);
+    setIf("picture_green_gain", s.greenGain);
+    setIf("picture_blue_gain", s.blueGain);
+    setIf("picture_dynamic_definition", s.dynamicDefinition);
+    setIf("picture_response_time", s.responseTime);
+
+    setIf("front_sight_index", s.crosshair);
+    setIf("mt_game_dynamic_ft", s.dynamicCrosshair);
+    setIf("mt_game_scope", s.sniperScope);
+    setIf("mt_game_scope_night", s.sniperNight);
+    setIf("monitor_menu_fps_counter", s.fpsCounter);
+    setIf("monitor_menu_stopwatch", s.stopwatch);
+    setIf("monitor_menu_timer", s.gameTimer);
+
+    setIf("atmosphere_light_switcher_pm2", s.lightMode);
+    setIf("atmosphere_light_illumination", s.lightBrightness);
+    setIf("atmosphere_light_color_temp", s.lightTemp);
+    setIf("atmosphere_light_color_value", s.lightColor);
+    if (vals.count("mitv.settings.db.sound.device.output_device"))
+    {
+        int so = vals["mitv.settings.db.sound.device.output_device"];
+        s.soundOutput = (so == 3) ? 8 : so;
+    }
+
+    if (auto wm = Adb::Shell(L"wm size"))
+    {
+        s.ui4k = (wm->find(L"3840x2160") != std::wstring::npos);
+    }
+    s.fullStateLoaded = true;
+    return true;
+}
+
+Device::PresetApplySummary Device::ApplyPresetAdb(
+    std::map<std::string, int> const& payload,
+    GPro::MonitorState const& currentState)
+{
+    PresetApplySummary summary{};
+    GPro::MonitorState working = currentState;
+
+    auto record = [&](bool ok) { if (ok) ++summary.applied; else ++summary.failed; };
+
+    // 1. Source
+    if (auto it = payload.find("source"); it != payload.end() && it->second != working.source)
+    {
+        bool ok = SwitchSource(it->second);
+        record(ok);
+        if (ok)
+        {
+            working.source = it->second;
+            std::this_thread::sleep_for(std::chrono::milliseconds(800));
+        }
+    }
+
+    // 2. Display sync (FreeSync & 320Hz MUST precede picture_mode!)
+    bool hasFs = payload.count("freesync") > 0;
+    bool has320 = payload.count("mode_320") > 0;
+    if (hasFs || has320)
+    {
+        if (GPro::IsDpSource(working.source))
+        {
+            if (hasFs) record(SetParamAdb("freesync", payload.at("freesync"), working));
+            if (has320) record(SetParamAdb("mode_320", payload.at("mode_320"), working));
+        }
+        else
+        {
+            bool want320 = has320 ? (payload.at("mode_320") == 1) : (working.mode320 == 1);
+            bool wantFs = hasFs ? (payload.at("freesync") == 1) : (working.freesync == 1);
+            bool ok = Mtk::JniSet(L"g_video__freesync_switch", wantFs ? 3 : 0) &&
+                      Mtk::JniSet(L"g_fusion_picture__hdmi_edid_version", GPro::HdmiEdidFor(want320, wantFs));
+            Mtk::RefreshPQ();
+            record(ok);
+        }
+    }
+
+    // 3. Picture mode (resets defaults on firmware — MUST precede picture params!)
+    if (auto it = payload.find("picture_mode"); it != payload.end())
+    {
+        bool ok = SetParamAdb("picture_mode", it->second, working);
+        record(ok);
+        if (ok)
+        {
+            working.pictureMode = it->second;
+            std::this_thread::sleep_for(std::chrono::milliseconds(150));
+        }
+    }
+
+    // 4. Picture params
+    for (char const* key : {
+            "light_sensor", "backlight", "black_level", "contrast",
+            "saturation", "hue", "sharpness", "color_temp" })
+    {
+        if (auto it = payload.find(key); it != payload.end())
+            record(SetParamAdb(key, it->second, working));
+    }
+
+    if (payload.count("color_temp") && payload.at("color_temp") == 3 &&
+        payload.count("red_gain") && payload.count("green_gain") && payload.count("blue_gain"))
+    {
+        record(Mtk::SetColorGains(payload.at("red_gain"), payload.at("green_gain"), payload.at("blue_gain")));
+    }
+
+    for (char const* key : {
+            "local_dimming", "hdr_tone_mapping", "dynamic_definition",
+            "memc", "response_time", "gamut" })
+    {
+        if (auto it = payload.find(key); it != payload.end())
+        {
+            if (std::string_view(key) == "hdr_tone_mapping" && !GPro::IsHdrPictureMode(working.pictureMode))
+                continue;
+            record(SetParamAdb(key, it->second, working));
+        }
+    }
+
+    // 5. Game tools
+    for (char const* key : {
+            "crosshair", "dynamic_crosshair", "sniper_scope", "sniper_night",
+            "fps_counter", "stopwatch", "game_timer" })
+    {
+        if (auto it = payload.find(key); it != payload.end())
+        {
+            bool overlay = (std::string_view(key) == "crosshair" || std::string_view(key) == "dynamic_crosshair" ||
+                            std::string_view(key) == "sniper_scope" || std::string_view(key) == "sniper_night");
+            if (overlay && it->second != 0 && !GPro::IsGamePictureMode(working.pictureMode))
+                continue;
+            record(SetParamAdb(key, it->second, working));
+        }
+    }
+
+    // 6. Screen light (atomic 4-param)
+    if (payload.count("light_mode"))
+    {
+        int lm = payload.at("light_mode");
+        int li = payload.count("light_brightness") ? payload.at("light_brightness") : 9;
+        int lt = payload.count("light_temp") ? payload.at("light_temp") : 1;
+        int lc = payload.count("light_color") ? payload.at("light_color") : 0;
+        record(Mtk::SetScreenLight(lm, li, lt, lc));
+    }
+
+    // 7. Audio (sound output -> volume -> mute)
+    if (auto it = payload.find("sound_output"); it != payload.end())
+        record(SetParamAdb("sound_output", it->second, working));
+    if (auto it = payload.find("volume"); it != payload.end())
+        record(VolDirect::Set(it->second));
+    if (auto it = payload.find("muted"); it != payload.end())
+    {
+        if ((it->second == 1) != working.muted)
+            record(SetParamAdb("muted", it->second, working));
+    }
+    return summary;
+}
+
+bool Device::DeployAdbGuardian()
+{
+    auto apk = FindAsset(L"adbguardian-signed.apk");
+    if (apk.empty()) return false;
+    if (!Adb::InstallApk(apk)) return false;
+    constexpr wchar_t kPkg[] = L"com.yihoooong.monitorguardian";
+    constexpr wchar_t kAcc[] = L"com.yihoooong.monitorguardian/com.yihoooong.monitorguardian.AdbGuardianAccessibilityService";
+    Adb::Shell(std::wstring(L"pm grant ") + kPkg + L" android.permission.WRITE_SECURE_SETTINGS");
+    Adb::Shell(std::wstring(L"cmd deviceidle whitelist +") + kPkg);
+    auto enabled = Adb::Shell(L"settings get secure enabled_accessibility_services").value_or(L"");
+    if (enabled == L"null") enabled.clear();
+    if (enabled.find(kAcc) == std::wstring::npos)
+    {
+        std::wstring next = enabled.empty() ? std::wstring(kAcc) : (enabled + L":" + kAcc);
+        Adb::Shell(L"settings put secure enabled_accessibility_services '" + next + L"'");
+    }
+    Adb::Shell(L"settings put secure accessibility_enabled 1");
+    Adb::Shell(std::wstring(L"am start -n ") + kPkg + L"/.MainActivity");
+    return true;
+}

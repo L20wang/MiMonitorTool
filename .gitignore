@@ -1,0 +1,9 @@
+android/build/
+android/.keystore/
+windows/build/
+windows/obj/
+windows/dist/
+windows/packages/
+*.exe
+*.pdb
+*.tmp

@@ -1,0 +1,1029 @@
+#include "pch.h"
+
+#include "AppState.h"
+#include "Adb.h"
+#include "Config.h"
+#include "Device.h"
+#include "HdrMonitor.h"
+#include "Log.h"
+#include "NetworkScan.h"
+#include "Util.h"
+
+#include <algorithm>
+#include <cmath>
+#include <sstream>
+
+namespace
+{
+    constexpr auto kVolumeHoldAfterRelease = std::chrono::milliseconds(1500);
+    constexpr auto kVolumeHoldAfterApply   = std::chrono::milliseconds(1200);
+    constexpr auto kBacklightHoldAfterSet  = std::chrono::milliseconds(1500);
+
+    std::string EscapeSimpleJson(std::string const& s)
+    {
+        std::string out;
+        for (char c : s)
+        {
+            if (c == '"' || c == '\\') out.push_back('\\');
+            out.push_back(c);
+        }
+        return out;
+    }
+}
+
+AppState::AppState(Dispatch dispatch) : m_dispatch(std::move(dispatch))
+{
+    auto path = Config::PresetsFilePathUtf8();
+    if (!m_presets.LoadFromFile(path))
+    {
+        m_presets.LoadDefaults();
+        m_presets.SaveToFile(path);
+    }
+}
+
+AppState::~AppState() = default;
+
+TrayProtocol::Snapshot AppState::Snapshot() const
+{
+    TrayProtocol::Snapshot snap{};
+    snap.monitor = m_monitor;
+    snap.online = m_online;
+    snap.adbMissing = m_adbMissing;
+    snap.configured = m_configured;
+    snap.bluetooth = m_bluetooth;
+    snap.scanningLan = m_scanningLan;
+    snap.bleStatus = m_bleStatus;
+    snap.bleError = m_bleError;
+    snap.bleCommand = m_bleCommand;
+    strncpy_s(snap.activePresetId, m_presets.ActivePresetId().c_str(), _TRUNCATE);
+    wcsncpy_s(snap.hudTitle, m_hudTitle.c_str(), _TRUNCATE);
+    wcsncpy_s(snap.hudSubtitle, m_hudSubtitle.c_str(), _TRUNCATE);
+    snap.hudIsVolume = m_hudIsVolume;
+    return snap;
+}
+
+std::string AppState::PresetsJson() const
+{
+    return m_presets.SaveToJson();
+}
+
+void AppState::PersistPresets()
+{
+    m_presets.SaveToFile(Config::PresetsFilePathUtf8());
+    if (OnPresetsChanged) OnPresetsChanged();
+    Notify();
+}
+
+void AppState::AddChangeHandler(std::function<void()> handler)
+{
+    if (handler) m_handlers.push_back(std::move(handler));
+}
+
+void AppState::Post(std::function<void()> callback)
+{
+    m_dispatch(std::move(callback));
+}
+
+void AppState::Notify()
+{
+    for (auto const& handler : m_handlers) handler();
+}
+
+void AppState::ShowActionHud(std::wstring const& title, std::wstring const& subtitle)
+{
+    m_hudIsVolume = false;
+    m_hudTitle = title;
+    m_hudSubtitle = subtitle;
+    Notify();
+    if (OnHudRequested) OnHudRequested();
+}
+
+void AppState::ShowVolumeHud()
+{
+    m_hudIsVolume = true;
+    m_hudTitle = L"G Pro 27U · 显示器音量";
+    m_hudSubtitle.clear();
+    Notify();
+    if (OnHudRequested) OnHudRequested();
+}
+
+void AppState::CancelDrags()
+{
+    if (m_draggingVolume) m_volumeHoldUntil = {};
+    if (m_draggingBacklight) m_backlightHoldUntil = {};
+    m_draggingVolume = m_draggingBacklight = false;
+}
+
+void AppState::ReloadSettings()
+{
+    PollWindowsHdr();
+    Notify();
+}
+
+void AppState::PollWindowsHdr()
+{
+    auto displays = HdrMonitor::EnumerateDisplays();
+    auto target = HdrMonitor::ResolveTargetDisplay(displays, Config::HdrTargetDisplayId());
+    auto hdr = HdrMonitor::QueryWindowsHdrEnabled(target ? target->deviceName : L"");
+    if (!hdr) return;
+
+    bool prevKnown = m_lastWindowsHdr.has_value();
+    bool changed = prevKnown && (*m_lastWindowsHdr != *hdr);
+    m_lastWindowsHdr = *hdr;
+    bool stateChanged = (m_monitor.windowsHdr != *hdr);
+    m_monitor.windowsHdr = *hdr;
+
+    if (changed && m_online && !m_monitor.screenOff)
+    {
+        Log::Line(std::wstring(L"Windows HDR state changed -> ") + (*hdr ? L"HDR" : L"SDR"));
+        if (Config::HdrAutoFollowPreset() && !m_presets.ActivePresetId().empty())
+        {
+            ApplyPresetById(m_presets.ActivePresetId(), true);
+        }
+        else if (Config::HdrLocalDimmingMemoryEnabled())
+        {
+            auto targetLd = *hdr ? Config::SavedHdrLocalDimming() : Config::SavedSdrLocalDimming();
+            if (targetLd)
+            {
+                SetParam("local_dimming", *targetLd);
+                ShowActionHud(L"HDR/SDR 控光记忆", *hdr ? L"已切换至 HDR 控光档位" : L"已切换至 SDR 控光档位");
+            }
+        }
+    }
+    if (stateChanged) Notify();
+}
+
+void AppState::Refresh(bool fromTimer)
+{
+    PollWindowsHdr();
+    if (m_bluetooth)
+    {
+        if (!fromTimer)
+        {
+            if (m_online) RefreshBluetooth(false);
+            else StartBluetooth();
+        }
+        return;
+    }
+    if (fromTimer && (m_draggingVolume || (m_volumeQueue && m_volumeQueue->Busy()))) return;
+    if (m_polling.exchange(true)) return;
+    bool needDeploy = !m_jarReady;
+    auto volumeRevision = m_volumeRevision;
+    auto connection = m_connection.load();
+    auto self = shared_from_this();
+    try
+    {
+        std::thread([self, needDeploy, volumeRevision, connection] {
+            self->PollOnce(needDeploy, false, volumeRevision, connection);
+        }).detach();
+    }
+    catch (...) { m_polling = false; }
+}
+
+void AppState::RefreshFull()
+{
+    PollWindowsHdr();
+    if (m_bluetooth)
+    {
+        if (m_online) RefreshBluetooth(true);
+        return;
+    }
+    if (m_polling.exchange(true)) return;
+    bool needDeploy = !m_jarReady;
+    auto volumeRevision = m_volumeRevision;
+    auto connection = m_connection.load();
+    auto self = shared_from_this();
+    try
+    {
+        std::thread([self, needDeploy, volumeRevision, connection] {
+            self->PollOnce(needDeploy, true, volumeRevision, connection);
+        }).detach();
+    }
+    catch (...) { m_polling = false; }
+}
+
+void AppState::PollOnce(bool needDeploy, bool full, uint64_t volumeRevision, uint64_t connection)
+{
+    std::optional<std::wstring> address;
+    bool adbFound = false;
+    bool online = false;
+    GPro::MonitorState polled = m_monitor;
+
+    try
+    {
+        address = Config::DeviceAddress();
+        adbFound = Adb::Binary().has_value();
+        if (connection == m_connection && address && adbFound)
+        {
+            online = Adb::Connect();
+            if (online && connection == m_connection)
+            {
+                if (needDeploy)
+                {
+                    Mtk::DeployAllJars();
+                }
+                if (full || needDeploy)
+                {
+                    Device::QueryFullStateAdb(polled);
+                }
+                else
+                {
+                    Device::QueryQuickStateAdb(polled);
+                }
+            }
+        }
+    }
+    catch (...) {}
+
+    auto self = shared_from_this();
+    Post([self, address, adbFound, online, polled, needDeploy, volumeRevision, connection] {
+        if (connection != self->m_connection || Config::DeviceAddress() != address)
+        {
+            self->m_polling = false;
+            if (!self->m_bluetooth) self->Refresh();
+            return;
+        }
+        auto now = std::chrono::steady_clock::now();
+        self->m_configured = address.has_value();
+        self->m_adbMissing = !adbFound;
+        self->m_online = online;
+        if (!online)
+        {
+            self->m_volumeAccelerator.Reset();
+            if (self->m_volumeQueue) self->m_volumeQueue->Cancel();
+        }
+        else
+        {
+            bool preserveBacklight = now < self->m_backlightHoldUntil || self->m_draggingBacklight;
+            bool preserveVolume = (volumeRevision != self->m_volumeRevision) || self->m_draggingVolume ||
+                                  (self->m_volumeQueue && self->m_volumeQueue->Busy()) || now < self->m_volumeHoldUntil;
+            int prevBacklight = self->m_monitor.backlight;
+            int prevVolume = self->m_monitor.volume;
+            bool prevMuted = self->m_monitor.muted;
+            bool prevWinHdr = self->m_monitor.windowsHdr;
+
+            self->m_monitor = polled;
+            self->m_monitor.windowsHdr = prevWinHdr;
+            if (preserveBacklight)
+                self->m_monitor.backlight = prevBacklight;
+            else if (polled.backlight > 0)
+                self->m_lastKnownBacklight = polled.backlight;
+
+            if (preserveVolume)
+            {
+                self->m_monitor.volume = prevVolume;
+                self->m_monitor.muted = prevMuted;
+            }
+            else
+            {
+                self->m_lastKnownVolume = polled.volume;
+            }
+            if (needDeploy) self->m_jarReady = true;
+        }
+        self->m_polling = false;
+        self->Notify();
+    });
+}
+
+void AppState::DeviceChanged()
+{
+    ++m_connection;
+    StopBluetooth();
+    m_bluetooth = Config::Mode() == Config::ConnectionMode::Bluetooth;
+    if (m_volumeQueue) m_volumeQueue->Cancel();
+    ++m_volumeRevision;
+    m_volumeAccelerator.Reset();
+    m_online = false;
+    m_adbMissing = false;
+    m_configured = m_bluetooth || Config::DeviceAddress().has_value();
+    m_jarReady = false;
+    m_lastKnownVolume = m_lastKnownBacklight = -1;
+    m_monitor = {};
+    m_bleStatus = Ble::Status::Waiting;
+    m_bleError = Ble::Error::None;
+    CancelDrags();
+    m_volumeHoldUntil = m_backlightHoldUntil = {};
+    Notify();
+    Refresh();
+}
+
+// MARK: Input Source & Volume & Backlight
+
+void AppState::SwitchSource(int sourceId)
+{
+    if (!GPro::IsValidSource(sourceId)) return;
+    if (m_bluetooth)
+    {
+        if (!m_online) return;
+        SendBluetooth(Ble::Command::Source, sourceId, [this, sourceId](auto reply) {
+            if (!m_online || !reply) return;
+            if (reply->source) m_monitor.source = *reply->source;
+            else if (reply->ok) m_monitor.source = sourceId;
+            RefreshBluetooth(false, m_bleError, Ble::Command::Source);
+        });
+        return;
+    }
+    auto self = shared_from_this();
+    auto connection = m_connection.load();
+    std::thread([self, sourceId, connection] {
+        if (connection != self->m_connection) return;
+        if (!Adb::Connect()) return;
+        Device::SwitchSource(sourceId);
+        std::this_thread::sleep_for(std::chrono::milliseconds(900));
+        GPro::MonitorState st = self->m_monitor;
+        Device::QueryQuickStateAdb(st);
+        self->Post([self, st, sourceId, connection] {
+            if (connection != self->m_connection) return;
+            self->m_monitor.source = GPro::IsValidSource(st.source) ? st.source : sourceId;
+            self->Notify();
+        });
+    }).detach();
+}
+
+void AppState::BeginVolumeDrag()
+{
+    m_draggingVolume = true;
+    ++m_volumeRevision;
+    if (m_volumeQueue) m_volumeQueue->Cancel();
+    if (m_bluetooth) CancelBluetoothVolume();
+    m_volumeHoldUntil = std::chrono::steady_clock::time_point::max();
+}
+
+void AppState::SetVolume(int target)
+{
+    m_draggingVolume = false;
+    m_volumeAccelerator.Reset();
+    m_volumeHoldUntil = std::chrono::steady_clock::now() + kVolumeHoldAfterRelease;
+    ApplyVolume(target);
+}
+
+void AppState::HandleVolumeKey(VolumeKeyAction action)
+{
+    if (!CanCaptureVolumeKeys()) return;
+    if (action.key == VolumeKey::Mute)
+    {
+        m_volumeAccelerator.Reset();
+        ToggleMute();
+    }
+    else
+    {
+        int direction = action.key == VolumeKey::Up ? 1 : -1;
+        double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        auto step = m_volumeAccelerator.Next(direction, action.repeat, now);
+        if (!step) return;
+        int current = (!m_bluetooth && m_monitor.muted) ? m_restoreVolume : m_lastKnownVolume;
+        ApplyVolume(current + direction * *step, std::chrono::milliseconds(350));
+    }
+    ShowVolumeHud();
+}
+
+void AppState::ApplyVolume(int target, std::chrono::milliseconds debounce)
+{
+    if (m_lastKnownVolume < 0) return;
+    int maximum = std::max(1, m_monitor.volumeMax);
+    int predicted = std::clamp(target, 0, maximum);
+    if (m_bluetooth)
+    {
+        if (!m_online) return;
+        bool unmute = m_monitor.muted && (predicted > 0 || (debounce.count() && target > m_lastKnownVolume));
+        if (predicted == m_lastKnownVolume && !unmute && !(m_monitor.muted && !debounce.count())) return;
+        if (unmute) m_monitor.muted = false;
+        m_lastKnownVolume = predicted;
+        m_monitor.volume = predicted;
+        m_pendingBleVolume = predicted;
+        m_bleVolumeDue = Ble::Client::Clock::now() + debounce;
+        ++m_bleAudioRevision;
+        FlushBluetoothVolume();
+        if (OnBluetoothDeadlineChanged) OnBluetoothDeadlineChanged();
+        Notify();
+        return;
+    }
+    m_monitor.muted = false;
+    m_lastKnownVolume = predicted;
+    m_monitor.volume = predicted;
+    m_volumeHoldUntil = std::chrono::steady_clock::now() + kVolumeHoldAfterApply;
+    EnqueueVolume(predicted, debounce);
+    Notify();
+}
+
+void AppState::EnqueueVolume(int target, std::chrono::milliseconds debounce)
+{
+    if (!m_volumeQueue)
+    {
+        auto weak = weak_from_this();
+        auto dispatch = m_dispatch;
+        m_volumeQueue = std::make_unique<VolumeSyncQueue>(VolumeSyncBackend{
+            [](int value) { VolDirect::Set(value); },
+            []() -> std::optional<int> {
+                auto result = Device::QueryVolume();
+                return result ? std::optional<int>(result->first) : std::nullopt;
+            },
+            [](int delta) {
+                if (delta == 0) return;
+                std::wstring command = L"input keyevent";
+                for (int i = 0; i < std::min(std::abs(delta), 200); ++i)
+                    command += delta > 0 ? L" 24" : L" 25";
+                Adb::Exec({ L"shell", command }, 15000);
+            }
+        }, [weak, dispatch](uint64_t generation, std::optional<int> corrected) {
+            dispatch([weak, generation, corrected] {
+                auto self = weak.lock();
+                if (!self || self->m_bluetooth || !self->m_volumeQueue->IsCurrent(generation) || self->m_draggingVolume) return;
+                if (corrected)
+                {
+                    self->m_lastKnownVolume = *corrected;
+                    self->m_monitor.volume = *corrected;
+                    if (*corrected > 0) self->m_monitor.muted = false;
+                }
+                self->m_volumeHoldUntil = std::chrono::steady_clock::now() + kVolumeHoldAfterRelease;
+                self->Notify();
+            });
+        });
+    }
+    ++m_volumeRevision;
+    m_volumeQueue->Enqueue(target, debounce);
+}
+
+void AppState::BeginBacklightDrag()
+{
+    m_draggingBacklight = true;
+    m_backlightHoldUntil = std::chrono::steady_clock::time_point::max();
+}
+
+void AppState::SetBacklight(int target)
+{
+    m_draggingBacklight = false;
+    m_backlightHoldUntil = std::chrono::steady_clock::now() + kBacklightHoldAfterSet;
+    int predicted = std::clamp(target, 1, 100);
+    if (m_bluetooth)
+    {
+        if (!m_online) return;
+        auto revision = ++m_bleBacklightRevision;
+        m_bleBacklightInFlight = true;
+        m_monitor.backlight = predicted;
+        SendBluetooth(Ble::Command::Backlight, predicted, [this, revision](auto response) {
+            if (response && response->backlight) m_lastKnownBacklight = *response->backlight;
+            if (revision != m_bleBacklightRevision) return;
+            m_bleBacklightInFlight = false;
+            if (!m_draggingBacklight && m_lastKnownBacklight > 0) m_monitor.backlight = m_lastKnownBacklight;
+        });
+        Notify();
+        return;
+    }
+    if (!m_online) return;
+    m_lastKnownBacklight = predicted;
+    m_monitor.backlight = predicted;
+    Notify();
+    auto self = shared_from_this();
+    auto connection = m_connection.load();
+    std::thread([self, predicted, connection] {
+        if (connection != self->m_connection) return;
+        Mtk::SetBacklight(predicted);
+    }).detach();
+}
+
+void AppState::ToggleMute()
+{
+    if (m_lastKnownVolume < 0) return;
+    m_volumeAccelerator.Reset();
+    if (m_bluetooth)
+    {
+        if (!m_online) return;
+        CancelBluetoothVolume();
+        m_monitor.muted = !m_monitor.muted;
+        ++m_bleAudioRevision;
+        ++m_bleMutePending;
+        SendBluetooth(Ble::Command::Mute, 0, [this](auto reply) {
+            --m_bleMutePending;
+            RecordBluetoothAudio(reply);
+            ReconcileBluetoothAudio();
+        });
+        Notify();
+        return;
+    }
+    m_monitor.muted = !m_monitor.muted;
+    if (m_monitor.muted) m_restoreVolume = std::max(1, m_lastKnownVolume);
+    int target = m_monitor.muted ? 0 : std::min(m_restoreVolume, std::max(1, m_monitor.volumeMax));
+    m_lastKnownVolume = target;
+    m_monitor.volume = target;
+    m_volumeHoldUntil = std::chrono::steady_clock::now() + kVolumeHoldAfterRelease;
+    EnqueueVolume(target, {});
+    Notify();
+}
+
+// MARK: Extended Monitor Controls
+
+void AppState::HandlePictureModeCrosshairLinkage(int previousMode, int newMode)
+{
+    if (!Config::CrosshairGameModeOnly()) return;
+    bool wasGame = GPro::IsGamePictureMode(previousMode);
+    bool isGame = GPro::IsGamePictureMode(newMode);
+    if (wasGame && !isGame && m_monitor.crosshair > 0)
+    {
+        m_savedCrosshair = m_monitor.crosshair;
+        SetParam("crosshair", 0);
+    }
+    else if (!wasGame && isGame && m_savedCrosshair > 0 && m_monitor.crosshair == 0)
+    {
+        int restore = m_savedCrosshair;
+        m_savedCrosshair = 0;
+        SetParam("crosshair", restore);
+    }
+}
+
+void AppState::SetParam(std::string const& key, int value)
+{
+    if (!m_online) return;
+
+    int prevMode = m_monitor.pictureMode;
+    int effectiveVal = value;
+    if (key == "picture_mode")
+    {
+        effectiveVal = GPro::ResolveTargetPictureMode(value, m_monitor.EffectiveHdr());
+        m_monitor.pictureMode = effectiveVal;
+    }
+    else if (key == "local_dimming")
+    {
+        m_monitor.localDimming = std::clamp(value, 0, 3);
+        if (Config::HdrLocalDimmingMemoryEnabled())
+        {
+            if (m_monitor.EffectiveHdr()) Config::SetSavedHdrLocalDimming(m_monitor.localDimming);
+            else Config::SetSavedSdrLocalDimming(m_monitor.localDimming);
+        }
+    }
+    else if (key == "light_sensor") m_monitor.lightSensor = value ? 1 : 0;
+    else if (key == "black_level") m_monitor.blackLevel = std::clamp(value, 0, 100);
+    else if (key == "contrast") m_monitor.contrast = std::clamp(value, 0, 100);
+    else if (key == "saturation") m_monitor.saturation = std::clamp(value, 0, 100);
+    else if (key == "hue") m_monitor.hue = std::clamp(value, 0, 100);
+    else if (key == "sharpness") m_monitor.sharpness = std::clamp(value, 0, 100);
+    else if (key == "color_temp") m_monitor.colorTemp = value;
+    else if (key == "hdr_tone_mapping") m_monitor.hdrToneMapping = std::clamp(value, 0, 3);
+    else if (key == "dynamic_definition") m_monitor.dynamicDefinition = value ? 1 : 0;
+    else if (key == "memc") m_monitor.memc = std::clamp(value, 0, 4);
+    else if (key == "response_time") m_monitor.responseTime = std::clamp(value, 1, 3);
+    else if (key == "gamut") m_monitor.gamut = std::clamp(value, 0, 7);
+    else if (key == "freesync") m_monitor.freesync = value ? 1 : 0;
+    else if (key == "mode_320") m_monitor.mode320 = value ? 1 : 0;
+    else if (key == "crosshair") m_monitor.crosshair = std::clamp(value, 0, 5);
+    else if (key == "dynamic_crosshair") m_monitor.dynamicCrosshair = value ? 1 : 0;
+    else if (key == "sniper_scope") m_monitor.sniperScope = value;
+    else if (key == "sniper_night") m_monitor.sniperNight = value ? 1 : 0;
+    else if (key == "fps_counter") m_monitor.fpsCounter = std::clamp(value, 0, 2);
+    else if (key == "stopwatch") m_monitor.stopwatch = value ? 1 : 0;
+    else if (key == "game_timer") m_monitor.gameTimer = value;
+    else if (key == "sound_output") m_monitor.soundOutput = value;
+    else if (key == "ui_4k") m_monitor.ui4k = (value == 1);
+
+    Notify();
+
+    if (m_bluetooth)
+    {
+        auto line = Ble::SetParamLine(key, effectiveVal);
+        if (!line) return;
+        SendBluetoothRaw(Ble::Command::Set, std::move(*line), [this, key](auto reply) {
+            if (reply && reply->ok && key == "picture_mode")
+                RefreshBluetooth(true);
+        });
+    }
+    else
+    {
+        auto self = shared_from_this();
+        auto snapState = m_monitor;
+        auto connection = m_connection.load();
+        std::thread([self, key, effectiveVal, snapState, connection] {
+            if (connection != self->m_connection) return;
+            bool ok = Device::SetParamAdb(key, effectiveVal, snapState);
+            if (ok && key == "picture_mode")
+            {
+                std::this_thread::sleep_for(std::chrono::milliseconds(250));
+                self->Post([self] { self->RefreshFull(); });
+            }
+        }).detach();
+    }
+
+    if (key == "picture_mode")
+    {
+        HandlePictureModeCrosshairLinkage(prevMode, effectiveVal);
+    }
+}
+
+void AppState::SetColorGains(int r, int g, int b)
+{
+    if (!m_online) return;
+    m_monitor.colorTemp = 3;
+    m_monitor.redGain = std::clamp(r, 524, 1524);
+    m_monitor.greenGain = std::clamp(g, 524, 1524);
+    m_monitor.blueGain = std::clamp(b, 524, 1524);
+    Notify();
+
+    if (m_bluetooth)
+    {
+        if (auto line = Ble::ColorGainsLine(m_monitor.redGain, m_monitor.greenGain, m_monitor.blueGain))
+            SendBluetoothRaw(Ble::Command::ColorGains, std::move(*line), {});
+    }
+    else
+    {
+        auto self = shared_from_this();
+        auto connection = m_connection.load();
+        int cr = m_monitor.redGain, cg = m_monitor.greenGain, cb = m_monitor.blueGain;
+        std::thread([self, cr, cg, cb, connection] {
+            if (connection != self->m_connection) return;
+            Mtk::SetColorGains(cr, cg, cb);
+        }).detach();
+    }
+}
+
+void AppState::SetScreenLight(int mode, int brightness, int colorTemp, int colorValue)
+{
+    if (!m_online) return;
+    m_monitor.lightMode = std::clamp(mode, 0, 4);
+    m_monitor.lightBrightness = std::clamp(brightness, 0, 14);
+    m_monitor.lightTemp = std::clamp(colorTemp, 0, 2);
+    m_monitor.lightColor = std::clamp(colorValue, 0, 4);
+    Notify();
+
+    if (m_bluetooth)
+    {
+        if (auto line = Ble::LightLine(m_monitor.lightMode, m_monitor.lightBrightness, m_monitor.lightTemp, m_monitor.lightColor))
+            SendBluetoothRaw(Ble::Command::Light, std::move(*line), {});
+    }
+    else
+    {
+        auto self = shared_from_this();
+        auto connection = m_connection.load();
+        int m = m_monitor.lightMode, br = m_monitor.lightBrightness, ct = m_monitor.lightTemp, cv = m_monitor.lightColor;
+        std::thread([self, m, br, ct, cv, connection] {
+            if (connection != self->m_connection) return;
+            Mtk::SetScreenLight(m, br, ct, cv);
+        }).detach();
+    }
+}
+
+void AppState::SendRemoteKey(std::string const& keycode)
+{
+    if (!m_online) return;
+    if (m_bluetooth)
+    {
+        if (auto line = Ble::KeyLine(keycode))
+            SendBluetoothRaw(Ble::Command::Key, std::move(*line), {});
+    }
+    else
+    {
+        auto self = shared_from_this();
+        auto connection = m_connection.load();
+        std::thread([self, keycode, connection] {
+            if (connection != self->m_connection) return;
+            Device::SendKeyAdb(keycode);
+        }).detach();
+    }
+}
+
+void AppState::ResetPictureMode()
+{
+    if (!m_online) return;
+    if (m_bluetooth)
+    {
+        SendBluetooth(Ble::Command::ResetPic, 0, [this](auto) { RefreshBluetooth(true); });
+    }
+    else
+    {
+        auto self = shared_from_this();
+        auto connection = m_connection.load();
+        std::thread([self, connection] {
+            if (connection != self->m_connection) return;
+            Device::ResetPictureModeAdb();
+            std::this_thread::sleep_for(std::chrono::milliseconds(400));
+            self->Post([self] { self->RefreshFull(); });
+        }).detach();
+    }
+}
+
+// MARK: Preset Group Switching & Management
+
+void AppState::ApplyPresetById(std::string const& id, bool showHud)
+{
+    auto const* preset = m_presets.FindById(id);
+    if (!preset) return;
+    bool isHdr = m_monitor.EffectiveHdr();
+    if (m_presets.ActivePresetId().empty())
+    {
+        m_presets.CaptureBaselineIfUnset(m_monitor, isHdr);
+    }
+    m_presets.SetActivePresetId(id);
+    auto payload = GPro::ComposePresetPayload(*preset, isHdr);
+    std::string presetName = preset->name;
+    PersistPresets();
+    ApplyPresetPayload(payload, presetName, isHdr, showHud);
+}
+
+void AppState::CyclePreset()
+{
+    auto nextId = m_presets.NextPresetId();
+    if (!nextId.empty()) ApplyPresetById(nextId, true);
+}
+
+void AppState::RestoreBaseline()
+{
+    auto const& base = m_presets.Baseline();
+    m_presets.SetActivePresetId("");
+    if (!base)
+    {
+        PersistPresets();
+        return;
+    }
+    bool isHdr = m_monitor.EffectiveHdr();
+    auto payload = GPro::ComposePresetPayload(*base, isHdr);
+    m_presets.ClearBaseline();
+    PersistPresets();
+    ApplyPresetPayload(payload, "已还原无预设状态", isHdr, true);
+}
+
+void AppState::ApplyPresetPayload(
+    std::map<std::string, int> const& payload,
+    std::string const& presetName,
+    bool isHdr,
+    bool showHud)
+{
+    if (showHud)
+    {
+        std::wstring title = L"预设组 · " + Config::Utf8ToWide(presetName);
+        std::wstring sub = isHdr ? L"HDR 槽位 · 共 " + std::to_wstring(payload.size()) + L" 项参数"
+                                 : L"SDR 槽位 · 共 " + std::to_wstring(payload.size()) + L" 项参数";
+        ShowActionHud(title, sub);
+    }
+    if (!m_online || payload.empty()) return;
+
+    Log::Line(L"Applying preset: " + Config::Utf8ToWide(presetName) + (isHdr ? L" [HDR]" : L" [SDR]"));
+
+    if (m_bluetooth)
+    {
+        auto json = GPro::SerializePayloadJson(payload);
+        auto line = Ble::PresetLine(json);
+        if (!line) return;
+        SendBluetoothRaw(Ble::Command::Preset, std::move(*line), [this](auto reply) {
+            if (reply && reply->ok)
+            {
+                ApplyBluetoothState(*reply);
+                RefreshBluetooth(true);
+            }
+        });
+    }
+    else
+    {
+        auto self = shared_from_this();
+        auto snapState = m_monitor;
+        auto connection = m_connection.load();
+        std::thread([self, payload, snapState, connection] {
+            if (connection != self->m_connection) return;
+            Device::ApplyPresetAdb(payload, snapState);
+            std::this_thread::sleep_for(std::chrono::milliseconds(300));
+            self->Post([self] { self->RefreshFull(); });
+        }).detach();
+    }
+}
+
+void AppState::CaptureNewPreset(std::string const& name)
+{
+    bool isHdr = m_monitor.EffectiveHdr();
+    GPro::PresetOptions opts{ true, true, true, true, false, false };
+    auto id = m_presets.CreateFromSnapshot(name, m_monitor, isHdr, opts);
+    m_presets.SetActivePresetId(id);
+    PersistPresets();
+    ShowActionHud(L"已保存新预设", Config::Utf8ToWide(m_presets.FindById(id)->name) + (isHdr ? L" (HDR)" : L" (SDR)"));
+}
+
+void AppState::UpdatePresetSlot(std::string const& id)
+{
+    bool isHdr = m_monitor.EffectiveHdr();
+    if (!m_presets.UpdateSlotFromSnapshot(id, m_monitor, isHdr)) return;
+    PersistPresets();
+    if (auto const* p = m_presets.FindById(id))
+    {
+        ShowActionHud(L"已更新预设快照", Config::Utf8ToWide(p->name) + (isHdr ? L" (HDR 槽位)" : L" (SDR 槽位)"));
+    }
+}
+
+void AppState::ReplacePresetsFromJson(std::string const& jsonText)
+{
+    if (m_presets.LoadFromJson(jsonText))
+    {
+        PersistPresets();
+    }
+}
+
+// MARK: LAN ADB Scan & ADB Guardian
+
+void AppState::StartLanScan()
+{
+    if (m_scanningLan) return;
+    m_scanningLan = true;
+    Notify();
+    auto self = shared_from_this();
+    std::thread([self] {
+        auto found = NetworkScan::ScanLanAdbDevices(130);
+        std::ostringstream os;
+        os << "[";
+        for (size_t i = 0; i < found.size(); ++i)
+        {
+            if (i > 0) os << ",";
+            os << "{\"ip\":\"" << EscapeSimpleJson(Config::WideToUtf8(found[i].ip))
+               << "\",\"model\":\"" << EscapeSimpleJson(Config::WideToUtf8(found[i].model)) << "\"}";
+        }
+        os << "]";
+        std::string json = os.str();
+        self->Post([self, json] {
+            self->m_scanResultsJson = json;
+            self->m_scanningLan = false;
+            self->Notify();
+        });
+    }).detach();
+}
+
+void AppState::DeployGuardian()
+{
+    if (m_bluetooth || !m_online) return;
+    ShowActionHud(L"ADB 保活守护", L"正在向显示器部署 ADB Guardian…");
+    auto self = shared_from_this();
+    std::thread([self] {
+        bool ok = Device::DeployAdbGuardian();
+        self->Post([self, ok] {
+            self->ShowActionHud(L"ADB 保活守护", ok ? L"部署成功，已启用无障碍保活" : L"部署失败，请检查无线 ADB 连接");
+        });
+    }).detach();
+}
+
+// MARK: Bluetooth Internals
+
+void AppState::StartBluetooth()
+{
+    if (!m_ble)
+    {
+        m_ble = std::make_shared<Ble::Client>(m_dispatch);
+        m_ble->OnDeadlineChanged = [this] { if (OnBluetoothDeadlineChanged) OnBluetoothDeadlineChanged(); };
+        m_ble->OnStatus = [this](auto status) { BluetoothStatus(status); };
+        m_ble->OnRemember = [](auto peer) { Config::RememberBlePeer({ peer.address, peer.addressType }); };
+        m_ble->OnState = [this](auto const& reply) { ApplyBluetoothState(reply); Notify(); };
+    }
+    auto remembered = Config::RememberedBlePeer();
+    m_ble->Start(Config::BleToken(), remembered ? std::optional<Ble::Peer>({ remembered->address, remembered->type }) : std::nullopt);
+}
+
+void AppState::StopBluetooth()
+{
+    if (auto ble = std::exchange(m_ble, nullptr))
+    {
+        m_online = false;
+        ble->OnStatus = {};
+        ble->Stop();
+        ble->OnDeadlineChanged = {};
+    }
+    m_bleVolumeInFlight = m_bleStateInFlight = m_bleBacklightInFlight = false;
+    m_bleMutePending = 0;
+    m_confirmedBleVolume.reset();
+    m_confirmedBleMuted = false;
+    CancelBluetoothVolume();
+}
+
+void AppState::BluetoothStatus(Ble::Status status)
+{
+    Log::Line(std::wstring(L"BLE: ") + Ble::StatusText(status));
+    m_bleStatus = status;
+    m_bleError = Ble::Error::None;
+    m_online = status == Ble::Status::Ready;
+    if (m_online) RefreshBluetooth(true);
+    else
+    {
+        CancelBluetoothVolume();
+        m_bleVolumeInFlight = m_bleStateInFlight = m_bleBacklightInFlight = false;
+        m_bleMutePending = 0;
+        m_confirmedBleVolume.reset();
+        m_confirmedBleMuted = false;
+        m_monitor = {};
+        m_lastKnownVolume = m_lastKnownBacklight = -1;
+        CancelDrags();
+        m_volumeAccelerator.Reset();
+    }
+    Notify();
+}
+
+void AppState::SendBluetooth(Ble::Command command, int value, Ble::Client::Completion completion)
+{
+    if (!m_ble) return;
+    m_ble->Send(command, value, [this, command, completion = std::move(completion)](auto reply) {
+        if (!m_online) return;
+        m_bleError = reply ? reply->error : Ble::Error::Unfinished;
+        m_bleCommand = command;
+        if (m_bleError != Ble::Error::None)
+            Log::Line(L"BLE: " + Ble::Detail(m_bleStatus, m_bleError, command));
+        if (completion) completion(reply);
+        Notify();
+    });
+}
+
+void AppState::SendBluetoothRaw(Ble::Command command, std::string line, Ble::Client::Completion completion)
+{
+    if (!m_ble) return;
+    m_ble->SendRaw(command, std::move(line), [this, command, completion = std::move(completion)](auto reply) {
+        if (!m_online) return;
+        m_bleError = reply ? reply->error : Ble::Error::Unfinished;
+        m_bleCommand = command;
+        if (m_bleError != Ble::Error::None)
+            Log::Line(L"BLE: " + Ble::Detail(m_bleStatus, m_bleError, command));
+        if (completion) completion(reply);
+        Notify();
+    });
+}
+
+void AppState::RefreshBluetooth(bool full, Ble::Error retainedError, Ble::Command command)
+{
+    if (m_bleStateInFlight) return;
+    m_bleStateInFlight = true;
+    auto cmd = full ? Ble::Command::FullState : Ble::Command::State;
+    SendBluetooth(cmd, 0, [this, retainedError, command](auto reply) {
+        m_bleStateInFlight = false;
+        if (!reply || !reply->ok) return;
+        ApplyBluetoothState(*reply);
+        m_bleError = retainedError;
+        m_bleCommand = command;
+    });
+}
+
+void AppState::ApplyBluetoothState(Ble::Response const& response)
+{
+    bool prevWinHdr = m_monitor.windowsHdr;
+    int prevBacklight = m_monitor.backlight;
+    int prevVolume = m_monitor.volume;
+    bool prevMuted = m_monitor.muted;
+
+    Ble::ApplyResponseToState(response, m_monitor);
+    m_monitor.windowsHdr = prevWinHdr;
+
+    if (response.backlight)
+    {
+        m_lastKnownBacklight = *response.backlight;
+        if (m_draggingBacklight || m_bleBacklightInFlight)
+            m_monitor.backlight = prevBacklight;
+    }
+
+    RecordBluetoothAudio(response);
+    if (m_draggingVolume || m_pendingBleVolume || m_bleVolumeInFlight || m_bleMutePending)
+    {
+        m_monitor.volume = prevVolume;
+        m_monitor.muted = prevMuted;
+    }
+    else
+    {
+        ReconcileBluetoothAudio();
+    }
+}
+
+void AppState::RecordBluetoothAudio(std::optional<Ble::Response> const& response)
+{
+    if (!response) return;
+    if (response->volume) m_confirmedBleVolume = response->volume;
+    if (response->muted) m_confirmedBleMuted = *response->muted;
+}
+
+void AppState::ReconcileBluetoothAudio()
+{
+    if (m_draggingVolume || m_pendingBleVolume || m_bleVolumeInFlight || m_bleMutePending || !m_confirmedBleVolume) return;
+    m_monitor.volume = m_lastKnownVolume = *m_confirmedBleVolume;
+    m_monitor.muted = m_confirmedBleMuted;
+}
+
+void AppState::FlushBluetoothVolume()
+{
+    if (!m_online || !m_pendingBleVolume || m_bleVolumeInFlight || Ble::Client::Clock::now() < m_bleVolumeDue) return;
+    auto target = *m_pendingBleVolume;
+    auto revision = m_bleAudioRevision;
+    CancelBluetoothVolume();
+    m_bleVolumeInFlight = true;
+    SendBluetooth(Ble::Command::Volume, target, [this, revision](auto reply) {
+        m_bleVolumeInFlight = false;
+        RecordBluetoothAudio(reply);
+        if (revision == m_bleAudioRevision) ReconcileBluetoothAudio();
+        FlushBluetoothVolume();
+        if (OnBluetoothDeadlineChanged) OnBluetoothDeadlineChanged();
+    });
+}
+
+void AppState::CancelBluetoothVolume()
+{
+    m_pendingBleVolume.reset();
+    m_bleVolumeDue = Ble::Client::Clock::time_point::max();
+    if (OnBluetoothDeadlineChanged) OnBluetoothDeadlineChanged();
+}
+
+void AppState::TickBluetooth()
+{
+    if (m_ble) m_ble->Tick();
+    FlushBluetoothVolume();
+    if (OnBluetoothDeadlineChanged) OnBluetoothDeadlineChanged();
+}
+
+Ble::Client::Clock::time_point AppState::BluetoothDeadline() const
+{
+    auto due = m_bleVolumeInFlight ? Ble::Client::Clock::time_point::max() : m_bleVolumeDue;
+    return m_ble ? std::min(due, m_ble->Deadline()) : due;
+}

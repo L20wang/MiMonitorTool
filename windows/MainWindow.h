@@ -1,0 +1,211 @@
+#pragma once
+
+#include <chrono>
+#include <functional>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include <winrt/Microsoft.UI.Dispatching.h>
+#include <winrt/Microsoft.UI.Windowing.h>
+#include <winrt/Microsoft.UI.Xaml.Controls.h>
+#include <winrt/Microsoft.UI.Xaml.Controls.Primitives.h>
+#include <winrt/Microsoft.UI.Xaml.Media.h>
+#include <winrt/Microsoft.UI.Xaml.Shapes.h>
+
+#include "PanelPlacement.h"
+#include "PresetEngine.h"
+#include "TrayProtocol.h"
+#include "UiTheme.h"
+
+class MainWindow
+{
+public:
+    using SendCommand = std::function<void(TrayProtocol::Command, int)>;
+    using SendParam = std::function<void(std::string const&, int)>;
+
+    MainWindow(TrayProtocol::Snapshot const& state, SendCommand send, SendParam sendParam);
+    ~MainWindow();
+
+    MainWindow(MainWindow const&) = delete;
+    MainWindow& operator=(MainWindow const&) = delete;
+
+    void ApplyState(std::string const& presetsJson);
+    void TogglePanel();
+    void ShowPanel();
+    void HidePanel();
+    bool IsVisible() const;
+
+    void SetTrayRectProvider(std::function<bool(RECT&)> provider) { m_trayRectProvider = std::move(provider); }
+
+    std::function<void(std::string const&)> OnApplyPreset;
+    std::function<void(std::string const&)> OnCapturePreset;
+    std::function<void(int, int, int)> OnSetColorGains;
+    std::function<void(int, int, int, int)> OnSetScreenLight;
+    std::function<void(std::string const&)> OnSendKey;
+    std::function<void(bool)> OnOpenSettings;
+    std::function<void()> OnExit;
+
+private:
+    struct SourceCard
+    {
+        int id{ 0 };
+        winrt::Microsoft::UI::Xaml::Controls::Primitives::ToggleButton button{ nullptr };
+    };
+
+    struct OptionButton
+    {
+        int value{ 0 };
+        winrt::Microsoft::UI::Xaml::Controls::Primitives::ToggleButton button{ nullptr };
+    };
+
+    struct PresetCard
+    {
+        std::string id;
+        winrt::Microsoft::UI::Xaml::Controls::Primitives::ToggleButton button{ nullptr };
+    };
+
+    struct SliderControl
+    {
+        std::string key;
+        winrt::Microsoft::UI::Xaml::Controls::Slider slider{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::TextBlock valueText{ nullptr };
+    };
+
+    void SetupWindow();
+    void BuildUi();
+    winrt::Microsoft::UI::Xaml::Controls::StackPanel BuildQuickTab();
+    winrt::Microsoft::UI::Xaml::Controls::StackPanel BuildPictureTab();
+    winrt::Microsoft::UI::Xaml::Controls::StackPanel BuildGameTab();
+    winrt::Microsoft::UI::Xaml::Controls::StackPanel BuildLightRemoteTab();
+    winrt::Microsoft::UI::Xaml::Controls::Grid BuildBacklightRow();
+    winrt::Microsoft::UI::Xaml::Controls::Grid BuildVolumeRow();
+    winrt::Microsoft::UI::Xaml::Controls::Grid BuildFineSliderRow(
+        std::wstring const& label, std::string const& key, int minVal, int maxVal, int defaultVal);
+    winrt::Microsoft::UI::Xaml::Controls::Grid BuildOptionRow(
+        std::vector<std::pair<int, std::wstring>> const& items,
+        std::vector<OptionButton>& storage,
+        std::function<void(int)> onSelect);
+
+    void SelectTab(int index);
+    void RebuildPresetCards();
+    void WireSliders();
+    void CreateCommitTimers();
+    void ApplyPalette();
+    void UpdateStatusRow();
+    void UpdateQuickControls();
+    void UpdatePictureControls();
+    void UpdateGameControls();
+    void UpdateLightControls();
+    void UpdateVolumeGlyph();
+    void SyncSliders();
+    void ResizeToFitContent();
+    void CapturePanelAnchor();
+    void PositionPanel();
+    static LRESULT CALLBACK FrameSubclassProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam,
+        UINT_PTR subclassId, DWORD_PTR refData);
+    void ApplyRoundedRegion(int width, int height, double scale);
+    void OpenSettings(bool presetsTab);
+    void StartCommit(bool volume);
+    void StopCommit(bool volume);
+    void CommitVolume();
+    void CommitBacklight();
+    double ScaleFactor() const;
+
+    TrayProtocol::Snapshot const& m_state;
+    SendCommand m_send;
+    SendParam m_sendParam;
+    GPro::PresetStore m_presetStore;
+    std::string m_lastPresetsJson;
+
+    winrt::Microsoft::UI::Xaml::Window m_window{ nullptr };
+    winrt::Microsoft::UI::Windowing::AppWindow m_appWindow{ nullptr };
+    HWND m_hwnd{ nullptr };
+    bool m_dwmCorners{ false };
+    std::optional<PanelPlacement::Anchor> m_panelAnchor;
+    bool m_resizing{ false };
+    bool m_dark{ false };
+    UiPalette m_palette{};
+    int m_activeTab{ 0 };
+    bool m_syncingControls{ false };
+
+    winrt::Microsoft::UI::Xaml::Controls::Grid m_root{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::Border m_panelRoot{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::Border m_footerSurface{ nullptr };
+    winrt::Microsoft::UI::Xaml::Shapes::Ellipse m_statusDot{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::TextBlock m_statusText{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::Border m_hdrBadge{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::TextBlock m_hdrBadgeText{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::Button m_configureButton{ nullptr };
+
+    std::vector<winrt::Microsoft::UI::Xaml::Controls::Primitives::ToggleButton> m_tabButtons;
+    std::vector<winrt::Microsoft::UI::Xaml::Controls::StackPanel> m_tabPanels;
+
+    // Quick Tab
+    winrt::Microsoft::UI::Xaml::Controls::Grid m_presetGrid{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::Button m_restoreBaselineBtn{ nullptr };
+    std::vector<PresetCard> m_presetCards;
+    winrt::Microsoft::UI::Xaml::Controls::Grid m_sourceGrid{ nullptr };
+    std::vector<SourceCard> m_cards;
+    std::vector<OptionButton> m_quickLdButtons;
+    winrt::Microsoft::UI::Xaml::Controls::Slider m_backlightSlider{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::TextBlock m_backlightValue{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::FontIcon m_backlightIcon{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::Slider m_volumeSlider{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::TextBlock m_volumeValue{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::FontIcon m_volumeIcon{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::Button m_muteButton{ nullptr };
+
+    // Picture Tab
+    winrt::Microsoft::UI::Xaml::Controls::TextBlock m_sceneLabel{ nullptr };
+    std::vector<OptionButton> m_picModeButtons;
+    std::vector<OptionButton> m_picLdButtons;
+    winrt::Microsoft::UI::Xaml::Controls::ComboBox m_colorTempCombo{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::ComboBox m_gamutCombo{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::ComboBox m_responseCombo{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::ComboBox m_memcCombo{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::StackPanel m_hdrToneSection{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::ComboBox m_hdrToneCombo{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_lightSensorSwitch{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_dynDefSwitch{ nullptr };
+    std::vector<SliderControl> m_fineSliders;
+    winrt::Microsoft::UI::Xaml::Controls::StackPanel m_rgbGainsSection{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::Slider m_redGainSlider{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::Slider m_greenGainSlider{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::Slider m_blueGainSlider{ nullptr };
+
+    // Game Tab
+    winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_mode320Switch{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_freesyncSwitch{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::ComboBox m_crosshairCombo{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_dynCrosshairSwitch{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::ComboBox m_sniperCombo{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_sniperNightSwitch{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::ComboBox m_fpsCombo{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_stopwatchSwitch{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::ComboBox m_timerCombo{ nullptr };
+
+    // Light & Remote Tab
+    std::vector<OptionButton> m_lightModeButtons;
+    winrt::Microsoft::UI::Xaml::Controls::Slider m_lightBrightSlider{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::TextBlock m_lightBrightValue{ nullptr };
+    std::vector<OptionButton> m_lightTempButtons;
+    std::vector<OptionButton> m_lightColorButtons;
+    std::vector<OptionButton> m_soundOutputButtons;
+
+    std::vector<winrt::Microsoft::UI::Xaml::Shapes::Rectangle> m_dividers;
+    std::vector<winrt::Microsoft::UI::Xaml::Controls::TextBlock> m_secondaryTexts;
+    std::vector<winrt::Microsoft::UI::Xaml::Controls::TextBlock> m_primaryTexts;
+    std::vector<winrt::Microsoft::UI::Xaml::Controls::FontIcon> m_secondaryIcons;
+
+    winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer m_volumeCommitTimer{ nullptr };
+    winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer m_backlightCommitTimer{ nullptr };
+
+    std::function<bool(RECT&)> m_trayRectProvider;
+    bool m_volumeDragging{ false };
+    bool m_backlightDragging{ false };
+    bool m_syncingVolume{ false };
+    bool m_syncingBacklight{ false };
+    double m_panelWidthDip{ 384.0 };
+    std::chrono::steady_clock::time_point m_lastHidden{};
+};

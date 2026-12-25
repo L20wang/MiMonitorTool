@@ -1,0 +1,1426 @@
+#include "pch.h"
+
+#include "MainWindow.h"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <commctrl.h>
+#include <microsoft.ui.xaml.window.h>
+#include <winrt/Microsoft.UI.Composition.SystemBackdrops.h>
+
+#include "Config.h"
+#include "Log.h"
+
+using namespace winrt;
+using namespace winrt::Microsoft::UI;
+using namespace winrt::Microsoft::UI::Dispatching;
+using namespace winrt::Microsoft::UI::Windowing;
+using namespace winrt::Microsoft::UI::Xaml;
+using namespace winrt::Microsoft::UI::Xaml::Controls;
+using namespace winrt::Microsoft::UI::Xaml::Controls::Primitives;
+using namespace winrt::Microsoft::UI::Xaml::Media;
+
+using XamlEllipse   = winrt::Microsoft::UI::Xaml::Shapes::Ellipse;
+using XamlRectangle = winrt::Microsoft::UI::Xaml::Shapes::Rectangle;
+
+namespace
+{
+    bool DebugNoAutoHide()
+    {
+        wchar_t value[8]{};
+        DWORD length = GetEnvironmentVariableW(L"GPRO_NO_AUTO_HIDE", value, static_cast<DWORD>(std::size(value)));
+        return length > 0 && value[0] == L'1';
+    }
+
+    Thumb FindThumbInTree(DependencyObject const& node)
+    {
+        int count = VisualTreeHelper::GetChildrenCount(node);
+        for (int i = 0; i < count; ++i)
+        {
+            auto child = VisualTreeHelper::GetChild(node, i);
+            if (auto thumb = child.try_as<Thumb>()) return thumb;
+            if (auto nested = FindThumbInTree(child)) return nested;
+        }
+        return nullptr;
+    }
+
+    std::wstring FormatInt(double v) { return std::to_wstring(static_cast<int>(std::lround(v))); }
+
+    Button CreateSmallButton(hstring const& text)
+    {
+        Button button;
+        button.Content(box_value(text));
+        button.FontSize(12);
+        button.Padding(Thickness{ 10, 4, 10, 4 });
+        button.MinHeight(30);
+        return button;
+    }
+
+    void AddColumn(Grid const& grid, GridUnitType type, double value)
+    {
+        ColumnDefinition def;
+        def.Width(GridLength{ value, type });
+        grid.ColumnDefinitions().Append(def);
+    }
+
+    void AddRow(Grid const& grid, GridUnitType type, double value)
+    {
+        RowDefinition def;
+        def.Height(GridLength{ value, type });
+        grid.RowDefinitions().Append(def);
+    }
+
+    XamlRectangle CreateDivider()
+    {
+        XamlRectangle rect;
+        rect.Height(1);
+        return rect;
+    }
+
+    constexpr int kColorTempValues[] = { 0, 1, 2, 8, 3 };
+    constexpr int kGamutValues[]     = { 0, 3, 6, 4, 5, 7 };
+    constexpr int kResponseValues[]  = { 1, 2, 3 };
+    constexpr int kMemcValues[]      = { 0, 1, 2, 3 };
+    constexpr int kHdrToneValues[]   = { 0, 1, 2, 3 };
+    constexpr int kCrosshairValues[] = { 0, 1, 2, 3, 4, 5 };
+    constexpr int kSniperValues[]    = { 0, 1, 3, 5, 7, 10 };
+    constexpr int kFpsValues[]       = { 0, 1, 2 };
+    constexpr int kTimerValues[]     = { 0, 60, 300, 1800, 3600 };
+
+    template<size_t N>
+    int IndexOfValue(int const (&arr)[N], int value)
+    {
+        for (size_t i = 0; i < N; ++i) if (arr[i] == value) return static_cast<int>(i);
+        return 0;
+    }
+}
+
+MainWindow::MainWindow(TrayProtocol::Snapshot const& state, SendCommand send, SendParam sendParam)
+    : m_state(state), m_send(std::move(send)), m_sendParam(std::move(sendParam))
+{
+    m_dark = !Ui::SystemUsesLightTheme();
+    m_palette = Ui::Palette(m_dark);
+
+    m_window = Window();
+    m_window.Title(L"GProControl");
+    m_appWindow = m_window.AppWindow();
+    check_hresult(m_window.as<IWindowNative>()->get_WindowHandle(&m_hwnd));
+
+    SetupWindow();
+    BuildUi();
+    CreateCommitTimers();
+    WireSliders();
+    ApplyPalette();
+    SelectTab(0);
+    ResizeToFitContent();
+}
+
+MainWindow::~MainWindow()
+{
+    if (m_hwnd) RemoveWindowSubclass(m_hwnd, &MainWindow::FrameSubclassProc, 1);
+}
+
+LRESULT CALLBACK MainWindow::FrameSubclassProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam,
+    UINT_PTR subclassId, DWORD_PTR)
+{
+    if (message == WM_NCCALCSIZE) return 0;
+    if (message == WM_NCDESTROY) RemoveWindowSubclass(window, &MainWindow::FrameSubclassProc, subclassId);
+    return DefSubclassProc(window, message, wParam, lParam);
+}
+
+void MainWindow::SetupWindow()
+{
+    if (!m_appWindow || !m_hwnd) return;
+    if (auto presenter = m_appWindow.Presenter().try_as<OverlappedPresenter>())
+    {
+        presenter.SetBorderAndTitleBar(false, false);
+        presenter.IsResizable(false);
+        presenter.IsMaximizable(false);
+        presenter.IsMinimizable(false);
+        presenter.IsAlwaysOnTop(true);
+    }
+
+    LONG_PTR exStyle = GetWindowLongPtrW(m_hwnd, GWL_EXSTYLE);
+    if (DebugNoAutoHide()) exStyle = (exStyle | WS_EX_APPWINDOW) & ~WS_EX_TOOLWINDOW;
+    else exStyle = (exStyle | WS_EX_TOOLWINDOW) & ~WS_EX_APPWINDOW;
+    SetWindowLongPtrW(m_hwnd, GWL_EXSTYLE, exStyle);
+    check_bool(SetWindowSubclass(m_hwnd, &MainWindow::FrameSubclassProc, 1, 0));
+    check_bool(SetWindowPos(m_hwnd, nullptr, 0, 0, 0, 0,
+        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED));
+
+    DWORD corner = DWMWCP_ROUND;
+    m_dwmCorners = SUCCEEDED(DwmSetWindowAttribute(m_hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corner, sizeof(corner)));
+    COLORREF borderColor = DWMWA_COLOR_NONE;
+    DwmSetWindowAttribute(m_hwnd, DWMWA_BORDER_COLOR, &borderColor, sizeof(borderColor));
+
+    m_appWindow.Closing([this](auto const&, AppWindowClosingEventArgs const& args) {
+        args.Cancel(true);
+        HidePanel();
+    });
+    m_window.Activated([this](auto const&, WindowActivatedEventArgs const& args) {
+        if (args.WindowActivationState() == WindowActivationState::Deactivated && !DebugNoAutoHide())
+            HidePanel();
+    });
+    m_window.SystemBackdrop(DesktopAcrylicBackdrop());
+}
+
+void MainWindow::BuildUi()
+{
+    m_root = Grid();
+    m_panelRoot = Border();
+
+    Grid layout;
+    AddRow(layout, GridUnitType::Auto, 0); // Header + Tabs
+    AddRow(layout, GridUnitType::Star, 1); // Scrollable Tab Content
+    AddRow(layout, GridUnitType::Auto, 0); // Footer
+    m_panelRoot.Child(layout);
+
+    // Top Header + Segmented Tabs
+    StackPanel topArea;
+    topArea.Spacing(12);
+    topArea.Padding(Thickness{ 20, 18, 20, 12 });
+
+    Grid header;
+    header.ColumnSpacing(8);
+    AddColumn(header, GridUnitType::Auto, 0);
+    AddColumn(header, GridUnitType::Star, 1);
+    AddColumn(header, GridUnitType::Auto, 0);
+    AddColumn(header, GridUnitType::Auto, 0);
+
+    m_statusDot = XamlEllipse();
+    m_statusDot.Width(9);
+    m_statusDot.Height(9);
+    m_statusDot.VerticalAlignment(VerticalAlignment::Center);
+    header.Children().Append(m_statusDot);
+
+    m_statusText = TextBlock();
+    m_statusText.FontSize(12);
+    m_statusText.TextWrapping(TextWrapping::Wrap);
+    m_statusText.VerticalAlignment(VerticalAlignment::Center);
+    Grid::SetColumn(m_statusText, 1);
+    header.Children().Append(m_statusText);
+
+    m_hdrBadge = Border();
+    m_hdrBadge.CornerRadius(CornerRadius{ 4, 4, 4, 4 });
+    m_hdrBadge.Padding(Thickness{ 6, 2, 6, 2 });
+    m_hdrBadge.VerticalAlignment(VerticalAlignment::Center);
+    m_hdrBadgeText = TextBlock();
+    m_hdrBadgeText.FontSize(10);
+    m_hdrBadgeText.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
+    m_hdrBadgeText.Text(L"SDR");
+    m_hdrBadge.Child(m_hdrBadgeText);
+    Grid::SetColumn(m_hdrBadge, 2);
+    header.Children().Append(m_hdrBadge);
+
+    m_configureButton = CreateSmallButton(L"去设置");
+    m_configureButton.Visibility(Visibility::Collapsed);
+    m_configureButton.Click([this](auto const&, auto const&) { OpenSettings(false); });
+    Grid::SetColumn(m_configureButton, 3);
+    header.Children().Append(m_configureButton);
+    topArea.Children().Append(header);
+
+    // 4-Tab Segmented Bar
+    Grid tabBar;
+    tabBar.ColumnSpacing(6);
+    wchar_t const* tabTitles[] = { L"快捷", L"画面", L"游戏", L"灯效·遥控" };
+    for (int i = 0; i < 4; ++i)
+    {
+        AddColumn(tabBar, GridUnitType::Star, 1);
+        ToggleButton tab;
+        tab.Content(box_value(tabTitles[i]));
+        tab.FontSize(12);
+        tab.HorizontalAlignment(HorizontalAlignment::Stretch);
+        tab.Padding(Thickness{ 6, 5, 6, 5 });
+        tab.CornerRadius(CornerRadius{ 6, 6, 6, 6 });
+        tab.Click([this, i](auto const&, auto const&) { SelectTab(i); });
+        Grid::SetColumn(tab, i);
+        tabBar.Children().Append(tab);
+        m_tabButtons.push_back(tab);
+    }
+    topArea.Children().Append(tabBar);
+
+    auto topDivider = CreateDivider();
+    m_dividers.push_back(topDivider);
+    topArea.Children().Append(topDivider);
+    layout.Children().Append(topArea);
+
+    // Scrollable Center Content
+    ScrollViewer scroll;
+    scroll.HorizontalScrollBarVisibility(ScrollBarVisibility::Disabled);
+    scroll.VerticalScrollBarVisibility(ScrollBarVisibility::Auto);
+    scroll.MaxHeight(520);
+
+    StackPanel contentHost;
+    contentHost.Padding(Thickness{ 20, 2, 20, 16 });
+    m_tabPanels.push_back(BuildQuickTab());
+    m_tabPanels.push_back(BuildPictureTab());
+    m_tabPanels.push_back(BuildGameTab());
+    m_tabPanels.push_back(BuildLightRemoteTab());
+    for (auto const& panel : m_tabPanels) contentHost.Children().Append(panel);
+    scroll.Content(contentHost);
+    Grid::SetRow(scroll, 1);
+    layout.Children().Append(scroll);
+
+    // Bottom Footer Surface (matching MonitorSwitch screenshot)
+    StackPanel footerWrap;
+    auto footerDivider = CreateDivider();
+    m_dividers.push_back(footerDivider);
+    footerWrap.Children().Append(footerDivider);
+
+    Grid footer;
+    footer.ColumnSpacing(8);
+    AddColumn(footer, GridUnitType::Auto, 0);
+    AddColumn(footer, GridUnitType::Auto, 0);
+    AddColumn(footer, GridUnitType::Star, 1);
+    AddColumn(footer, GridUnitType::Auto, 0);
+
+    auto settingsBtn = CreateSmallButton(L"设置与预设…");
+    settingsBtn.Click([this](auto const&, auto const&) { OpenSettings(false); });
+    footer.Children().Append(settingsBtn);
+
+    auto refreshBtn = CreateSmallButton(L"刷新");
+    refreshBtn.Click([this](auto const&, auto const&) { m_send(TrayProtocol::Command::RefreshFull, 0); });
+    Grid::SetColumn(refreshBtn, 1);
+    footer.Children().Append(refreshBtn);
+
+    auto exitBtn = CreateSmallButton(L"退出");
+    exitBtn.Click([this](auto const&, auto const&) { if (OnExit) OnExit(); });
+    Grid::SetColumn(exitBtn, 3);
+    footer.Children().Append(exitBtn);
+
+    m_footerSurface = Border();
+    m_footerSurface.Padding(Thickness{ 20, 12, 20, 12 });
+    m_footerSurface.Child(footer);
+    footerWrap.Children().Append(m_footerSurface);
+    Grid::SetRow(footerWrap, 2);
+    layout.Children().Append(footerWrap);
+
+    m_root.Children().Append(m_panelRoot);
+    m_window.Content(m_root);
+
+    m_root.Loaded([this](auto const&, auto const&) {
+        if (auto xamlRoot = m_root.XamlRoot())
+        {
+            xamlRoot.Changed([this](auto const&, auto const&) {
+                ResizeToFitContent();
+                if (m_appWindow && m_appWindow.IsVisible()) PositionPanel();
+            });
+        }
+    });
+    m_root.ActualThemeChanged([this](auto const&, auto const&) {
+        m_dark = !Ui::SystemUsesLightTheme();
+        m_palette = Ui::Palette(m_dark);
+        ApplyPalette();
+    });
+}
+
+Grid MainWindow::BuildOptionRow(
+    std::vector<std::pair<int, std::wstring>> const& items,
+    std::vector<OptionButton>& storage,
+    std::function<void(int)> onSelect)
+{
+    Grid row;
+    row.ColumnSpacing(6);
+    for (size_t i = 0; i < items.size(); ++i)
+    {
+        AddColumn(row, GridUnitType::Star, 1);
+        ToggleButton btn;
+        btn.Content(box_value(items[i].second));
+        btn.FontSize(12);
+        btn.HorizontalAlignment(HorizontalAlignment::Stretch);
+        btn.Padding(Thickness{ 4, 6, 4, 6 });
+        btn.CornerRadius(CornerRadius{ 6, 6, 6, 6 });
+        int val = items[i].first;
+        btn.Click([this, onSelect, val](auto const&, auto const&) {
+            if (!m_syncingControls && onSelect) onSelect(val);
+        });
+        Grid::SetColumn(btn, static_cast<int>(i));
+        row.Children().Append(btn);
+        storage.push_back({ val, btn });
+    }
+    return row;
+}
+
+StackPanel MainWindow::BuildQuickTab()
+{
+    StackPanel tab;
+    tab.Spacing(12);
+
+    // Preset Group Header + Action Chips
+    Grid presetHeader;
+    presetHeader.ColumnSpacing(6);
+    AddColumn(presetHeader, GridUnitType::Star, 1);
+    AddColumn(presetHeader, GridUnitType::Auto, 0);
+    AddColumn(presetHeader, GridUnitType::Auto, 0);
+    AddColumn(presetHeader, GridUnitType::Auto, 0);
+
+    TextBlock presetTitle;
+    presetTitle.Text(L"预设组");
+    presetTitle.FontSize(12);
+    presetTitle.VerticalAlignment(VerticalAlignment::Center);
+    m_secondaryTexts.push_back(presetTitle);
+    presetHeader.Children().Append(presetTitle);
+
+    m_restoreBaselineBtn = CreateSmallButton(L"还原");
+    m_restoreBaselineBtn.FontSize(11);
+    m_restoreBaselineBtn.MinHeight(24);
+    m_restoreBaselineBtn.Padding(Thickness{ 8, 2, 8, 2 });
+    m_restoreBaselineBtn.Visibility(Visibility::Collapsed);
+    m_restoreBaselineBtn.Click([this](auto const&, auto const&) {
+        m_send(TrayProtocol::Command::RestoreBaseline, 0);
+    });
+    Grid::SetColumn(m_restoreBaselineBtn, 1);
+    presetHeader.Children().Append(m_restoreBaselineBtn);
+
+    auto savePresetBtn = CreateSmallButton(L"+ 保存当前");
+    savePresetBtn.FontSize(11);
+    savePresetBtn.MinHeight(24);
+    savePresetBtn.Padding(Thickness{ 8, 2, 8, 2 });
+    savePresetBtn.Click([this](auto const&, auto const&) {
+        if (OnCapturePreset) OnCapturePreset("自定义预设");
+    });
+    Grid::SetColumn(savePresetBtn, 2);
+    presetHeader.Children().Append(savePresetBtn);
+
+    auto manageBtn = CreateSmallButton(L"管理");
+    manageBtn.FontSize(11);
+    manageBtn.MinHeight(24);
+    manageBtn.Padding(Thickness{ 8, 2, 8, 2 });
+    manageBtn.Click([this](auto const&, auto const&) { OpenSettings(true); });
+    Grid::SetColumn(manageBtn, 3);
+    presetHeader.Children().Append(manageBtn);
+    tab.Children().Append(presetHeader);
+
+    m_presetGrid = Grid();
+    m_presetGrid.ColumnSpacing(10);
+    m_presetGrid.RowSpacing(8);
+    AddColumn(m_presetGrid, GridUnitType::Star, 1);
+    AddColumn(m_presetGrid, GridUnitType::Star, 1);
+    tab.Children().Append(m_presetGrid);
+
+    auto sectionLabel = [this](wchar_t const* text) {
+        TextBlock label;
+        label.Text(text);
+        label.FontSize(12);
+        m_secondaryTexts.push_back(label);
+        return label;
+    };
+
+    // Signal Sources 2x2 Grid (exact MonitorSwitch aesthetic!)
+    tab.Children().Append(sectionLabel(L"信号源"));
+    m_sourceGrid = Grid();
+    m_sourceGrid.ColumnSpacing(10);
+    m_sourceGrid.RowSpacing(10);
+    AddColumn(m_sourceGrid, GridUnitType::Star, 1);
+    AddColumn(m_sourceGrid, GridUnitType::Star, 1);
+    AddRow(m_sourceGrid, GridUnitType::Auto, 0);
+    AddRow(m_sourceGrid, GridUnitType::Auto, 0);
+
+    int idx = 0;
+    for (auto const& item : GPro::kSourceItems)
+    {
+        StackPanel tile;
+        tile.Spacing(5);
+        ToggleButton btn;
+        btn.Height(50);
+        btn.HorizontalAlignment(HorizontalAlignment::Stretch);
+        btn.CornerRadius(CornerRadius{ 6, 6, 6, 6 });
+        ToolTipService::SetToolTip(btn, box_value(std::wstring(L"切换到 ") + item.nameWide));
+        FontIcon icon;
+        icon.Glyph(item.id == 30 ? L"\uE88E" : L"\uE7F4");
+        icon.FontSize(20);
+        btn.Content(icon);
+        int srcId = item.id;
+        btn.Click([this, srcId](auto const&, auto const&) {
+            m_send(TrayProtocol::Command::SwitchSource, srcId);
+        });
+        tile.Children().Append(btn);
+
+        TextBlock lbl;
+        lbl.Text(item.nameWide);
+        lbl.FontSize(12);
+        lbl.HorizontalAlignment(HorizontalAlignment::Center);
+        m_primaryTexts.push_back(lbl);
+        tile.Children().Append(lbl);
+
+        Grid::SetRow(tile, idx / 2);
+        Grid::SetColumn(tile, idx % 2);
+        m_sourceGrid.Children().Append(tile);
+        m_cards.push_back({ item.id, btn });
+        ++idx;
+    }
+    tab.Children().Append(m_sourceGrid);
+
+    // Quick Local Dimming Bar
+    tab.Children().Append(sectionLabel(L"精密控光"));
+    tab.Children().Append(BuildOptionRow(
+        { { 0, L"关" }, { 1, L"低" }, { 2, L"中" }, { 3, L"高" } },
+        m_quickLdButtons,
+        [this](int v) { m_sendParam("local_dimming", v); }));
+
+    // Backlight & Volume Sliders
+    tab.Children().Append(sectionLabel(L"背光"));
+    tab.Children().Append(BuildBacklightRow());
+
+    tab.Children().Append(sectionLabel(L"音量"));
+    tab.Children().Append(BuildVolumeRow());
+
+    return tab;
+}
+
+void MainWindow::RebuildPresetCards()
+{
+    m_presetGrid.Children().Clear();
+    m_presetGrid.RowDefinitions().Clear();
+    m_presetCards.clear();
+
+    std::vector<GPro::PresetGroup const*> visible;
+    for (auto const& p : m_presetStore.Presets())
+        if (p.showInQuickPanel) visible.push_back(&p);
+
+    int rows = static_cast<int>((visible.size() + 1) / 2);
+    for (int r = 0; r < rows; ++r) AddRow(m_presetGrid, GridUnitType::Auto, 0);
+
+    for (size_t i = 0; i < visible.size(); ++i)
+    {
+        auto const& p = *visible[i];
+        ToggleButton btn;
+        btn.Height(42);
+        btn.HorizontalAlignment(HorizontalAlignment::Stretch);
+        btn.HorizontalContentAlignment(HorizontalAlignment::Left);
+        btn.Padding(Thickness{ 12, 6, 10, 6 });
+        btn.CornerRadius(CornerRadius{ 6, 6, 6, 6 });
+
+        StackPanel inner;
+        inner.Orientation(Orientation::Horizontal);
+        inner.Spacing(8);
+        inner.VerticalAlignment(VerticalAlignment::Center);
+
+        FontIcon ic;
+        ic.FontSize(15);
+        ic.Glyph(p.id == "fps_game" ? L"\uE7FC" : p.id == "cinema" ? L"\uE714" : p.id == "night" ? L"\uE708" : L"\uE7F4");
+        inner.Children().Append(ic);
+
+        TextBlock name;
+        name.Text(Config::Utf8ToWide(p.name));
+        name.FontSize(12);
+        name.TextTrimming(TextTrimming::CharacterEllipsis);
+        inner.Children().Append(name);
+        btn.Content(inner);
+
+        std::wstring tip = Config::Utf8ToWide(p.name);
+        if (!p.hotkey.Empty()) tip += L" (" + Config::Utf8ToWide(p.hotkey.FormatUtf8()) + L")";
+        ToolTipService::SetToolTip(btn, box_value(tip));
+
+        std::string id = p.id;
+        btn.Click([this, id](auto const&, auto const&) {
+            if (!m_syncingControls && OnApplyPreset) OnApplyPreset(id);
+        });
+
+        Grid::SetRow(btn, static_cast<int>(i / 2));
+        Grid::SetColumn(btn, static_cast<int>(i % 2));
+        m_presetGrid.Children().Append(btn);
+        m_presetCards.push_back({ id, btn });
+    }
+}
+
+Grid MainWindow::BuildFineSliderRow(std::wstring const& label, std::string const& key, int minVal, int maxVal, int defaultVal)
+{
+    Grid row;
+    row.ColumnSpacing(8);
+    AddColumn(row, GridUnitType::Pixel, 64);
+    AddColumn(row, GridUnitType::Star, 1);
+    AddColumn(row, GridUnitType::Pixel, 32);
+
+    TextBlock lbl;
+    lbl.Text(label);
+    lbl.FontSize(12);
+    lbl.VerticalAlignment(VerticalAlignment::Center);
+    m_secondaryTexts.push_back(lbl);
+    row.Children().Append(lbl);
+
+    Slider slider;
+    slider.Minimum(minVal);
+    slider.Maximum(maxVal);
+    slider.StepFrequency(1);
+    slider.Value(defaultVal);
+    slider.IsThumbToolTipEnabled(false);
+    slider.VerticalAlignment(VerticalAlignment::Center);
+    Grid::SetColumn(slider, 1);
+    row.Children().Append(slider);
+
+    TextBlock valTxt;
+    valTxt.Text(std::to_wstring(defaultVal));
+    valTxt.FontSize(12);
+    valTxt.TextAlignment(TextAlignment::Right);
+    valTxt.VerticalAlignment(VerticalAlignment::Center);
+    m_secondaryTexts.push_back(valTxt);
+    Grid::SetColumn(valTxt, 2);
+    row.Children().Append(valTxt);
+
+    slider.ValueChanged([this, key, valTxt](auto const&, RangeBaseValueChangedEventArgs const& args) {
+        int v = static_cast<int>(std::lround(args.NewValue()));
+        valTxt.Text(std::to_wstring(v));
+        if (!m_syncingControls) m_sendParam(key, v);
+    });
+
+    m_fineSliders.push_back({ key, slider, valTxt });
+    return row;
+}
+
+StackPanel MainWindow::BuildPictureTab()
+{
+    StackPanel tab;
+    tab.Spacing(10);
+
+    Grid modeHeader;
+    AddColumn(modeHeader, GridUnitType::Star, 1);
+    AddColumn(modeHeader, GridUnitType::Auto, 0);
+    TextBlock lbl;
+    lbl.Text(L"画面模式");
+    lbl.FontSize(12);
+    m_secondaryTexts.push_back(lbl);
+    modeHeader.Children().Append(lbl);
+
+    m_sceneLabel = TextBlock();
+    m_sceneLabel.FontSize(11);
+    m_sceneLabel.Text(L"--");
+    m_secondaryTexts.push_back(m_sceneLabel);
+    Grid::SetColumn(m_sceneLabel, 1);
+    modeHeader.Children().Append(m_sceneLabel);
+    tab.Children().Append(modeHeader);
+
+    tab.Children().Append(BuildOptionRow(
+        { { 14, L"标准" }, { 10, L"游戏" }, { 9, L"电影" } },
+        m_picModeButtons,
+        [this](int v) { m_sendParam("picture_mode", v); }));
+
+    TextBlock ldLbl;
+    ldLbl.Text(L"精密控光");
+    ldLbl.FontSize(12);
+    m_secondaryTexts.push_back(ldLbl);
+    tab.Children().Append(ldLbl);
+    tab.Children().Append(BuildOptionRow(
+        { { 0, L"关" }, { 1, L"低" }, { 2, L"中" }, { 3, L"高" } },
+        m_picLdButtons,
+        [this](int v) { m_sendParam("local_dimming", v); }));
+
+    auto makeCombo = [&](wchar_t const* headerText, std::vector<std::wstring> const& labels) {
+        ComboBox cb;
+        cb.Header(box_value(headerText));
+        cb.HorizontalAlignment(HorizontalAlignment::Stretch);
+        for (auto const& l : labels) cb.Items().Append(box_value(l));
+        return cb;
+    };
+
+    Grid row1;
+    row1.ColumnSpacing(8);
+    AddColumn(row1, GridUnitType::Star, 1);
+    AddColumn(row1, GridUnitType::Star, 1);
+    m_colorTempCombo = makeCombo(L"色温", { L"冷色", L"标准", L"暖色", L"原色", L"自定义" });
+    m_colorTempCombo.SelectionChanged([this](auto const&, auto const&) {
+        int idx = m_colorTempCombo.SelectedIndex();
+        if (!m_syncingControls && idx >= 0 && idx < 5) m_sendParam("color_temp", kColorTempValues[idx]);
+    });
+    row1.Children().Append(m_colorTempCombo);
+
+    m_gamutCombo = makeCombo(L"色域", { L"自动", L"sRGB", L"DCI-P3", L"AdobeRGB", L"BT2020", L"BT709" });
+    m_gamutCombo.SelectionChanged([this](auto const&, auto const&) {
+        int idx = m_gamutCombo.SelectedIndex();
+        if (!m_syncingControls && idx >= 0 && idx < 6) m_sendParam("gamut", kGamutValues[idx]);
+    });
+    Grid::SetColumn(m_gamutCombo, 1);
+    row1.Children().Append(m_gamutCombo);
+    tab.Children().Append(row1);
+
+    // Custom RGB gains (visible when colorTemp == 3)
+    m_rgbGainsSection = StackPanel();
+    m_rgbGainsSection.Spacing(6);
+    m_rgbGainsSection.Visibility(Visibility::Collapsed);
+    auto commitRgb = [this] {
+        if (!m_syncingControls && OnSetColorGains)
+        {
+            OnSetColorGains(
+                static_cast<int>(m_redGainSlider.Value()),
+                static_cast<int>(m_greenGainSlider.Value()),
+                static_cast<int>(m_blueGainSlider.Value()));
+        }
+    };
+    auto addGain = [&](wchar_t const* title, Slider& s) {
+        s = Slider();
+        s.Header(box_value(title));
+        s.Minimum(524); s.Maximum(1524); s.StepFrequency(10); s.Value(1024);
+        s.ValueChanged([commitRgb](auto const&, auto const&) { commitRgb(); });
+        m_rgbGainsSection.Children().Append(s);
+    };
+    addGain(L"红增益 (524-1524)", m_redGainSlider);
+    addGain(L"绿增益 (524-1524)", m_greenGainSlider);
+    addGain(L"蓝增益 (524-1524)", m_blueGainSlider);
+    tab.Children().Append(m_rgbGainsSection);
+
+    Grid row2;
+    row2.ColumnSpacing(8);
+    AddColumn(row2, GridUnitType::Star, 1);
+    AddColumn(row2, GridUnitType::Star, 1);
+    m_responseCombo = makeCombo(L"灰阶响应", { L"普通", L"快速", L"高速" });
+    m_responseCombo.SelectionChanged([this](auto const&, auto const&) {
+        int idx = m_responseCombo.SelectedIndex();
+        if (!m_syncingControls && idx >= 0 && idx < 3) m_sendParam("response_time", kResponseValues[idx]);
+    });
+    row2.Children().Append(m_responseCombo);
+
+    m_memcCombo = makeCombo(L"运动补偿", { L"关", L"低", L"中", L"高" });
+    m_memcCombo.SelectionChanged([this](auto const&, auto const&) {
+        int idx = m_memcCombo.SelectedIndex();
+        if (!m_syncingControls && idx >= 0 && idx < 4) m_sendParam("memc", kMemcValues[idx]);
+    });
+    Grid::SetColumn(m_memcCombo, 1);
+    row2.Children().Append(m_memcCombo);
+    tab.Children().Append(row2);
+
+    m_hdrToneSection = StackPanel();
+    m_hdrToneCombo = makeCombo(L"HDR 色调映射", { L"自动", L"关闭", L"明亮", L"标准" });
+    m_hdrToneCombo.SelectionChanged([this](auto const&, auto const&) {
+        int idx = m_hdrToneCombo.SelectedIndex();
+        if (!m_syncingControls && idx >= 0 && idx < 4) m_sendParam("hdr_tone_mapping", kHdrToneValues[idx]);
+    });
+    m_hdrToneSection.Children().Append(m_hdrToneCombo);
+    m_hdrToneSection.Visibility(Visibility::Collapsed);
+    tab.Children().Append(m_hdrToneSection);
+
+    Grid switchRow;
+    switchRow.ColumnSpacing(8);
+    AddColumn(switchRow, GridUnitType::Star, 1);
+    AddColumn(switchRow, GridUnitType::Star, 1);
+    m_lightSensorSwitch = ToggleSwitch();
+    m_lightSensorSwitch.Header(box_value(L"自动光感"));
+    m_lightSensorSwitch.OnContent(box_value(L"开"));
+    m_lightSensorSwitch.OffContent(box_value(L"关"));
+    m_lightSensorSwitch.Toggled([this](auto const&, auto const&) {
+        if (!m_syncingControls) m_sendParam("light_sensor", m_lightSensorSwitch.IsOn() ? 1 : 0);
+    });
+    switchRow.Children().Append(m_lightSensorSwitch);
+
+    m_dynDefSwitch = ToggleSwitch();
+    m_dynDefSwitch.Header(box_value(L"动态清晰度"));
+    m_dynDefSwitch.OnContent(box_value(L"开"));
+    m_dynDefSwitch.OffContent(box_value(L"关"));
+    m_dynDefSwitch.Toggled([this](auto const&, auto const&) {
+        if (!m_syncingControls) m_sendParam("dynamic_definition", m_dynDefSwitch.IsOn() ? 1 : 0);
+    });
+    Grid::SetColumn(m_dynDefSwitch, 1);
+    switchRow.Children().Append(m_dynDefSwitch);
+    tab.Children().Append(switchRow);
+
+    tab.Children().Append(BuildFineSliderRow(L"黑色级别", "black_level", 0, 100, 50));
+    tab.Children().Append(BuildFineSliderRow(L"对比度",   "contrast",    0, 100, 50));
+    tab.Children().Append(BuildFineSliderRow(L"饱和度",   "saturation",  0, 100, 50));
+    tab.Children().Append(BuildFineSliderRow(L"色调",     "hue",         0, 100, 50));
+    tab.Children().Append(BuildFineSliderRow(L"锐度",     "sharpness",   0, 100, 50));
+
+    auto resetBtn = CreateSmallButton(L"恢复当前画面模式默认");
+    resetBtn.HorizontalAlignment(HorizontalAlignment::Stretch);
+    resetBtn.Click([this](auto const&, auto const&) { m_send(TrayProtocol::Command::ResetPictureMode, 0); });
+    tab.Children().Append(resetBtn);
+
+    return tab;
+}
+
+StackPanel MainWindow::BuildGameTab()
+{
+    StackPanel tab;
+    tab.Spacing(10);
+
+    Grid syncRow;
+    syncRow.ColumnSpacing(8);
+    AddColumn(syncRow, GridUnitType::Star, 1);
+    AddColumn(syncRow, GridUnitType::Star, 1);
+
+    m_mode320Switch = ToggleSwitch();
+    m_mode320Switch.Header(box_value(L"320Hz 竞技模式"));
+    m_mode320Switch.OnContent(box_value(L"开"));
+    m_mode320Switch.OffContent(box_value(L"关"));
+    m_mode320Switch.Toggled([this](auto const&, auto const&) {
+        if (!m_syncingControls) m_sendParam("mode_320", m_mode320Switch.IsOn() ? 1 : 0);
+    });
+    syncRow.Children().Append(m_mode320Switch);
+
+    m_freesyncSwitch = ToggleSwitch();
+    m_freesyncSwitch.Header(box_value(L"FreeSync Pro"));
+    m_freesyncSwitch.OnContent(box_value(L"开"));
+    m_freesyncSwitch.OffContent(box_value(L"关"));
+    m_freesyncSwitch.Toggled([this](auto const&, auto const&) {
+        if (!m_syncingControls) m_sendParam("freesync", m_freesyncSwitch.IsOn() ? 1 : 0);
+    });
+    Grid::SetColumn(m_freesyncSwitch, 1);
+    syncRow.Children().Append(m_freesyncSwitch);
+    tab.Children().Append(syncRow);
+
+    auto makeCombo = [](wchar_t const* h, std::vector<std::wstring> const& items) {
+        ComboBox cb;
+        cb.Header(box_value(h));
+        cb.HorizontalAlignment(HorizontalAlignment::Stretch);
+        for (auto const& s : items) cb.Items().Append(box_value(s));
+        return cb;
+    };
+
+    Grid chRow;
+    chRow.ColumnSpacing(8);
+    AddColumn(chRow, GridUnitType::Star, 1);
+    AddColumn(chRow, GridUnitType::Auto, 0);
+    m_crosshairCombo = makeCombo(L"游戏准星", { L"关", L"准星 1", L"准星 2", L"准星 3", L"准星 4", L"准星 5" });
+    m_crosshairCombo.SelectionChanged([this](auto const&, auto const&) {
+        int idx = m_crosshairCombo.SelectedIndex();
+        if (!m_syncingControls && idx >= 0 && idx < 6) m_sendParam("crosshair", kCrosshairValues[idx]);
+    });
+    chRow.Children().Append(m_crosshairCombo);
+
+    m_dynCrosshairSwitch = ToggleSwitch();
+    m_dynCrosshairSwitch.Header(box_value(L"动态准星"));
+    m_dynCrosshairSwitch.OnContent(box_value(L"开"));
+    m_dynCrosshairSwitch.OffContent(box_value(L"关"));
+    m_dynCrosshairSwitch.Toggled([this](auto const&, auto const&) {
+        if (!m_syncingControls) m_sendParam("dynamic_crosshair", m_dynCrosshairSwitch.IsOn() ? 1 : 0);
+    });
+    Grid::SetColumn(m_dynCrosshairSwitch, 1);
+    chRow.Children().Append(m_dynCrosshairSwitch);
+    tab.Children().Append(chRow);
+
+    Grid snRow;
+    snRow.ColumnSpacing(8);
+    AddColumn(snRow, GridUnitType::Star, 1);
+    AddColumn(snRow, GridUnitType::Auto, 0);
+    m_sniperCombo = makeCombo(L"狙击镜", { L"关", L"1.1x", L"1.3x", L"1.5x", L"1.7x", L"2.0x" });
+    m_sniperCombo.SelectionChanged([this](auto const&, auto const&) {
+        int idx = m_sniperCombo.SelectedIndex();
+        if (!m_syncingControls && idx >= 0 && idx < 6) m_sendParam("sniper_scope", kSniperValues[idx]);
+    });
+    snRow.Children().Append(m_sniperCombo);
+
+    m_sniperNightSwitch = ToggleSwitch();
+    m_sniperNightSwitch.Header(box_value(L"狙击夜视"));
+    m_sniperNightSwitch.OnContent(box_value(L"开"));
+    m_sniperNightSwitch.OffContent(box_value(L"关"));
+    m_sniperNightSwitch.Toggled([this](auto const&, auto const&) {
+        if (!m_syncingControls) m_sendParam("sniper_night", m_sniperNightSwitch.IsOn() ? 1 : 0);
+    });
+    Grid::SetColumn(m_sniperNightSwitch, 1);
+    snRow.Children().Append(m_sniperNightSwitch);
+    tab.Children().Append(snRow);
+
+    Grid toolsRow;
+    toolsRow.ColumnSpacing(8);
+    AddColumn(toolsRow, GridUnitType::Star, 1);
+    AddColumn(toolsRow, GridUnitType::Star, 1);
+    m_fpsCombo = makeCombo(L"FPS 计数器", { L"关", L"刷新率", L"柱状图" });
+    m_fpsCombo.SelectionChanged([this](auto const&, auto const&) {
+        int idx = m_fpsCombo.SelectedIndex();
+        if (!m_syncingControls && idx >= 0 && idx < 3) m_sendParam("fps_counter", kFpsValues[idx]);
+    });
+    toolsRow.Children().Append(m_fpsCombo);
+
+    m_timerCombo = makeCombo(L"游戏定时器", { L"关", L"1 分钟", L"5 分钟", L"30 分钟", L"60 分钟" });
+    m_timerCombo.SelectionChanged([this](auto const&, auto const&) {
+        int idx = m_timerCombo.SelectedIndex();
+        if (!m_syncingControls && idx >= 0 && idx < 5) m_sendParam("game_timer", kTimerValues[idx]);
+    });
+    Grid::SetColumn(m_timerCombo, 1);
+    toolsRow.Children().Append(m_timerCombo);
+    tab.Children().Append(toolsRow);
+
+    m_stopwatchSwitch = ToggleSwitch();
+    m_stopwatchSwitch.Header(box_value(L"屏幕秒表"));
+    m_stopwatchSwitch.OnContent(box_value(L"开"));
+    m_stopwatchSwitch.OffContent(box_value(L"关"));
+    m_stopwatchSwitch.Toggled([this](auto const&, auto const&) {
+        if (!m_syncingControls) m_sendParam("stopwatch", m_stopwatchSwitch.IsOn() ? 1 : 0);
+    });
+    tab.Children().Append(m_stopwatchSwitch);
+
+    return tab;
+}
+
+StackPanel MainWindow::BuildLightRemoteTab()
+{
+    StackPanel tab;
+    tab.Spacing(10);
+
+    auto label = [this](wchar_t const* txt) {
+        TextBlock t; t.Text(txt); t.FontSize(12); m_secondaryTexts.push_back(t); return t;
+    };
+
+    auto applyLight = [this](int mode, int bright, int temp, int color) {
+        if (OnSetScreenLight) OnSetScreenLight(mode, bright, temp, color);
+    };
+
+    tab.Children().Append(label(L"屏幕炫彩灯模式"));
+    tab.Children().Append(BuildOptionRow(
+        { { 0, L"照明" }, { 1, L"氛围" }, { 2, L"纯色" }, { 3, L"循环" }, { 4, L"关" } },
+        m_lightModeButtons,
+        [this, applyLight](int m) {
+            applyLight(m, m_state.monitor.lightBrightness, m_state.monitor.lightTemp, m_state.monitor.lightColor);
+        }));
+
+    Grid brightRow;
+    brightRow.ColumnSpacing(8);
+    AddColumn(brightRow, GridUnitType::Pixel, 64);
+    AddColumn(brightRow, GridUnitType::Star, 1);
+    AddColumn(brightRow, GridUnitType::Pixel, 28);
+    auto bLbl = label(L"灯效亮度");
+    bLbl.VerticalAlignment(VerticalAlignment::Center);
+    brightRow.Children().Append(bLbl);
+    m_lightBrightSlider = Slider();
+    m_lightBrightSlider.Minimum(1); m_lightBrightSlider.Maximum(15); m_lightBrightSlider.StepFrequency(1);
+    m_lightBrightSlider.Value(10); m_lightBrightSlider.IsThumbToolTipEnabled(false);
+    m_lightBrightSlider.ValueChanged([this, applyLight](auto const&, RangeBaseValueChangedEventArgs const& args) {
+        int ui = static_cast<int>(std::lround(args.NewValue()));
+        if (m_lightBrightValue) m_lightBrightValue.Text(std::to_wstring(ui));
+        if (!m_syncingControls)
+            applyLight(m_state.monitor.lightMode, ui - 1, m_state.monitor.lightTemp, m_state.monitor.lightColor);
+    });
+    Grid::SetColumn(m_lightBrightSlider, 1);
+    brightRow.Children().Append(m_lightBrightSlider);
+    m_lightBrightValue = label(L"10");
+    m_lightBrightValue.TextAlignment(TextAlignment::Right);
+    m_lightBrightValue.VerticalAlignment(VerticalAlignment::Center);
+    Grid::SetColumn(m_lightBrightValue, 2);
+    brightRow.Children().Append(m_lightBrightValue);
+    tab.Children().Append(brightRow);
+
+    tab.Children().Append(label(L"照明色温"));
+    tab.Children().Append(BuildOptionRow(
+        { { 0, L"冷白" }, { 1, L"标准" }, { 2, L"暖光" } },
+        m_lightTempButtons,
+        [this, applyLight](int t) {
+            applyLight(0, m_state.monitor.lightBrightness, t, m_state.monitor.lightColor);
+        }));
+
+    tab.Children().Append(label(L"纯色预设"));
+    tab.Children().Append(BuildOptionRow(
+        { { 0, L"青" }, { 1, L"红" }, { 2, L"蓝" }, { 3, L"绿" }, { 4, L"紫" } },
+        m_lightColorButtons,
+        [this, applyLight](int c) {
+            applyLight(2, m_state.monitor.lightBrightness, m_state.monitor.lightTemp, c);
+        }));
+
+    tab.Children().Append(label(L"声音输出设备"));
+    tab.Children().Append(BuildOptionRow(
+        { { 0, L"扬声器" }, { 8, L"HDMI eARC" }, { 5, L"耳机孔" } },
+        m_soundOutputButtons,
+        [this](int v) { m_sendParam("sound_output", v); }));
+
+    tab.Children().Append(label(L"虚拟遥控器"));
+    auto keyBtn = [this](wchar_t const* text, char const* keycode) {
+        Button b;
+        b.Content(box_value(text));
+        b.FontSize(12);
+        b.HorizontalAlignment(HorizontalAlignment::Stretch);
+        b.MinHeight(32);
+        std::string kc(keycode);
+        b.Click([this, kc](auto const&, auto const&) { if (OnSendKey) OnSendKey(kc); });
+        return b;
+    };
+
+    Grid dpad;
+    dpad.ColumnSpacing(6); dpad.RowSpacing(6);
+    for (int i = 0; i < 3; ++i) { AddColumn(dpad, GridUnitType::Star, 1); AddRow(dpad, GridUnitType::Auto, 0); }
+
+    auto bUp = keyBtn(L"▲", "KEYCODE_DPAD_UP");         Grid::SetRow(bUp, 0);    Grid::SetColumn(bUp, 1);    dpad.Children().Append(bUp);
+    auto bLt = keyBtn(L"◀", "KEYCODE_DPAD_LEFT");       Grid::SetRow(bLt, 1);    Grid::SetColumn(bLt, 0);    dpad.Children().Append(bLt);
+    auto bOk = keyBtn(L"确定", "KEYCODE_DPAD_CENTER");  Grid::SetRow(bOk, 1);    Grid::SetColumn(bOk, 1);    dpad.Children().Append(bOk);
+    auto bRt = keyBtn(L"▶", "KEYCODE_DPAD_RIGHT");      Grid::SetRow(bRt, 1);    Grid::SetColumn(bRt, 2);    dpad.Children().Append(bRt);
+    auto bDn = keyBtn(L"▼", "KEYCODE_DPAD_DOWN");       Grid::SetRow(bDn, 2);    Grid::SetColumn(bDn, 1);    dpad.Children().Append(bDn);
+    tab.Children().Append(dpad);
+
+    Grid navRow;
+    navRow.ColumnSpacing(6);
+    for (int i = 0; i < 4; ++i) AddColumn(navRow, GridUnitType::Star, 1);
+    auto bBack = keyBtn(L"返回", "KEYCODE_BACK");   Grid::SetColumn(bBack, 0); navRow.Children().Append(bBack);
+    auto bHome = keyBtn(L"主页", "KEYCODE_HOME");   Grid::SetColumn(bHome, 1); navRow.Children().Append(bHome);
+    auto bMenu = keyBtn(L"菜单", "KEYCODE_MENU");   Grid::SetColumn(bMenu, 2); navRow.Children().Append(bMenu);
+    auto bPwr  = keyBtn(L"电源", "KEYCODE_POWER");  Grid::SetColumn(bPwr,  3); navRow.Children().Append(bPwr);
+    tab.Children().Append(navRow);
+
+    return tab;
+}
+
+Grid MainWindow::BuildBacklightRow()
+{
+    Grid row;
+    row.ColumnSpacing(10);
+    AddColumn(row, GridUnitType::Auto, 0);
+    AddColumn(row, GridUnitType::Star, 1);
+    AddColumn(row, GridUnitType::Auto, 0);
+
+    m_backlightIcon = FontIcon();
+    m_backlightIcon.Glyph(L"\uE706");
+    m_backlightIcon.FontSize(14);
+    m_backlightIcon.Width(32);
+    m_backlightIcon.VerticalAlignment(VerticalAlignment::Center);
+    m_secondaryIcons.push_back(m_backlightIcon);
+    row.Children().Append(m_backlightIcon);
+
+    m_backlightSlider = Slider();
+    m_backlightSlider.Minimum(1); m_backlightSlider.Maximum(100); m_backlightSlider.StepFrequency(1);
+    m_backlightSlider.IsThumbToolTipEnabled(false); m_backlightSlider.MinHeight(32);
+    m_backlightSlider.VerticalAlignment(VerticalAlignment::Center);
+    Grid::SetColumn(m_backlightSlider, 1);
+    row.Children().Append(m_backlightSlider);
+
+    m_backlightValue = TextBlock();
+    m_backlightValue.FontSize(12); m_backlightValue.TextAlignment(TextAlignment::Right);
+    m_backlightValue.Width(28); m_backlightValue.VerticalAlignment(VerticalAlignment::Center);
+    m_backlightValue.Text(L"0");
+    m_secondaryTexts.push_back(m_backlightValue);
+    Grid::SetColumn(m_backlightValue, 2);
+    row.Children().Append(m_backlightValue);
+    return row;
+}
+
+Grid MainWindow::BuildVolumeRow()
+{
+    Grid row;
+    row.ColumnSpacing(10);
+    AddColumn(row, GridUnitType::Auto, 0);
+    AddColumn(row, GridUnitType::Star, 1);
+    AddColumn(row, GridUnitType::Auto, 0);
+
+    m_volumeIcon = FontIcon();
+    m_volumeIcon.Glyph(L"\uE767");
+    m_volumeIcon.FontSize(14);
+    m_volumeIcon.VerticalAlignment(VerticalAlignment::Center);
+
+    m_muteButton = Button();
+    m_muteButton.Background(Ui::Brush(Ui::Rgba(0, 0, 0, 0)));
+    m_muteButton.BorderThickness(Thickness{ 0, 0, 0, 0 });
+    m_muteButton.Padding(Thickness{ 4, 4, 4, 4 });
+    m_muteButton.Width(32); m_muteButton.MinHeight(28);
+    m_muteButton.CornerRadius(CornerRadius{ 5, 5, 5, 5 });
+    m_muteButton.Content(m_volumeIcon);
+    m_muteButton.Click([this](auto const&, auto const&) { m_send(TrayProtocol::Command::ToggleMute, 0); });
+    row.Children().Append(m_muteButton);
+
+    m_volumeSlider = Slider();
+    m_volumeSlider.Minimum(0); m_volumeSlider.Maximum(100); m_volumeSlider.StepFrequency(1);
+    m_volumeSlider.IsThumbToolTipEnabled(false); m_volumeSlider.MinHeight(32);
+    m_volumeSlider.VerticalAlignment(VerticalAlignment::Center);
+    Grid::SetColumn(m_volumeSlider, 1);
+    row.Children().Append(m_volumeSlider);
+
+    m_volumeValue = TextBlock();
+    m_volumeValue.FontSize(12); m_volumeValue.TextAlignment(TextAlignment::Right);
+    m_volumeValue.Width(28); m_volumeValue.VerticalAlignment(VerticalAlignment::Center);
+    m_volumeValue.Text(L"0");
+    m_secondaryTexts.push_back(m_volumeValue);
+    Grid::SetColumn(m_volumeValue, 2);
+    row.Children().Append(m_volumeValue);
+    return row;
+}
+
+void MainWindow::SelectTab(int index)
+{
+    m_activeTab = std::clamp(index, 0, static_cast<int>(m_tabPanels.size()) - 1);
+    for (size_t i = 0; i < m_tabPanels.size(); ++i)
+    {
+        bool active = static_cast<int>(i) == m_activeTab;
+        m_tabButtons[i].IsChecked(active);
+        m_tabPanels[i].Visibility(active ? Visibility::Visible : Visibility::Collapsed);
+    }
+    if (m_activeTab > 0 && m_state.online && !m_state.monitor.fullStateLoaded)
+    {
+        m_send(TrayProtocol::Command::RefreshFull, 0);
+    }
+    ResizeToFitContent();
+    if (m_appWindow && m_appWindow.IsVisible()) PositionPanel();
+}
+
+void MainWindow::CreateCommitTimers()
+{
+    auto dispatcher = DispatcherQueue::GetForCurrentThread();
+    m_volumeCommitTimer = dispatcher.CreateTimer();
+    m_volumeCommitTimer.Interval(std::chrono::milliseconds(250));
+    m_volumeCommitTimer.IsRepeating(false);
+    m_volumeCommitTimer.Tick([this](auto const&, auto const&) { m_volumeCommitTimer.Stop(); CommitVolume(); });
+
+    m_backlightCommitTimer = dispatcher.CreateTimer();
+    m_backlightCommitTimer.Interval(std::chrono::milliseconds(250));
+    m_backlightCommitTimer.IsRepeating(false);
+    m_backlightCommitTimer.Tick([this](auto const&, auto const&) { m_backlightCommitTimer.Stop(); CommitBacklight(); });
+}
+
+void MainWindow::WireSliders()
+{
+    if (m_backlightSlider)
+    {
+        m_backlightSlider.ValueChanged([this](auto const&, RangeBaseValueChangedEventArgs const& args) {
+            if (m_syncingBacklight) return;
+            if (m_backlightValue) m_backlightValue.Text(hstring(FormatInt(args.NewValue())));
+            if (!m_backlightDragging) StartCommit(false);
+        });
+        m_backlightSlider.Loaded([this](auto const&, auto const&) {
+            if (auto thumb = FindThumbInTree(m_backlightSlider))
+            {
+                thumb.DragStarted([this](auto const&, auto const&) {
+                    m_backlightDragging = true; StopCommit(false);
+                    m_send(TrayProtocol::Command::BeginBacklightDrag, 0);
+                });
+                thumb.DragCompleted([this](auto const&, auto const&) {
+                    m_backlightDragging = false; CommitBacklight();
+                });
+            }
+        });
+    }
+    if (m_volumeSlider)
+    {
+        m_volumeSlider.ValueChanged([this](auto const&, RangeBaseValueChangedEventArgs const& args) {
+            if (m_syncingVolume) return;
+            if (m_volumeValue) m_volumeValue.Text(hstring(FormatInt(args.NewValue())));
+            if (!m_volumeDragging) StartCommit(true);
+        });
+        m_volumeSlider.Loaded([this](auto const&, auto const&) {
+            if (auto thumb = FindThumbInTree(m_volumeSlider))
+            {
+                thumb.DragStarted([this](auto const&, auto const&) {
+                    m_volumeDragging = true; StopCommit(true);
+                    m_send(TrayProtocol::Command::BeginVolumeDrag, 0);
+                });
+                thumb.DragCompleted([this](auto const&, auto const&) {
+                    m_volumeDragging = false; CommitVolume();
+                });
+            }
+        });
+    }
+}
+
+void MainWindow::ApplyPalette()
+{
+    if (!m_root) return;
+    m_root.Background(Ui::Brush(Ui::Rgba(0, 0, 0, 0)));
+    m_panelRoot.Background(nullptr);
+    m_footerSurface.Background(Application::Current().Resources().Lookup(box_value(L"SubtleFillColorSecondaryBrush")).as<Brush>());
+
+    for (auto const& d : m_dividers) d.Fill(Ui::Brush(m_palette.Divider));
+    for (auto const& t : m_secondaryTexts) t.Foreground(Ui::Brush(m_palette.SecondaryText));
+    for (auto const& t : m_primaryTexts) t.Foreground(Ui::Brush(m_palette.PrimaryText));
+    for (auto const& ic : m_secondaryIcons) ic.Foreground(Ui::Brush(m_palette.SecondaryText));
+    UpdateStatusRow();
+}
+
+void MainWindow::ApplyState(std::string const& presetsJson)
+{
+    if (!presetsJson.empty() && presetsJson != m_lastPresetsJson)
+    {
+        m_lastPresetsJson = presetsJson;
+        m_presetStore.LoadFromJson(presetsJson);
+        RebuildPresetCards();
+    }
+
+    m_syncingControls = true;
+    UpdateStatusRow();
+    UpdateQuickControls();
+    UpdatePictureControls();
+    UpdateGameControls();
+    UpdateLightControls();
+    SyncSliders();
+    UpdateVolumeGlyph();
+    m_syncingControls = false;
+
+    ResizeToFitContent();
+    if (m_appWindow && m_appWindow.IsVisible()) PositionPanel();
+}
+
+void MainWindow::UpdateStatusRow()
+{
+    if (!m_statusText) return;
+    bool isHdr = m_state.monitor.EffectiveHdr();
+    m_hdrBadgeText.Text(isHdr ? L"HDR" : L"SDR");
+    m_hdrBadge.Background(Ui::Brush(isHdr ? m_palette.Accent : m_palette.AccentFill));
+    m_hdrBadgeText.Foreground(Ui::Brush(isHdr ? Ui::Rgb(255, 255, 255) : m_palette.Accent));
+
+    if (m_state.bluetooth)
+    {
+        auto text = Ble::Detail(m_state.bleStatus, m_state.bleError, m_state.bleCommand);
+        if (m_state.online && m_state.bleError == Ble::Error::None)
+            text.append(L" · ").append(GPro::SourceNameW(m_state.monitor.source));
+        m_statusText.Text(hstring(text));
+        m_statusText.Foreground(Ui::Brush(m_state.online ? m_palette.PrimaryText : m_palette.Offline));
+        m_statusDot.Fill(Ui::Brush(m_state.online ? m_palette.Online : m_palette.Offline));
+        m_configureButton.Visibility(Visibility::Collapsed);
+    }
+    else if (m_state.adbMissing)
+    {
+        m_statusText.Text(L"未找到 adb，请安装 platform-tools");
+        m_statusDot.Fill(Ui::Brush(m_palette.Unknown));
+        m_configureButton.Visibility(Visibility::Collapsed);
+    }
+    else if (!m_state.configured)
+    {
+        m_statusText.Text(L"未配置设备");
+        m_statusDot.Fill(Ui::Brush(m_palette.Unknown));
+        m_configureButton.Visibility(Visibility::Visible);
+    }
+    else
+    {
+        auto addr = Config::DeviceAddress().value_or(L"");
+        std::wstring text = m_state.online
+            ? (L"已连接 " + addr + L" · " + GPro::SourceNameW(m_state.monitor.source))
+            : (L"未连接 " + addr);
+        m_statusText.Text(hstring(text));
+        m_statusText.Foreground(Ui::Brush(m_state.online ? m_palette.PrimaryText : m_palette.Offline));
+        m_statusDot.Fill(Ui::Brush(m_state.online ? m_palette.Online : m_palette.Offline));
+        m_configureButton.Visibility(Visibility::Collapsed);
+    }
+}
+
+void MainWindow::UpdateQuickControls()
+{
+    bool online = m_state.online;
+    std::string activeId(m_state.activePresetId, strnlen(m_state.activePresetId, sizeof(m_state.activePresetId)));
+    for (auto const& card : m_presetCards)
+    {
+        card.button.IsChecked(card.id == activeId);
+        card.button.IsEnabled(online);
+    }
+    if (m_restoreBaselineBtn)
+        m_restoreBaselineBtn.Visibility(!activeId.empty() && m_presetStore.Baseline() ? Visibility::Visible : Visibility::Collapsed);
+
+    for (auto const& card : m_cards)
+    {
+        card.button.IsChecked(m_state.monitor.source == card.id);
+        card.button.IsEnabled(online);
+    }
+    for (auto const& b : m_quickLdButtons)
+    {
+        b.button.IsChecked(m_state.monitor.localDimming == b.value);
+        b.button.IsEnabled(online);
+    }
+    if (m_backlightSlider) m_backlightSlider.IsEnabled(online && m_state.monitor.backlight > 0);
+    if (m_volumeSlider) m_volumeSlider.IsEnabled(online);
+    if (m_muteButton) m_muteButton.IsEnabled(online);
+}
+
+void MainWindow::UpdatePictureControls()
+{
+    auto const& m = m_state.monitor;
+    bool online = m_state.online;
+    int sceneId = m.pictureScenario >= 0 ? m.pictureScenario : m.pictureMode;
+    if (m_sceneLabel)
+        m_sceneLabel.Text(std::wstring(GPro::PictureSceneNameW(sceneId)) + L" (#" + std::to_wstring(sceneId) + L")");
+
+    auto primary = GPro::PrimaryPictureMode(m.pictureMode).value_or(-1);
+    for (auto const& b : m_picModeButtons) { b.button.IsChecked(b.value == primary); b.button.IsEnabled(online); }
+    for (auto const& b : m_picLdButtons) { b.button.IsChecked(b.value == m.localDimming); b.button.IsEnabled(online); }
+
+    m_colorTempCombo.SelectedIndex(IndexOfValue(kColorTempValues, m.colorTemp));
+    m_colorTempCombo.IsEnabled(online);
+    m_rgbGainsSection.Visibility(m.colorTemp == 3 ? Visibility::Visible : Visibility::Collapsed);
+    m_redGainSlider.Value(m.redGain);
+    m_greenGainSlider.Value(m.greenGain);
+    m_blueGainSlider.Value(m.blueGain);
+
+    m_gamutCombo.SelectedIndex(IndexOfValue(kGamutValues, m.gamut));       m_gamutCombo.IsEnabled(online);
+    m_responseCombo.SelectedIndex(IndexOfValue(kResponseValues, m.responseTime)); m_responseCombo.IsEnabled(online);
+    m_memcCombo.SelectedIndex(IndexOfValue(kMemcValues, m.memc));          m_memcCombo.IsEnabled(online);
+
+    bool isHdr = m.EffectiveHdr();
+    m_hdrToneSection.Visibility(isHdr ? Visibility::Visible : Visibility::Collapsed);
+    m_hdrToneCombo.SelectedIndex(IndexOfValue(kHdrToneValues, m.hdrToneMapping)); m_hdrToneCombo.IsEnabled(online);
+
+    m_lightSensorSwitch.IsOn(m.lightSensor == 1); m_lightSensorSwitch.IsEnabled(online);
+    m_dynDefSwitch.IsOn(m.dynamicDefinition == 1); m_dynDefSwitch.IsEnabled(online);
+
+    auto setFine = [&](std::string const& k, int v) {
+        for (auto& s : m_fineSliders)
+        {
+            if (s.key == k) { s.slider.Value(v); s.valueText.Text(std::to_wstring(v)); s.slider.IsEnabled(online); }
+        }
+    };
+    setFine("black_level", m.blackLevel);
+    setFine("contrast", m.contrast);
+    setFine("saturation", m.saturation);
+    setFine("hue", m.hue);
+    setFine("sharpness", m.sharpness);
+}
+
+void MainWindow::UpdateGameControls()
+{
+    auto const& m = m_state.monitor;
+    bool online = m_state.online;
+    m_mode320Switch.IsOn(m.mode320 == 1);          m_mode320Switch.IsEnabled(online);
+    m_freesyncSwitch.IsOn(m.freesync == 1);        m_freesyncSwitch.IsEnabled(online);
+    m_crosshairCombo.SelectedIndex(IndexOfValue(kCrosshairValues, m.crosshair)); m_crosshairCombo.IsEnabled(online);
+    m_dynCrosshairSwitch.IsOn(m.dynamicCrosshair == 1); m_dynCrosshairSwitch.IsEnabled(online);
+    m_sniperCombo.SelectedIndex(IndexOfValue(kSniperValues, m.sniperScope));     m_sniperCombo.IsEnabled(online);
+    m_sniperNightSwitch.IsOn(m.sniperNight == 1);  m_sniperNightSwitch.IsEnabled(online);
+    m_fpsCombo.SelectedIndex(IndexOfValue(kFpsValues, m.fpsCounter));            m_fpsCombo.IsEnabled(online);
+    m_stopwatchSwitch.IsOn(m.stopwatch == 1);      m_stopwatchSwitch.IsEnabled(online);
+    m_timerCombo.SelectedIndex(IndexOfValue(kTimerValues, m.gameTimer));         m_timerCombo.IsEnabled(online);
+}
+
+void MainWindow::UpdateLightControls()
+{
+    auto const& m = m_state.monitor;
+    bool online = m_state.online;
+    for (auto const& b : m_lightModeButtons) { b.button.IsChecked(b.value == m.lightMode); b.button.IsEnabled(online); }
+    for (auto const& b : m_lightTempButtons) { b.button.IsChecked(b.value == m.lightTemp); b.button.IsEnabled(online); }
+    for (auto const& b : m_lightColorButtons) { b.button.IsChecked(b.value == m.lightColor); b.button.IsEnabled(online); }
+    for (auto const& b : m_soundOutputButtons) { b.button.IsChecked(b.value == m.soundOutput); b.button.IsEnabled(online); }
+    m_lightBrightSlider.Value(m.lightBrightness + 1);
+    m_lightBrightSlider.IsEnabled(online);
+    m_lightBrightValue.Text(std::to_wstring(m.lightBrightness + 1));
+}
+
+void MainWindow::UpdateVolumeGlyph()
+{
+    if (!m_volumeIcon) return;
+    m_volumeIcon.Glyph(m_state.monitor.muted || m_state.monitor.volume <= 0 ? L"\uE74F" : L"\uE767");
+}
+
+void MainWindow::SyncSliders()
+{
+    if (m_backlightSlider)
+    {
+        if (!m_backlightDragging)
+        {
+            m_syncingBacklight = true;
+            m_backlightSlider.Value(std::max(1, m_state.monitor.backlight));
+            m_syncingBacklight = false;
+        }
+        if (m_backlightValue) m_backlightValue.Text(hstring(FormatInt(m_backlightSlider.Value())));
+    }
+    if (m_volumeSlider)
+    {
+        if (!m_volumeDragging)
+        {
+            m_syncingVolume = true;
+            double mx = std::max(1, m_state.monitor.volumeMax);
+            if (std::abs(m_volumeSlider.Maximum() - mx) > 0.5) m_volumeSlider.Maximum(mx);
+            m_volumeSlider.Value(m_state.monitor.volume);
+            m_syncingVolume = false;
+        }
+        if (m_volumeValue) m_volumeValue.Text(hstring(FormatInt(m_volumeSlider.Value())));
+    }
+}
+
+void MainWindow::OpenSettings(bool presetsTab)
+{
+    HidePanel();
+    if (OnOpenSettings) OnOpenSettings(presetsTab);
+}
+
+void MainWindow::StartCommit(bool volume)
+{
+    auto& t = volume ? m_volumeCommitTimer : m_backlightCommitTimer;
+    if (t) { t.Stop(); t.Start(); }
+}
+void MainWindow::StopCommit(bool volume)
+{
+    auto& t = volume ? m_volumeCommitTimer : m_backlightCommitTimer;
+    if (t) t.Stop();
+}
+void MainWindow::CommitVolume()
+{
+    if (!m_volumeSlider || m_syncingVolume) return;
+    m_send(TrayProtocol::Command::SetVolume, static_cast<int>(std::lround(m_volumeSlider.Value())));
+}
+void MainWindow::CommitBacklight()
+{
+    if (!m_backlightSlider || m_syncingBacklight) return;
+    m_send(TrayProtocol::Command::SetBacklight, static_cast<int>(std::lround(m_backlightSlider.Value())));
+}
+
+double MainWindow::ScaleFactor() const
+{
+    UINT dpi = m_hwnd ? GetDpiForWindow(m_hwnd) : 96;
+    return dpi == 0 ? 1.0 : static_cast<double>(dpi) / 96.0;
+}
+
+void MainWindow::ResizeToFitContent()
+{
+    if (!m_panelRoot || !m_appWindow || m_resizing) return;
+    m_resizing = true;
+    struct Reset { bool& f; ~Reset() { f = false; } } r{ m_resizing };
+
+    m_panelRoot.Measure(winrt::Windows::Foundation::Size(static_cast<float>(m_panelWidthDip), std::numeric_limits<float>::infinity()));
+    double height = std::clamp(std::ceil(static_cast<double>(m_panelRoot.DesiredSize().Height)), 220.0, 680.0);
+    double scale = ScaleFactor();
+    int w = static_cast<int>(std::ceil(m_panelWidthDip * scale));
+    int h = static_cast<int>(std::ceil(height * scale));
+    m_appWindow.Resize({ w, h });
+    ApplyRoundedRegion(w, h, scale);
+}
+
+void MainWindow::ApplyRoundedRegion(int width, int height, double scale)
+{
+    if (m_dwmCorners || !m_hwnd) return;
+    int radius = static_cast<int>(std::lround(12.0 * scale));
+    HRGN rgn = CreateRoundRectRgn(0, 0, width + 1, height + 1, radius, radius);
+    if (rgn) SetWindowRgn(m_hwnd, rgn, TRUE);
+}
+
+void MainWindow::CapturePanelAnchor()
+{
+    RECT trayRect{};
+    HMONITOR monitor = nullptr;
+    if (m_trayRectProvider && m_trayRectProvider(trayRect))
+    {
+        POINT center{ (trayRect.left + trayRect.right) / 2, (trayRect.top + trayRect.bottom) / 2 };
+        monitor = MonitorFromPoint(center, MONITOR_DEFAULTTONEAREST);
+    }
+    if (!monitor)
+    {
+        POINT cursor{}; GetCursorPos(&cursor);
+        monitor = MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST);
+    }
+    MONITORINFO info{ sizeof(info) };
+    if (GetMonitorInfoW(monitor, &info))
+    {
+        PanelPlacement::Rect mon{ info.rcMonitor.left, info.rcMonitor.top, info.rcMonitor.right, info.rcMonitor.bottom };
+        PanelPlacement::Rect work{ info.rcWork.left, info.rcWork.top, info.rcWork.right, info.rcWork.bottom };
+        m_panelAnchor = PanelPlacement::FromMonitor(mon, work);
+    }
+}
+
+void MainWindow::PositionPanel()
+{
+    if (!m_appWindow) return;
+    if (!m_panelAnchor) CapturePanelAnchor();
+    if (!m_panelAnchor) return;
+    auto size = m_appWindow.Size();
+    int margin = static_cast<int>(std::lround(12.0 * ScaleFactor()));
+    auto pos = PanelPlacement::Place(*m_panelAnchor, size.Width, size.Height, margin);
+    m_appWindow.Move({ pos.x, pos.y });
+}
+
+void MainWindow::TogglePanel()
+{
+    auto now = std::chrono::steady_clock::now();
+    if (IsVisible()) { HidePanel(); return; }
+    if (now - m_lastHidden < std::chrono::milliseconds(180)) return;
+    ShowPanel();
+}
+
+void MainWindow::ShowPanel()
+{
+    if (!m_appWindow) return;
+    CapturePanelAnchor();
+    ResizeToFitContent();
+    PositionPanel();
+    m_appWindow.Show();
+    m_window.Activate();
+    SetForegroundWindow(m_hwnd);
+    m_send(TrayProtocol::Command::Refresh, 0);
+}
+
+void MainWindow::HidePanel()
+{
+    if (!m_appWindow || !m_appWindow.IsVisible()) return;
+    m_lastHidden = std::chrono::steady_clock::now();
+    m_appWindow.Hide();
+}
+
+bool MainWindow::IsVisible() const
+{
+    return m_appWindow && m_appWindow.IsVisible();
+}

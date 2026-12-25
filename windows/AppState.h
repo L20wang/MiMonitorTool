@@ -1,0 +1,151 @@
+#pragma once
+
+#include <atomic>
+#include <chrono>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "BleClient.h"
+#include "PresetEngine.h"
+#include "TrayProtocol.h"
+#include "VolumeKeyPolicy.h"
+#include "VolumeSyncQueue.h"
+
+class AppState : public std::enable_shared_from_this<AppState>
+{
+public:
+    using Dispatch = std::function<void(std::function<void()>)>;
+    explicit AppState(Dispatch dispatch);
+    ~AppState();
+
+    AppState(AppState const&) = delete;
+    AppState& operator=(AppState const&) = delete;
+
+    TrayProtocol::Snapshot Snapshot() const;
+    std::string PresetsJson() const;
+    std::string LastScanResultsJson() const { return m_scanResultsJson; }
+    std::vector<GPro::PresetGroup> const& Presets() const { return m_presets.Presets(); }
+
+    void AddChangeHandler(std::function<void()> handler);
+    std::function<void()> OnPresetsChanged;
+    std::function<void()> OnHudRequested;
+    std::function<void()> OnBluetoothDeadlineChanged;
+
+    bool Online() const { return m_online; }
+    bool AdbMissing() const { return m_adbMissing; }
+    bool Configured() const { return m_configured; }
+    bool Bluetooth() const { return m_bluetooth; }
+    bool CanCaptureVolumeKeys() const { return m_online && m_lastKnownVolume >= 0; }
+    std::wstring CurrentSourceName() const { return GPro::SourceNameW(m_monitor.source); }
+
+    void Refresh(bool fromTimer = false);
+    void RefreshFull();
+    void DeviceChanged();
+    void ReloadSettings();
+    void StopBluetooth();
+    void TickBluetooth();
+    Ble::Client::Clock::time_point BluetoothDeadline() const;
+    void CancelDrags();
+
+    // Windows HDR/SDR polling (called on timer & WM_DISPLAYCHANGE)
+    void PollWindowsHdr();
+
+    // Volume key takeover
+    void HandleVolumeKey(VolumeKeyAction action);
+    void ResetVolumeAcceleration() { m_volumeAccelerator.Reset(); }
+
+    // Core & Extended Hardware Controls
+    void SwitchSource(int sourceId);
+    void BeginVolumeDrag();
+    void SetVolume(int target);
+    void BeginBacklightDrag();
+    void SetBacklight(int target);
+    void ToggleMute();
+    void SetParam(std::string const& key, int value);
+    void SetColorGains(int r, int g, int b);
+    void SetScreenLight(int mode, int brightness, int colorTemp, int colorValue);
+    void SendRemoteKey(std::string const& keycode);
+    void ResetPictureMode();
+
+    // Preset Group Switching & Management
+    void ApplyPresetById(std::string const& id, bool showHud = true);
+    void CyclePreset();
+    void RestoreBaseline();
+    void CaptureNewPreset(std::string const& name);
+    void UpdatePresetSlot(std::string const& id);
+    void ReplacePresetsFromJson(std::string const& jsonText);
+
+    // LAN ADB Scan & Guardian Deployment
+    void StartLanScan();
+    void DeployGuardian();
+
+private:
+    void Post(std::function<void()> callback);
+    void Notify();
+    void PersistPresets();
+    void ShowActionHud(std::wstring const& title, std::wstring const& subtitle);
+    void ShowVolumeHud();
+
+    void PollOnce(bool needDeploy, bool full, uint64_t volumeRevision, uint64_t connection);
+    void StartBluetooth();
+    void BluetoothStatus(Ble::Status status);
+    void RefreshBluetooth(bool full = false, Ble::Error retainedError = {}, Ble::Command command = {});
+    void SendBluetooth(Ble::Command command, int value, Ble::Client::Completion completion);
+    void SendBluetoothRaw(Ble::Command command, std::string line, Ble::Client::Completion completion);
+    void ApplyBluetoothState(Ble::Response const& response);
+    void RecordBluetoothAudio(std::optional<Ble::Response> const& response);
+    void ReconcileBluetoothAudio();
+    void FlushBluetoothVolume();
+    void CancelBluetoothVolume();
+    void ApplyVolume(int target, std::chrono::milliseconds debounce = {});
+    void EnqueueVolume(int target, std::chrono::milliseconds debounce);
+    void ApplyPresetPayload(std::map<std::string, int> const& payload, std::string const& presetName, bool isHdr, bool showHud);
+    void HandlePictureModeCrosshairLinkage(int previousMode, int newMode);
+
+    Dispatch m_dispatch;
+    std::vector<std::function<void()>> m_handlers;
+
+    GPro::MonitorState m_monitor{};
+    GPro::PresetStore m_presets;
+    std::string m_scanResultsJson{ "[]" };
+
+    bool m_online{ false };
+    bool m_adbMissing{ false };
+    bool m_configured{ false };
+    bool m_scanningLan{ false };
+    int m_lastKnownVolume{ -1 };
+    int m_lastKnownBacklight{ -1 };
+    bool m_draggingVolume{ false };
+    bool m_draggingBacklight{ false };
+    bool m_jarReady{ false };
+    int m_restoreVolume{ 1 };
+    int m_savedCrosshair{ 0 };
+    uint64_t m_volumeRevision{ 0 };
+
+    std::wstring m_hudTitle;
+    std::wstring m_hudSubtitle;
+    bool m_hudIsVolume{ true };
+
+    std::optional<bool> m_lastWindowsHdr;
+
+    VolumeStepAccelerator m_volumeAccelerator;
+    std::unique_ptr<VolumeSyncQueue> m_volumeQueue;
+    std::chrono::steady_clock::time_point m_volumeHoldUntil{};
+    std::chrono::steady_clock::time_point m_backlightHoldUntil{};
+
+    std::atomic<bool> m_polling{ false };
+    std::atomic<uint64_t> m_connection{ 0 };
+    bool m_bluetooth{ false };
+    Ble::Status m_bleStatus{};
+    Ble::Error m_bleError{};
+    Ble::Command m_bleCommand{};
+    std::shared_ptr<Ble::Client> m_ble;
+    std::optional<int> m_confirmedBleVolume, m_pendingBleVolume;
+    bool m_confirmedBleMuted{}, m_bleVolumeInFlight{}, m_bleStateInFlight{}, m_bleBacklightInFlight{};
+    unsigned m_bleMutePending{};
+    uint64_t m_bleAudioRevision{}, m_bleBacklightRevision{};
+    Ble::Client::Clock::time_point m_bleVolumeDue = Ble::Client::Clock::time_point::max();
+};

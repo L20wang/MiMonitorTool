@@ -1,0 +1,906 @@
+package com.gprocontrol.ble;
+
+import android.content.ActivityNotFoundException;
+import android.content.Context;
+import android.content.Intent;
+import android.media.AudioManager;
+import android.os.SystemClock;
+import android.provider.Settings;
+import android.util.Log;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * Full-featured on-monitor controller combining MonitorSwitch's native Android BLE
+ * execution path with Mimonitor_Toolbox's complete MTK JNI / Settings / LED / Audio /
+ * Game / Preset hardware mapping for Redmi G Pro 27U (2025 & 2026).
+ *
+ * Called exclusively on BleControlService's serial worker thread.
+ */
+final class MonitorController {
+    private static final String TAG = "GProControlBLE";
+    private static final int MUSIC = AudioManager.STREAM_MUSIC;
+    private static final String LAST_SOURCE = "mitv.tvplayer.hdmi.last.source";
+    private static final String TV_PLAYER = "com.xiaomi.mitv.tvplayer";
+    private static final String CACHE_DIR = "/data/data/mitv.service/cache";
+    private static final String MTK_JAR = CACHE_DIR + "/MtkDirectTool.jar";
+    private static final String VOL_JAR = CACHE_DIR + "/VolDirectTool.jar";
+    private static final String LED_JAR = CACHE_DIR + "/ColorfulLedTool.jar";
+    private static final String BATCH_RESULT_FILE = "/sdcard/Download/Mimonitor_Toolbox/.mtk_batch_result.txt";
+    private static final String PIC_MODE_ACTION = "com.xiaomi.mitv.action.PIC_MODE_CHANGED";
+    private static final String STANDBY_MASK = "persist.appcontrol_w_mask";
+    private static final String STANDBY_MASK_VALUE = "-134250497";
+    private static final long STANDBY_INTERVAL_MS = 10 * 60_000L;
+    private static final int SOURCE_POLL_MS = 100;
+    private static final int SOURCE_TVSERVICE_WAIT_MS = 1200;
+    private static final int SOURCE_ACTIVITY_WAIT_MS = 2400;
+
+    private static final String SOUND_OUTPUT_KEY = "mitv.settings.db.sound.device.output_device";
+    private static final String MEMC_SETTINGS_KEY = "tv_picture_advance_video_mjc_effect";
+    private static final String MEMC_GAME_SETTINGS_KEY = "tv_picture_game_mode_with_memc_switch";
+    private static final String MEMC_GAME_PREF_KEY = "tv_picture_advanced_settings_game_mode_with_memc";
+    private static final String MEMC_SAVE_KEY = "com.xiaomi.mitv.settings.SAVE_MEMC_VALUE";
+
+    private static final Set<Integer> HDR_MODES = new HashSet<>(Arrays.asList(
+            4, 5, 6, 13, 15, 16, 17, 18, 19, 22,
+            25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 55, 59, 61, 76));
+
+    private static final Set<Integer> GAME_MODES = new HashSet<>(Arrays.asList(
+            10, 13, 16, 25, 26, 27, 28, 29, 64, 65, 66, 67, 68));
+
+    private static final Set<Integer> MEMC_GAME_MODES = new HashSet<>(Arrays.asList(
+            4, 10, 13, 15, 16, 19, 25, 26, 27, 28, 29, 64, 65, 66, 67, 68));
+
+    private static final Set<String> ALLOWED_KEYS = new HashSet<>(Arrays.asList(
+            "KEYCODE_POWER", "KEYCODE_HOME", "KEYCODE_MENU", "KEYCODE_BACK",
+            "KEYCODE_DPAD_UP", "KEYCODE_DPAD_DOWN", "KEYCODE_DPAD_LEFT",
+            "KEYCODE_DPAD_RIGHT", "KEYCODE_DPAD_CENTER",
+            "KEYCODE_VOLUME_UP", "KEYCODE_VOLUME_DOWN", "KEYCODE_VOLUME_MUTE"));
+
+    private final Context context;
+    private final AudioManager audio;
+    private boolean mtkDeployed;
+    private boolean volDeployed;
+    private boolean ledDeployed;
+    private long standbyAt;
+
+    MonitorController(Context context) {
+        this.context = context;
+        this.audio = context.getSystemService(AudioManager.class);
+    }
+
+    // MARK: Asset Deployment
+
+    boolean predeployJars() {
+        boolean mtk = ensureMtkJar();
+        boolean vol = ensureVolJar();
+        boolean led = ensureLedJar();
+        if (!mtk || !vol || !led) {
+            Log.w(TAG, "Partial jar deployment: mtk=" + mtk + " vol=" + vol + " led=" + led);
+        }
+        return mtk && vol && led;
+    }
+
+    private boolean ensureMtkJar() {
+        if (mtkDeployed) return true;
+        mtkDeployed = deployJar("MtkDirectTool.jar", MTK_JAR);
+        return mtkDeployed;
+    }
+
+    private boolean ensureVolJar() {
+        if (volDeployed) return true;
+        volDeployed = deployJar("VolDirectTool.jar", VOL_JAR);
+        return volDeployed;
+    }
+
+    private boolean ensureLedJar() {
+        if (ledDeployed) return true;
+        ledDeployed = deployJar("ColorfulLedTool.jar", LED_JAR);
+        return ledDeployed;
+    }
+
+    private boolean deployJar(String asset, String remotePath) {
+        if (!TvServiceBridge.isAvailable()) return false;
+        File staged = stageAsset(asset);
+        if (staged == null) return false;
+        boolean copied = TvServiceBridge.runArgs("cp", staged.getAbsolutePath(), remotePath);
+        if (!copied) Log.w(TAG, "Failed to deploy " + asset + " -> " + remotePath);
+        return copied;
+    }
+
+    private File stageAsset(String asset) {
+        try {
+            File dir = context.getExternalCacheDir();
+            if (dir == null) dir = context.getCacheDir();
+            File target = new File(dir, asset);
+            try (InputStream input = context.getAssets().open(asset);
+                 OutputStream output = new FileOutputStream(target)) {
+                byte[] buffer = new byte[8 * 1024];
+                int read;
+                while ((read = input.read(buffer)) != -1) output.write(buffer, 0, read);
+            }
+            target.setReadable(true, false);
+            return target;
+        } catch (IOException | RuntimeException error) {
+            Log.w(TAG, "Unable to stage asset " + asset, error);
+            return null;
+        }
+    }
+
+    void ensureStandbyProtection() {
+        long now = SystemClock.elapsedRealtime();
+        if (standbyAt != 0 && now - standbyAt < STANDBY_INTERVAL_MS) return;
+        standbyAt = now;
+        TvServiceBridge.runArgs("setprop", STANDBY_MASK, STANDBY_MASK_VALUE);
+    }
+
+    // MARK: Low-level helpers
+
+    private boolean jniSet(String key, int value, int updateFlag) {
+        if (!TvServiceBridge.isAvailable() || !ensureMtkJar()) return false;
+        return TvServiceBridge.runArgs(
+                "CLASSPATH=" + MTK_JAR, "/system/bin/app_process", CACHE_DIR,
+                "MtkDirectTool", "set", key, Integer.toString(value), Integer.toString(updateFlag));
+    }
+
+    private boolean jniSet(String key, int value) {
+        return jniSet(key, value, 3);
+    }
+
+    private void refreshPictureMode() {
+        if (TvServiceBridge.runArgs("am", "broadcast", "-a", PIC_MODE_ACTION, "--ei", "picmode", "7")) return;
+        try {
+            context.sendBroadcast(new Intent(PIC_MODE_ACTION).putExtra("picmode", 7));
+        } catch (RuntimeException error) {
+            Log.w(TAG, "Failed to broadcast PIC_MODE_CHANGED", error);
+        }
+    }
+
+    private boolean putGlobal(String key, int value) {
+        try {
+            if (Settings.Global.putInt(context.getContentResolver(), key, value)) return true;
+        } catch (RuntimeException ignored) {
+        }
+        return TvServiceBridge.runArgs("settings", "put", "global", key, Integer.toString(value));
+    }
+
+    private int setting(String key, int fallback) {
+        return Settings.Global.getInt(context.getContentResolver(), key, fallback);
+    }
+
+    private int setting(String key) {
+        return setting(key, -1);
+    }
+
+    private Map<String, Integer> batchGetJni(String... keys) {
+        Map<String, Integer> map = new HashMap<>();
+        if (!TvServiceBridge.isAvailable() || !ensureMtkJar() || keys.length == 0) return map;
+        String[] args = new String[5 + keys.length];
+        args[0] = "CLASSPATH=" + MTK_JAR;
+        args[1] = "/system/bin/app_process";
+        args[2] = CACHE_DIR;
+        args[3] = "MtkDirectTool";
+        args[4] = "batchGet";
+        System.arraycopy(keys, 0, args, 5, keys.length);
+        File resultFile = new File(BATCH_RESULT_FILE);
+        long beforeModified = resultFile.exists() ? resultFile.lastModified() : 0L;
+        if (!TvServiceBridge.runArgs(args)) return map;
+        long deadline = SystemClock.elapsedRealtime() + 1800L;
+        while (SystemClock.elapsedRealtime() < deadline) {
+            if (resultFile.exists() && resultFile.lastModified() > beforeModified) break;
+            SystemClock.sleep(60);
+        }
+        if (!resultFile.exists()) return map;
+        try (BufferedReader br = new BufferedReader(
+                new InputStreamReader(new FileInputStream(resultFile), StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = br.readLine()) != null) {
+                int eq = line.indexOf('=');
+                if (eq <= 0) continue;
+                String k = line.substring(0, eq).trim();
+                String v = line.substring(eq + 1).trim();
+                if (k.startsWith("__") || v.startsWith("ERROR")) continue;
+                try {
+                    map.put(k, Integer.parseInt(v));
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        } catch (IOException ignored) {
+        }
+        return map;
+    }
+
+    // MARK: Core Mapping Tables (matching Mimonitor_Toolbox)
+
+    static int xiaomiToMtkColorTemp(int ui) {
+        switch (ui) {
+            case 0: return 1; // Cool
+            case 1: return 2; // Standard
+            case 2: return 3; // Warm
+            case 3: return 0; // Custom
+            case 4: return 4;
+            case 5: return 5;
+            case 8: return 6; // Original
+            default: return -1;
+        }
+    }
+
+    static int mtkToXiaomiColorTemp(int mtk) {
+        switch (mtk) {
+            case 1: return 0;
+            case 2: return 1;
+            case 3: return 2;
+            case 0: return 3;
+            case 4: return 4;
+            case 5: return 5;
+            case 6: return 8;
+            default: return 0;
+        }
+    }
+
+    static int hdrToneUiToMtk(int ui) {
+        switch (ui) {
+            case 0: return 5;
+            case 1: return 0;
+            case 2: return 2;
+            case 3: return 1;
+            default: return -1;
+        }
+    }
+
+    static int hdrToneMtkToUi(int mtk) {
+        switch (mtk) {
+            case 5: return 0;
+            case 0: return 1;
+            case 2: return 2;
+            case 1: return 3;
+            default: return 0;
+        }
+    }
+
+    static int hdmiEdidFor(boolean mode320, boolean freesync) {
+        if (!mode320 && !freesync) return 1;
+        if (!mode320) return 3;
+        if (!freesync) return 6;
+        return 5;
+    }
+
+    static boolean isDpSource(int source) {
+        return source == 29 || source == 30;
+    }
+
+    static boolean isSource(int id) {
+        return id == 23 || id == 24 || id == 29 || id == 30;
+    }
+
+    static boolean isHdrMode(int mode) {
+        return HDR_MODES.contains(mode);
+    }
+
+    static boolean isGameMode(int mode) {
+        return GAME_MODES.contains(mode);
+    }
+
+    // MARK: Input Source
+
+    String switchSource(int id) {
+        if (!isSource(id)) return "invalid_argument";
+        if (setting(LAST_SOURCE) == id) return null;
+        boolean submitted = launchSourceThroughTvService(id);
+        if (submitted && waitForSource(id, SOURCE_TVSERVICE_WAIT_MS)) return null;
+        if (launchSourceActivity(id)) {
+            return waitForSource(id, SOURCE_ACTIVITY_WAIT_MS) ? null : "not_applied";
+        }
+        return submitted ? "not_applied" : "unsupported";
+    }
+
+    private boolean waitForSource(int id, int timeoutMs) {
+        long deadline = SystemClock.elapsedRealtime() + timeoutMs;
+        while (true) {
+            if (setting(LAST_SOURCE) == id) return true;
+            long remaining = deadline - SystemClock.elapsedRealtime();
+            if (remaining <= 0) return false;
+            SystemClock.sleep(Math.min(remaining, SOURCE_POLL_MS));
+        }
+    }
+
+    private boolean launchSourceThroughTvService(int id) {
+        if (!TvServiceBridge.isAvailable()) return false;
+        TvServiceBridge.runArgs("am", "force-stop", TV_PLAYER);
+        return TvServiceBridge.runArgs("am", "start",
+                "-a", TV_PLAYER + ".EXTSRC_PLAY",
+                "-n", TV_PLAYER + "/.ExternalSourceActivity",
+                "--ei", "input", Integer.toString(id),
+                "-f", "0x10000000");
+    }
+
+    private boolean launchSourceActivity(int id) {
+        Intent intent = new Intent(TV_PLAYER + ".EXTSRC_PLAY")
+                .setClassName(TV_PLAYER, TV_PLAYER + ".ExternalSourceActivity")
+                .putExtra("input", id)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+        try {
+            context.startActivity(intent);
+            return true;
+        } catch (ActivityNotFoundException | SecurityException error) {
+            Log.w(TAG, "Unable to start ExternalSourceActivity", error);
+            return false;
+        }
+    }
+
+    // MARK: Backlight & Volume
+
+    String setBacklight(int level) {
+        int value = Math.max(1, Math.min(100, level));
+        if (!TvServiceBridge.isAvailable()) return "unsupported";
+        if (!jniSet("g_disp__disp_back_light", value)) return "unavailable";
+        refreshPictureMode();
+        putGlobal("picture_backlight", value);
+        putGlobal("xiaomi_picture_backlight", value);
+        return null;
+    }
+
+    String setVolume(int percent) {
+        if (audio == null) return "unsupported";
+        int max = audio.getStreamMaxVolume(MUSIC);
+        if (max <= 0) return "unsupported";
+        int clamped = Math.max(0, Math.min(100, percent));
+        int target = Math.round(clamped * max / 100f);
+        audio.setStreamVolume(MUSIC, target, AudioManager.FLAG_SHOW_UI);
+        if (target > 0 && audio.isStreamMute(MUSIC)) {
+            audio.adjustStreamVolume(MUSIC, AudioManager.ADJUST_UNMUTE, AudioManager.FLAG_SHOW_UI);
+        }
+        if (audio.getStreamVolume(MUSIC) == target) return null;
+        SystemClock.sleep(100);
+        if (audio.getStreamVolume(MUSIC) == target) return null;
+        if (!ensureVolJar()) return "not_applied";
+        boolean invoked = TvServiceBridge.runArgs(
+                "CLASSPATH=" + VOL_JAR, "/system/bin/app_process", CACHE_DIR,
+                "VolDirectTool", "set", "3", Integer.toString(target));
+        if (!invoked) return "not_applied";
+        SystemClock.sleep(100);
+        return audio.getStreamVolume(MUSIC) == target ? null : "not_applied";
+    }
+
+    String toggleMute() {
+        if (audio == null) return "unsupported";
+        boolean before = audio.isStreamMute(MUSIC);
+        audio.adjustStreamVolume(MUSIC, AudioManager.ADJUST_TOGGLE_MUTE, AudioManager.FLAG_SHOW_UI);
+        if (audio.isStreamMute(MUSIC) != before) return null;
+        SystemClock.sleep(100);
+        if (audio.isStreamMute(MUSIC) != before) return null;
+        if (!TvServiceBridge.runArgs("input", "keyevent", "KEYCODE_VOLUME_MUTE")) return "not_applied";
+        SystemClock.sleep(100);
+        return audio.isStreamMute(MUSIC) != before ? null : "not_applied";
+    }
+
+    String setMuted(boolean muted) {
+        if (audio == null) return "unsupported";
+        if (audio.isStreamMute(MUSIC) == muted) return null;
+        int dir = muted ? AudioManager.ADJUST_MUTE : AudioManager.ADJUST_UNMUTE;
+        audio.adjustStreamVolume(MUSIC, dir, AudioManager.FLAG_SHOW_UI);
+        if (audio.isStreamMute(MUSIC) == muted) return null;
+        SystemClock.sleep(100);
+        if (audio.isStreamMute(MUSIC) == muted) return null;
+        return toggleMute();
+    }
+
+    // MARK: Extended Mimonitor_Toolbox Controls
+
+    String setParam(String key, int value) {
+        if (key == null || key.isEmpty()) return "invalid_argument";
+        switch (key) {
+            case "picture_mode":
+                return putGlobal("picture_mode", value) ? null : "unavailable";
+
+            case "light_sensor": {
+                int v = value == 1 ? 1 : 0;
+                if (!jniSet("g_video__light_sensor_switch", v, 1)) return "unavailable";
+                putGlobal("tv_picture_light_sensor", v);
+                return null;
+            }
+
+            case "backlight":
+                return setBacklight(value);
+
+            case "black_level":
+                return (value >= 0 && value <= 100 && putGlobal("picture_brightness", value)) ? null : "invalid_argument";
+
+            case "contrast":
+                return (value >= 0 && value <= 100 && putGlobal("picture_contrast", value)) ? null : "invalid_argument";
+
+            case "saturation":
+                return (value >= 0 && value <= 100 && putGlobal("picture_saturation", value)) ? null : "invalid_argument";
+
+            case "hue":
+                return (value >= 0 && value <= 100 && putGlobal("picture_hue", value)) ? null : "invalid_argument";
+
+            case "sharpness":
+                return (value >= 0 && value <= 100 && putGlobal("picture_sharpness", value)) ? null : "invalid_argument";
+
+            case "color_temp": {
+                int mtk = xiaomiToMtkColorTemp(value);
+                if (mtk < 0) return "invalid_argument";
+                if (!jniSet("g_video__clr_temp", mtk)) return "unavailable";
+                putGlobal("picture_color_temperature", mtk);
+                refreshPictureMode();
+                return null;
+            }
+
+            case "local_dimming": {
+                if (value < 0 || value > 3) return "invalid_argument";
+                if (!jniSet("g_video__vid_local_dimming", value)) return "unavailable";
+                putGlobal("picture_local_dimming", value);
+                putGlobal("tv_picture_video_local_dimming", value);
+                refreshPictureMode();
+                return null;
+            }
+
+            case "hdr_tone_mapping": {
+                int mtk = hdrToneUiToMtk(value);
+                if (mtk < 0) return "invalid_argument";
+                if (!ensureMtkJar()) return "unavailable";
+                boolean ok = TvServiceBridge.runArgs(
+                        "CLASSPATH=" + MTK_JAR, "/system/bin/app_process", CACHE_DIR,
+                        "MtkDirectTool", "hdrToneMapping", Integer.toString(mtk), "3");
+                if (!ok) return "unavailable";
+                putGlobal("picture_hdr_tone_mapping", mtk);
+                putGlobal("settings_display_hdr_color_tone", value);
+                refreshPictureMode();
+                return null;
+            }
+
+            case "dynamic_definition": {
+                int v = value == 1 ? 1 : 0;
+                if (!jniSet("g_video__vid_insert_black", v)) return "unavailable";
+                putGlobal("picture_dynamic_definition", v);
+                refreshPictureMode();
+                return null;
+            }
+
+            case "memc": {
+                if (value < 0 || value > 4) return "invalid_argument";
+                int mode = setting("picture_mode", 14);
+                if (MEMC_GAME_MODES.contains(mode)) {
+                    if (!jniSet("g_video__vid_game_mode_with_memc_switch", value)) return "unavailable";
+                    putGlobal(MEMC_GAME_SETTINGS_KEY, value);
+                    putGlobal(MEMC_GAME_PREF_KEY, value);
+                } else {
+                    if (!jniSet("g_video__vid_mjc_effect", value)) return "unavailable";
+                    putGlobal(MEMC_SETTINGS_KEY, value);
+                }
+                putGlobal(MEMC_SAVE_KEY, value);
+                refreshPictureMode();
+                return null;
+            }
+
+            case "response_time": {
+                if (value < 1 || value > 3) return "invalid_argument";
+                if (!jniSet("g_video__vid_od_response_time", value)) return "unavailable";
+                putGlobal("picture_response_time", value);
+                refreshPictureMode();
+                return null;
+            }
+
+            case "gamut": {
+                if (value < 0 || value > 7) return "invalid_argument";
+                if (!jniSet("g_video__vid_gamut_mapping_mode", value)) return "unavailable";
+                putGlobal("tv_picture_advanced_video_color_space", value);
+                putGlobal("tv_picture_video_color_space", value);
+                refreshPictureMode();
+                return null;
+            }
+
+            case "freesync":
+                return setSyncMode(null, value == 1);
+
+            case "mode_320":
+                return setSyncMode(value == 1, null);
+
+            case "crosshair":
+                return (value >= 0 && value <= 5) ? putWithPq("front_sight_index", value) : "invalid_argument";
+
+            case "dynamic_crosshair":
+                return (value == 0 || value == 1) ? putWithPq("mt_game_dynamic_ft", value) : "invalid_argument";
+
+            case "sniper_scope":
+                return (value == 0 || value == 1 || value == 3 || value == 5 || value == 7 || value == 10)
+                        ? putWithPq("mt_game_scope", value) : "invalid_argument";
+
+            case "sniper_night":
+                return (value == 0 || value == 1) ? putWithPq("mt_game_scope_night", value) : "invalid_argument";
+
+            case "fps_counter":
+                return (value >= 0 && value <= 2) ? putWithPq("monitor_menu_fps_counter", value) : "invalid_argument";
+
+            case "stopwatch":
+                return (value == 0 || value == 1) ? putWithPq("monitor_menu_stopwatch", value) : "invalid_argument";
+
+            case "game_timer":
+                return (value == 0 || value == 60 || value == 300 || value == 1800 || value == 3600)
+                        ? putWithPq("monitor_menu_timer", value) : "invalid_argument";
+
+            case "sound_output": {
+                if (value != 0 && value != 3 && value != 5 && value != 8) return "invalid_argument";
+                if (!ensureMtkJar()) return "unavailable";
+                boolean ok = TvServiceBridge.runArgs(
+                        "CLASSPATH=" + MTK_JAR, "/system/bin/app_process", CACHE_DIR,
+                        "MtkDirectTool", "setSoundOutput", Integer.toString(value));
+                if (!ok) return "unavailable";
+                putGlobal(SOUND_OUTPUT_KEY, value);
+                return null;
+            }
+
+            case "volume":
+                return setVolume(value);
+
+            case "muted":
+                return setMuted(value == 1);
+
+            case "ui_4k": {
+                boolean enable = value == 1;
+                boolean okSize = TvServiceBridge.runArgs("wm", "size", enable ? "3840x2160" : "1920x1080");
+                boolean okDensity = TvServiceBridge.runArgs("wm", "density", enable ? "640" : "320");
+                return (okSize && okDensity) ? null : "unavailable";
+            }
+
+            default:
+                return "unknown_command";
+        }
+    }
+
+    private String putWithPq(String key, int value) {
+        if (!putGlobal(key, value)) return "unavailable";
+        refreshPictureMode();
+        return null;
+    }
+
+    String setSyncMode(Boolean want320, Boolean wantFreesync) {
+        int src = setting(LAST_SOURCE, 23);
+        if (isDpSource(src)) {
+            if (wantFreesync != null) {
+                if (!jniSet("g_video__dp_adaptive_sync", wantFreesync ? 1 : 0)) return "unavailable";
+            }
+            if (want320 != null) {
+                if (!jniSet("g_fusion_picture__dp_edid_version", want320 ? 3 : 2)) return "unavailable";
+            }
+            refreshPictureMode();
+            return null;
+        }
+        Map<String, Integer> cur = batchGetJni("g_fusion_picture__hdmi_edid_version", "g_video__freesync_switch");
+        int curEdid = cur.getOrDefault("g_fusion_picture__hdmi_edid_version", 1);
+        int curFs = cur.getOrDefault("g_video__freesync_switch", 0);
+        boolean is320 = want320 != null ? want320 : (curEdid == 5 || curEdid == 6);
+        boolean isFs = wantFreesync != null ? wantFreesync : (curEdid == 3 || curEdid == 5 || curFs == 3);
+        if (!jniSet("g_video__freesync_switch", isFs ? 3 : 0)) return "unavailable";
+        if (!jniSet("g_fusion_picture__hdmi_edid_version", hdmiEdidFor(is320, isFs))) return "unavailable";
+        refreshPictureMode();
+        return null;
+    }
+
+    String setColorGains(int r, int g, int b) {
+        if (r < 524 || r > 1524 || g < 524 || g > 1524 || b < 524 || b > 1524) return "invalid_argument";
+        if (!ensureMtkJar()) return "unavailable";
+        if (!jniSet("g_video__clr_temp", 0)) return "unavailable";
+        putGlobal("picture_color_temperature", 0);
+        boolean ok = TvServiceBridge.runArgs(
+                "CLASSPATH=" + MTK_JAR, "/system/bin/app_process", CACHE_DIR,
+                "MtkDirectTool", "setColorGains",
+                Integer.toString(r), Integer.toString(g), Integer.toString(b));
+        if (!ok) return "unavailable";
+        putGlobal("picture_red_gain", r);
+        putGlobal("picture_green_gain", g);
+        putGlobal("picture_blue_gain", b);
+        refreshPictureMode();
+        return null;
+    }
+
+    String setScreenLight(int mode, int illumination, int colorTemp, int colorValue) {
+        if (mode < 0 || mode > 4 || illumination < 0 || illumination > 14
+                || colorTemp < 0 || colorTemp > 2 || colorValue < 0 || colorValue > 4) {
+            return "invalid_argument";
+        }
+        if (!ensureLedJar()) return "unavailable";
+        putGlobal("atmosphere_light_switcher_pm2", mode);
+        putGlobal("atmosphere_light_illumination", illumination);
+        putGlobal("atmosphere_light_color_temp", colorTemp);
+        putGlobal("atmosphere_light_color_value", colorValue);
+        boolean ok;
+        switch (mode) {
+            case 0:
+                ok = TvServiceBridge.runArgs("CLASSPATH=" + LED_JAR, "/system/bin/app_process", CACHE_DIR,
+                        "ColorfulLedTool", "lighting", Integer.toString(illumination), Integer.toString(colorTemp));
+                break;
+            case 1:
+                ok = TvServiceBridge.runArgs("CLASSPATH=" + LED_JAR, "/system/bin/app_process", CACHE_DIR,
+                        "ColorfulLedTool", "ambient");
+                break;
+            case 2:
+                ok = TvServiceBridge.runArgs("CLASSPATH=" + LED_JAR, "/system/bin/app_process", CACHE_DIR,
+                        "ColorfulLedTool", "solid", Integer.toString(illumination), Integer.toString(colorValue));
+                break;
+            case 3:
+                ok = TvServiceBridge.runArgs("CLASSPATH=" + LED_JAR, "/system/bin/app_process", CACHE_DIR,
+                        "ColorfulLedTool", "cycle");
+                break;
+            default:
+                ok = TvServiceBridge.runArgs("CLASSPATH=" + LED_JAR, "/system/bin/app_process", CACHE_DIR,
+                        "ColorfulLedTool", "off");
+                break;
+        }
+        return ok ? null : "unavailable";
+    }
+
+    String sendKey(String keycode) {
+        if (keycode == null || !ALLOWED_KEYS.contains(keycode)) return "invalid_argument";
+        return TvServiceBridge.runArgs("input", "keyevent", keycode) ? null : "unavailable";
+    }
+
+    String resetPictureMode() {
+        if (!jniSet("g_fusion_picture__pic_reset_def_bypicmode", 0)) return "unavailable";
+        refreshPictureMode();
+        return null;
+    }
+
+    // MARK: Atomic Preset Group Application (Strict Hardware Order)
+
+    /**
+     * Applies a preset group payload in verified hardware order:
+     * 1. Input Source (optional)
+     * 2. Display Sync (FreeSync & 320Hz — must precede picture_mode!)
+     * 3. Picture Mode (resets mode defaults on firmware — must precede picture params!)
+     * 4. Picture params (light_sensor, backlight, black_level..sharpness, color_temp,
+     *    color_gains, local_dimming, hdr_tone_mapping, dynamic_definition, memc,
+     *    response_time, gamut)
+     * 5. Game Tools (crosshair, dynamic_crosshair, sniper_scope, sniper_night, fps, stopwatch, timer)
+     * 6. Screen Light (4-tuple atomic)
+     * 7. Audio (sound_output, volume, muted)
+     */
+    String applyPreset(JSONObject payload, JSONObject replyBody) throws JSONException {
+        int applied = 0;
+        JSONArray failed = new JSONArray();
+
+        if (payload.has("source")) {
+            String err = switchSource(payload.getInt("source"));
+            if (err == null) applied++; else failed.put("source:" + err);
+        }
+
+        Boolean want320 = payload.has("mode_320") ? payload.getInt("mode_320") == 1 : null;
+        Boolean wantFs = payload.has("freesync") ? payload.getInt("freesync") == 1 : null;
+        if (want320 != null || wantFs != null) {
+            String err = setSyncMode(want320, wantFs);
+            if (err == null) {
+                if (wantFs != null) applied++;
+                if (want320 != null) applied++;
+            } else {
+                failed.put("sync:" + err);
+            }
+        }
+
+        int effectiveMode = setting("picture_mode", 14);
+        if (payload.has("picture_mode")) {
+            int pm = payload.getInt("picture_mode");
+            String err = setParam("picture_mode", pm);
+            if (err == null) {
+                applied++;
+                effectiveMode = pm;
+                SystemClock.sleep(120);
+            } else {
+                failed.put("picture_mode:" + err);
+            }
+        }
+
+        String[] pictureOrder = {
+                "light_sensor", "backlight", "black_level", "contrast",
+                "saturation", "hue", "sharpness", "color_temp"
+        };
+        for (String key : pictureOrder) {
+            if (!payload.has(key)) continue;
+            String err = setParam(key, payload.getInt(key));
+            if (err == null) applied++; else failed.put(key + ":" + err);
+        }
+
+        if (payload.has("color_temp") && payload.getInt("color_temp") == 3
+                && payload.has("red_gain") && payload.has("green_gain") && payload.has("blue_gain")) {
+            String err = setColorGains(
+                    payload.getInt("red_gain"),
+                    payload.getInt("green_gain"),
+                    payload.getInt("blue_gain"));
+            if (err == null) applied++; else failed.put("color_gains:" + err);
+        }
+
+        String[] advancedOrder = {
+                "local_dimming", "hdr_tone_mapping", "dynamic_definition",
+                "memc", "response_time", "gamut"
+        };
+        for (String key : advancedOrder) {
+            if (!payload.has(key)) continue;
+            if ("hdr_tone_mapping".equals(key) && !isHdrMode(effectiveMode)) continue;
+            String err = setParam(key, payload.getInt(key));
+            if (err == null) applied++; else failed.put(key + ":" + err);
+        }
+
+        String[] gameOrder = {
+                "crosshair", "dynamic_crosshair", "sniper_scope", "sniper_night",
+                "fps_counter", "stopwatch", "game_timer"
+        };
+        for (String key : gameOrder) {
+            if (!payload.has(key)) continue;
+            int val = payload.getInt(key);
+            if (val != 0 && ("crosshair".equals(key) || "dynamic_crosshair".equals(key)
+                    || "sniper_scope".equals(key) || "sniper_night".equals(key))
+                    && !isGameMode(effectiveMode)) {
+                continue;
+            }
+            String err = setParam(key, val);
+            if (err == null) applied++; else failed.put(key + ":" + err);
+        }
+
+        if (payload.has("light_mode")) {
+            int lm = payload.getInt("light_mode");
+            int li = payload.optInt("light_brightness", 9);
+            int lt = payload.optInt("light_temp", 1);
+            int lc = payload.optInt("light_color", 0);
+            String err = setScreenLight(lm, li, lt, lc);
+            if (err == null) applied++; else failed.put("screen_light:" + err);
+        }
+
+        if (payload.has("sound_output")) {
+            String err = setParam("sound_output", payload.getInt("sound_output"));
+            if (err == null) applied++; else failed.put("sound_output:" + err);
+        }
+        if (payload.has("volume")) {
+            String err = setVolume(payload.getInt("volume"));
+            if (err == null) applied++; else failed.put("volume:" + err);
+        }
+        if (payload.has("muted")) {
+            String err = setMuted(payload.getInt("muted") == 1);
+            if (err == null) applied++; else failed.put("muted:" + err);
+        }
+
+        replyBody.put("applied", applied);
+        if (failed.length() > 0) replyBody.put("failed", failed);
+        addState(replyBody);
+        return failed.length() > 0 && applied == 0 ? "not_applied" : null;
+    }
+
+    // MARK: State Queries
+
+    void addState(JSONObject body) throws JSONException {
+        addSource(body);
+        int bl = setting("picture_backlight");
+        if (bl < 1 || bl > 100) bl = setting("xiaomi_picture_backlight");
+        if (bl >= 1 && bl <= 100) body.put("backlight", bl);
+        addAudio(body);
+        int pm = setting("picture_mode");
+        if (pm >= 0) body.put("pictureMode", pm);
+        int scenario = setting("picture_preset_scenario");
+        if (scenario >= 0) body.put("pictureScenario", scenario);
+        int ld = setting("picture_local_dimming");
+        if (ld >= 0 && ld <= 3) body.put("localDimming", ld);
+        int pOff = setting("power_picture_off", 1);
+        body.put("screenOff", pOff == 0);
+        body.put("isHdr", isHdrMode(scenario >= 0 ? scenario : pm));
+    }
+
+    void addFullState(JSONObject body) throws JSONException {
+        addState(body);
+        int source = setting(LAST_SOURCE, 23);
+        Map<String, Integer> jni = batchGetJni(
+                "g_disp__disp_back_light",
+                "g_video__vid_local_dimming",
+                "g_video__clr_temp",
+                "g_video__vid_gamut_mapping_mode",
+                "g_video__vid_hdr_tone_mapping_mode",
+                "g_video__light_sensor_switch",
+                "g_video__vid_mjc_effect",
+                "g_video__vid_game_mode_with_memc_switch",
+                "g_fusion_picture__hdmi_edid_version",
+                "g_video__freesync_switch",
+                "g_fusion_picture__dp_edid_version",
+                "g_video__dp_adaptive_sync");
+
+        if (jni.containsKey("g_disp__disp_back_light")) {
+            body.put("backlight", jni.get("g_disp__disp_back_light"));
+        }
+        int ld = jni.containsKey("g_video__vid_local_dimming")
+                ? jni.get("g_video__vid_local_dimming") : setting("picture_local_dimming", 0);
+        body.put("localDimming", Math.max(0, Math.min(3, ld)));
+
+        int ctMtk = jni.containsKey("g_video__clr_temp")
+                ? jni.get("g_video__clr_temp") : setting("picture_color_temperature", 2);
+        body.put("colorTemp", mtkToXiaomiColorTemp(ctMtk));
+
+        int gamut = jni.containsKey("g_video__vid_gamut_mapping_mode")
+                ? jni.get("g_video__vid_gamut_mapping_mode")
+                : setting("tv_picture_advanced_video_color_space", 0);
+        body.put("gamut", gamut);
+
+        int hdrToneMtk = jni.containsKey("g_video__vid_hdr_tone_mapping_mode")
+                ? jni.get("g_video__vid_hdr_tone_mapping_mode") : setting("picture_hdr_tone_mapping", 5);
+        body.put("hdrToneMapping", hdrToneMtkToUi(hdrToneMtk));
+
+        int ls = jni.containsKey("g_video__light_sensor_switch")
+                ? jni.get("g_video__light_sensor_switch") : setting("tv_picture_light_sensor", 0);
+        body.put("lightSensor", ls == 1 ? 1 : 0);
+
+        int pm = body.optInt("pictureMode", 14);
+        String memcKey = MEMC_GAME_MODES.contains(pm)
+                ? "g_video__vid_game_mode_with_memc_switch" : "g_video__vid_mjc_effect";
+        int memc = jni.containsKey(memcKey) ? jni.get(memcKey) : setting(MEMC_SETTINGS_KEY, 0);
+        body.put("memc", Math.max(0, Math.min(4, memc)));
+
+        if (isDpSource(source)) {
+            int dpEdid = jni.getOrDefault("g_fusion_picture__dp_edid_version", 2);
+            int dpFs = jni.getOrDefault("g_video__dp_adaptive_sync", 0);
+            body.put("mode320", dpEdid == 3 ? 1 : 0);
+            body.put("freesync", dpFs == 1 ? 1 : 0);
+        } else {
+            int hdmiEdid = jni.getOrDefault("g_fusion_picture__hdmi_edid_version", 1);
+            int hdmiFs = jni.getOrDefault("g_video__freesync_switch", 0);
+            body.put("mode320", (hdmiEdid == 5 || hdmiEdid == 6) ? 1 : 0);
+            body.put("freesync", (hdmiEdid == 3 || hdmiEdid == 5 || hdmiFs == 3) ? 1 : 0);
+        }
+
+        body.put("blackLevel", setting("picture_brightness", 50));
+        body.put("contrast", setting("picture_contrast", 50));
+        body.put("saturation", setting("picture_saturation", 50));
+        body.put("hue", setting("picture_hue", 50));
+        body.put("sharpness", setting("picture_sharpness", 50));
+        body.put("redGain", setting("picture_red_gain", 1024));
+        body.put("greenGain", setting("picture_green_gain", 1024));
+        body.put("blueGain", setting("picture_blue_gain", 1024));
+        body.put("dynamicDefinition", setting("picture_dynamic_definition", 0));
+        body.put("responseTime", setting("picture_response_time", 2));
+
+        body.put("crosshair", setting("front_sight_index", 0));
+        body.put("dynamicCrosshair", setting("mt_game_dynamic_ft", 0));
+        body.put("sniperScope", setting("mt_game_scope", 0));
+        body.put("sniperNight", setting("mt_game_scope_night", 0));
+        body.put("fpsCounter", setting("monitor_menu_fps_counter", 0));
+        body.put("stopwatch", setting("monitor_menu_stopwatch", 0));
+        body.put("gameTimer", setting("monitor_menu_timer", 0));
+
+        body.put("lightMode", setting("atmosphere_light_switcher_pm2", 4));
+        body.put("lightBrightness", setting("atmosphere_light_illumination", 9));
+        body.put("lightTemp", setting("atmosphere_light_color_temp", 1));
+        body.put("lightColor", setting("atmosphere_light_color_value", 0));
+
+        int soundOut = setting(SOUND_OUTPUT_KEY, 0);
+        if (soundOut == 3) soundOut = 8;
+        body.put("soundOutput", soundOut);
+    }
+
+    void addSource(JSONObject body) throws JSONException {
+        int source = setting(LAST_SOURCE);
+        if (isSource(source)) body.put("source", source);
+    }
+
+    void addAudio(JSONObject body) throws JSONException {
+        if (audio == null) return;
+        int max = audio.getStreamMaxVolume(MUSIC);
+        if (max > 0) {
+            int volume = Math.round(100f * audio.getStreamVolume(MUSIC) / max);
+            body.put("volume", Math.min(100, Math.max(0, volume)));
+            body.put("volumeMax", 100);
+        }
+        body.put("muted", audio.isStreamMute(MUSIC));
+    }
+}
