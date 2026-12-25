@@ -80,6 +80,19 @@ final class TvServiceBridge {
         return transact("sh -c " + script);
     }
 
+    static boolean startMtkDaemon(String jarPath, String cacheDir, int port) {
+        if (port < 1024 || port > 65535) return false;
+        String encoded = encodeArgs(
+                "CLASSPATH=" + jarPath,
+                "/system/bin/app_process",
+                cacheDir,
+                "MtkDirectTool",
+                "daemon",
+                Integer.toString(port));
+        if (encoded == null || !isSafeCommand(encoded)) return false;
+        return transact("sh -c eval" + encoded + IFS + "&");
+    }
+
     private static boolean transact(String command) {
         IBinder service = binder();
         if (service == null) return false;

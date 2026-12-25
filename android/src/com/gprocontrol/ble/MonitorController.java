@@ -13,6 +13,7 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
+import java.io.BufferedWriter;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -20,6 +21,9 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.io.OutputStreamWriter;
+import java.net.InetSocketAddress;
+import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -47,6 +51,8 @@ final class MonitorController {
     private static final String BATCH_RESULT_DIR = "/sdcard/Download/Mimonitor_Toolbox";
     private static final String BATCH_RESULT_FILE = BATCH_RESULT_DIR + "/.mtk_batch_result.txt";
     private static final String PIC_MODE_ACTION = "com.xiaomi.mitv.action.PIC_MODE_CHANGED";
+    private static final String GAME_UI_ACTION = "mitv.picture.change.picmode";
+    private static final int DAEMON_PORT = 27891;
     private static final String STANDBY_MASK = "persist.appcontrol_w_mask";
     private static final String STANDBY_MASK_VALUE = "-134250497";
     private static final long STANDBY_INTERVAL_MS = 10 * 60_000L;
@@ -84,6 +90,9 @@ final class MonitorController {
     private long standbyAt;
     private int lastSetBacklight = -1;
     private int lastGlobalBacklightAtSet = -1;
+    private Socket daemonSocket;
+    private BufferedReader daemonIn;
+    private BufferedWriter daemonOut;
 
     MonitorController(Context context) {
         this.context = context;
@@ -96,6 +105,7 @@ final class MonitorController {
         boolean mtk = ensureMtkJar();
         boolean vol = ensureVolJar();
         boolean led = ensureLedJar();
+        if (mtk) ensureDaemon();
         if (!mtk || !vol || !led) {
             Log.w(TAG, "Partial jar deployment: mtk=" + mtk + " vol=" + vol + " led=" + led);
         }
@@ -168,6 +178,137 @@ final class MonitorController {
         TvServiceBridge.runArgs("setprop", STANDBY_MASK, STANDBY_MASK_VALUE);
     }
 
+    // MARK: Persistent MtkDirectTool Localhost Daemon (127.0.0.1:27891, <10ms latency)
+
+    private void closeDaemonSocket() {
+        try { if (daemonIn != null) daemonIn.close(); } catch (IOException ignored) {}
+        try { if (daemonOut != null) daemonOut.close(); } catch (IOException ignored) {}
+        try { if (daemonSocket != null) daemonSocket.close(); } catch (IOException ignored) {}
+        daemonIn = null;
+        daemonOut = null;
+        daemonSocket = null;
+    }
+
+    private boolean tryConnectDaemon(int connectTimeoutMs) {
+        closeDaemonSocket();
+        try {
+            Socket sock = new Socket();
+            sock.setTcpNoDelay(true);
+            sock.connect(new InetSocketAddress("127.0.0.1", DAEMON_PORT), connectTimeoutMs);
+            sock.setSoTimeout(3000);
+            BufferedReader in = new BufferedReader(new InputStreamReader(sock.getInputStream(), StandardCharsets.UTF_8));
+            BufferedWriter out = new BufferedWriter(new OutputStreamWriter(sock.getOutputStream(), StandardCharsets.UTF_8));
+            out.write("PING\n");
+            out.flush();
+            String first = in.readLine();
+            boolean ok = first != null && first.startsWith("OK ");
+            String line;
+            while ((line = in.readLine()) != null) {
+                if ("END".equals(line)) break;
+            }
+            if (ok) {
+                daemonSocket = sock;
+                daemonIn = in;
+                daemonOut = out;
+                return true;
+            }
+            sock.close();
+        } catch (IOException ignored) {
+            closeDaemonSocket();
+        }
+        return false;
+    }
+
+    private boolean ensureDaemon() {
+        if (daemonSocket != null && !daemonSocket.isClosed() && daemonSocket.isConnected()) {
+            return true;
+        }
+        if (tryConnectDaemon(250)) return true;
+        if (!TvServiceBridge.isAvailable() || !ensureMtkJar()) return false;
+        Log.i(TAG, "Starting persistent MtkDirectTool daemon on 127.0.0.1:" + DAEMON_PORT);
+        if (!TvServiceBridge.startMtkDaemon(MTK_JAR, CACHE_DIR, DAEMON_PORT)) return false;
+        long deadline = SystemClock.elapsedRealtime() + 2600L;
+        while (SystemClock.elapsedRealtime() < deadline) {
+            SystemClock.sleep(120);
+            if (tryConnectDaemon(300)) {
+                Log.i(TAG, "Connected to MtkDirectTool daemon");
+                return true;
+            }
+        }
+        Log.w(TAG, "MtkDirectTool daemon did not respond within timeout");
+        return false;
+    }
+
+    private boolean daemonBatch(String... ops) {
+        if (ops == null || ops.length == 0) return true;
+        for (int attempt = 0; attempt < 2; attempt++) {
+            if (!ensureDaemon()) return false;
+            try {
+                daemonOut.write("BATCH\n");
+                for (String op : ops) {
+                    daemonOut.write(op);
+                    daemonOut.write('\n');
+                }
+                daemonOut.write("END\n");
+                daemonOut.flush();
+
+                boolean sawOk = false;
+                boolean sawErr = false;
+                String line;
+                while ((line = daemonIn.readLine()) != null) {
+                    if ("END".equals(line)) break;
+                    if ("OK".equals(line)) sawOk = true;
+                    else if (line.startsWith("ERR") || line.contains(" ERR ")) sawErr = true;
+                }
+                if (sawOk && !sawErr) return true;
+                if (sawErr) {
+                    Log.w(TAG, "Daemon BATCH returned error for op=" + ops[0]);
+                    return false;
+                }
+            } catch (IOException error) {
+                Log.w(TAG, "Daemon BATCH IO error, reconnecting: " + error.getMessage());
+            }
+            closeDaemonSocket();
+        }
+        return false;
+    }
+
+    private Map<String, Integer> daemonQueryJni(String... keys) {
+        Map<String, Integer> map = new HashMap<>();
+        if (keys == null || keys.length == 0) return map;
+        StringBuilder jniLine = new StringBuilder("JNI");
+        for (String k : keys) jniLine.append(' ').append(k);
+        for (int attempt = 0; attempt < 2; attempt++) {
+            if (!ensureDaemon()) return map;
+            try {
+                daemonOut.write("QUERY\n");
+                daemonOut.write(jniLine.toString());
+                daemonOut.write("\nEND\n");
+                daemonOut.flush();
+
+                String line;
+                while ((line = daemonIn.readLine()) != null) {
+                    if ("END".equals(line)) break;
+                    if (line.startsWith("J ")) {
+                        int eq = line.indexOf('=', 2);
+                        if (eq > 2) {
+                            String k = line.substring(2, eq).trim();
+                            String v = line.substring(eq + 1).trim();
+                            if (!v.startsWith("__ERR__")) {
+                                try { map.put(k, Integer.parseInt(v)); } catch (NumberFormatException ignored) {}
+                            }
+                        }
+                    }
+                }
+                return map;
+            } catch (IOException error) {
+                Log.w(TAG, "Daemon QUERY IO error, reconnecting: " + error.getMessage());
+                closeDaemonSocket();
+            }
+        }
+        return map;
+    }
+
     // MARK: Low-level helpers
 
     private static String readFirstLine(File file) {
@@ -181,9 +322,7 @@ final class MonitorController {
     }
 
     /**
-     * Runs an MtkDirectTool command sequentially via TvService, optionally followed by
-     * PIC_MODE_CHANGED inside the same sh process (preventing async race conditions),
-     * then copies .jni_result into our app's own externalCacheDir so API 34 can read it.
+     * Fallback one-shot MtkDirectTool invocation via TvService when daemon is unavailable.
      */
     private boolean runMtkSync(boolean refreshPq, String... mtkArgs) {
         if (!TvServiceBridge.isAvailable()) return false;
@@ -251,6 +390,8 @@ final class MonitorController {
     }
 
     private boolean jniSet(String key, int value, int updateFlag, boolean refreshPq) {
+        String op = "JNI_SET " + key + " " + value + " " + updateFlag;
+        if (refreshPq ? daemonBatch(op, "REFRESH_PQ") : daemonBatch(op)) return true;
         return runMtkSync(refreshPq, "set", key, Integer.toString(value), Integer.toString(updateFlag));
     }
 
@@ -263,11 +404,22 @@ final class MonitorController {
     }
 
     private void refreshPictureMode() {
+        if (daemonBatch("REFRESH_PQ")) return;
         if (TvServiceBridge.runArgs("am", "broadcast", "-a", PIC_MODE_ACTION, "--ei", "picmode", "7")) return;
         try {
             context.sendBroadcast(new Intent(PIC_MODE_ACTION).putExtra("picmode", 7));
         } catch (RuntimeException error) {
             Log.w(TAG, "Failed to broadcast PIC_MODE_CHANGED", error);
+        }
+    }
+
+    private void refreshGameUi() {
+        if (daemonBatch("REFRESH_GAME_UI")) return;
+        if (TvServiceBridge.runArgs("am", "broadcast", "-a", GAME_UI_ACTION, "--user", "all")) return;
+        try {
+            context.sendBroadcast(new Intent(GAME_UI_ACTION));
+        } catch (RuntimeException error) {
+            Log.w(TAG, "Failed to broadcast GAME_UI_ACTION", error);
         }
     }
 
@@ -281,6 +433,7 @@ final class MonitorController {
 
     private boolean putGlobal(String key, int value) {
         if (putGlobalDirect(key, value)) return true;
+        if (daemonBatch("PUT " + key + " " + value)) return true;
         return TvServiceBridge.runArgs("settings", "put", "global", key, Integer.toString(value));
     }
 
@@ -293,6 +446,9 @@ final class MonitorController {
     }
 
     private Map<String, Integer> batchGetJni(String... keys) {
+        Map<String, Integer> fast = daemonQueryJni(keys);
+        if (!fast.isEmpty()) return fast;
+
         Map<String, Integer> map = new HashMap<>();
         if (!TvServiceBridge.isAvailable() || keys.length == 0) return map;
         File dir = workDir();
@@ -476,6 +632,15 @@ final class MonitorController {
     String setBacklight(int level) {
         int value = Math.max(1, Math.min(100, level));
         if (!TvServiceBridge.isAvailable()) return "unsupported";
+        if (daemonBatch(
+                "JNI_SET g_disp__disp_back_light " + value + " 3",
+                "PUT xiaomi_picture_backlight " + value,
+                "PUT picture_backlight " + value,
+                "REFRESH_PQ")) {
+            lastSetBacklight = -1;
+            lastGlobalBacklightAtSet = -1;
+            return null;
+        }
         if (!jniSet("g_disp__disp_back_light", value, 3, true)) return "unavailable";
         int prevGlobal = setting("xiaomi_picture_backlight");
         if (prevGlobal < 1 || prevGlobal > 100) prevGlobal = setting("picture_backlight");
@@ -485,8 +650,6 @@ final class MonitorController {
             lastSetBacklight = -1;
             lastGlobalBacklightAtSet = -1;
         } else {
-            // Remember the hardware-applied brightness if WRITE_SECURE_SETTINGS wasn't granted
-            // so STATE polls don't snap the slider back to stale Settings.Global values.
             lastSetBacklight = value;
             lastGlobalBacklightAtSet = prevGlobal;
         }
@@ -590,6 +753,13 @@ final class MonitorController {
             case "hdr_tone_mapping": {
                 int mtk = hdrToneUiToMtk(value);
                 if (mtk < 0) return "invalid_argument";
+                if (daemonBatch(
+                        "HDR_TM " + mtk + " 3",
+                        "PUT picture_hdr_tone_mapping " + mtk,
+                        "PUT settings_display_hdr_color_tone " + value,
+                        "REFRESH_PQ")) {
+                    return null;
+                }
                 if (!runMtkSync(true, "setHdrToneMapping", Integer.toString(mtk), "3")) return "unavailable";
                 putGlobal("picture_hdr_tone_mapping", mtk);
                 putGlobal("settings_display_hdr_color_tone", value);
@@ -640,30 +810,33 @@ final class MonitorController {
                 return setSyncMode(value == 1, null);
 
             case "crosshair":
-                return (value >= 0 && value <= 5) ? putWithPq("front_sight_index", value) : "invalid_argument";
+                return (value >= 0 && value <= 5) ? putGameUi("front_sight_index", value) : "invalid_argument";
 
             case "dynamic_crosshair":
-                return (value == 0 || value == 1) ? putWithPq("mt_game_dynamic_ft", value) : "invalid_argument";
+                return (value == 0 || value == 1) ? putGameUi("mt_game_dynamic_ft", value) : "invalid_argument";
 
             case "sniper_scope":
                 return (value == 0 || value == 1 || value == 3 || value == 5 || value == 7 || value == 10)
-                        ? putWithPq("mt_game_scope", value) : "invalid_argument";
+                        ? putGameUi("mt_game_scope", value) : "invalid_argument";
 
             case "sniper_night":
-                return (value == 0 || value == 1) ? putWithPq("mt_game_scope_night", value) : "invalid_argument";
+                return (value == 0 || value == 1) ? putGameUi("mt_game_scope_night", value) : "invalid_argument";
 
             case "fps_counter":
-                return (value >= 0 && value <= 2) ? putWithPq("monitor_menu_fps_counter", value) : "invalid_argument";
+                return (value >= 0 && value <= 2) ? putGameUi("monitor_menu_fps_counter", value) : "invalid_argument";
 
             case "stopwatch":
-                return (value == 0 || value == 1) ? putWithPq("monitor_menu_stopwatch", value) : "invalid_argument";
+                return (value == 0 || value == 1) ? putGameUi("monitor_menu_stopwatch", value) : "invalid_argument";
 
             case "game_timer":
                 return (value == 0 || value == 60 || value == 300 || value == 1800 || value == 3600)
-                        ? putWithPq("monitor_menu_timer", value) : "invalid_argument";
+                        ? putGameUi("monitor_menu_timer", value) : "invalid_argument";
 
             case "sound_output": {
                 if (value != 0 && value != 3 && value != 5 && value != 8) return "invalid_argument";
+                if (daemonBatch("SOUND_OUT " + value, "PUT " + SOUND_OUTPUT_KEY + " " + value)) {
+                    return null;
+                }
                 if (!runMtkSync(false, "setSoundOutput", Integer.toString(value))) return "unavailable";
                 putGlobal(SOUND_OUTPUT_KEY, value);
                 return null;
@@ -687,9 +860,10 @@ final class MonitorController {
         }
     }
 
-    private String putWithPq(String key, int value) {
+    private String putGameUi(String key, int value) {
+        if (daemonBatch("PUT " + key + " " + value, "REFRESH_GAME_UI")) return null;
         if (!putGlobal(key, value)) return "unavailable";
-        refreshPictureMode();
+        refreshGameUi();
         return null;
     }
 
@@ -722,6 +896,16 @@ final class MonitorController {
 
     String setColorGains(int r, int g, int b) {
         if (r < 524 || r > 1524 || g < 524 || g > 1524 || b < 524 || b > 1524) return "invalid_argument";
+        if (daemonBatch(
+                "JNI_SET g_video__clr_temp 0 3",
+                "PUT picture_color_temperature 0",
+                "COLOR_GAINS " + r + " " + g + " " + b,
+                "PUT picture_red_gain " + r,
+                "PUT picture_green_gain " + g,
+                "PUT picture_blue_gain " + b,
+                "REFRESH_PQ")) {
+            return null;
+        }
         if (!jniSet("g_video__clr_temp", 0, 3, false)) return "unavailable";
         putGlobal("picture_color_temperature", 0);
         if (!runMtkSync(true, "setColorGains",

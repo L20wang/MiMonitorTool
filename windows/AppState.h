@@ -89,7 +89,10 @@ private:
     void ShowActionHud(std::wstring const& title, std::wstring const& subtitle);
     void ShowVolumeHud();
 
-    void PollOnce(bool needDeploy, bool full, uint64_t volumeRevision, uint64_t connection);
+    void PollOnce(bool needDeploy, bool full, uint64_t volumeRevision, uint64_t paramRevision, uint64_t connection);
+    void HoldParam(std::string const& key, std::chrono::milliseconds duration = std::chrono::milliseconds(2500));
+    bool IsParamHeld(std::string const& key, std::chrono::steady_clock::time_point now) const;
+    void RestoreHeldParams(GPro::MonitorState const& previous, std::chrono::steady_clock::time_point now);
     void StartBluetooth();
     void BluetoothStatus(Ble::Status status);
     void RefreshBluetooth(bool full = false, Ble::Error retainedError = {}, Ble::Command command = {});
@@ -124,6 +127,8 @@ private:
     int m_restoreVolume{ 1 };
     int m_savedCrosshair{ 0 };
     uint64_t m_volumeRevision{ 0 };
+    uint64_t m_paramWriteRevision{ 0 };
+    std::map<std::string, std::chrono::steady_clock::time_point> m_paramHoldUntil;
 
     std::wstring m_hudTitle;
     std::wstring m_hudSubtitle;

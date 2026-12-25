@@ -19,6 +19,7 @@ namespace Mtk
     bool SetSoundOutput(int deviceId);
     bool SetScreenLight(int mode, int illumination, int colorTemp, int colorValue);
     void RefreshPQ();
+    void RefreshGameUi();
 }
 
 namespace VolDirect

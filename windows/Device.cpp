@@ -244,6 +244,11 @@ void Mtk::RefreshPQ()
     Adb::Shell(L"am broadcast -a com.xiaomi.mitv.action.PIC_MODE_CHANGED --ei picmode 7");
 }
 
+void Mtk::RefreshGameUi()
+{
+    Adb::Shell(L"am broadcast -a mitv.picture.change.picmode --user all");
+}
+
 bool VolDirect::Set(int value)
 {
     auto result = Adb::TvServiceRun({
@@ -388,18 +393,18 @@ bool Device::SetParamAdb(std::string const& key, int value, GPro::MonitorState c
         return true;
     }
 
-    auto putPq = [](std::wstring const& sk, int val) {
+    auto putGameUi = [](std::wstring const& sk, int val) {
         if (!PutGlobal(sk, val)) return false;
-        Mtk::RefreshPQ();
+        Mtk::RefreshGameUi();
         return true;
     };
-    if (key == "crosshair") return putPq(L"front_sight_index", std::clamp(value, 0, 5));
-    if (key == "dynamic_crosshair") return putPq(L"mt_game_dynamic_ft", value == 1 ? 1 : 0);
-    if (key == "sniper_scope") return putPq(L"mt_game_scope", value);
-    if (key == "sniper_night") return putPq(L"mt_game_scope_night", value == 1 ? 1 : 0);
-    if (key == "fps_counter") return putPq(L"monitor_menu_fps_counter", std::clamp(value, 0, 2));
-    if (key == "stopwatch") return putPq(L"monitor_menu_stopwatch", value == 1 ? 1 : 0);
-    if (key == "game_timer") return putPq(L"monitor_menu_timer", value);
+    if (key == "crosshair") return putGameUi(L"front_sight_index", std::clamp(value, 0, 5));
+    if (key == "dynamic_crosshair") return putGameUi(L"mt_game_dynamic_ft", value == 1 ? 1 : 0);
+    if (key == "sniper_scope") return putGameUi(L"mt_game_scope", value);
+    if (key == "sniper_night") return putGameUi(L"mt_game_scope_night", value == 1 ? 1 : 0);
+    if (key == "fps_counter") return putGameUi(L"monitor_menu_fps_counter", std::clamp(value, 0, 2));
+    if (key == "stopwatch") return putGameUi(L"monitor_menu_stopwatch", value == 1 ? 1 : 0);
+    if (key == "game_timer") return putGameUi(L"monitor_menu_timer", value);
     if (key == "sound_output") return Mtk::SetSoundOutput(value);
     if (key == "volume") return VolDirect::Set(value);
     if (key == "muted") return Adb::Shell(L"input keyevent KEYCODE_VOLUME_MUTE").has_value();

@@ -153,6 +153,61 @@ void AppState::PollWindowsHdr()
     if (stateChanged) Notify();
 }
 
+void AppState::HoldParam(std::string const& key, std::chrono::milliseconds duration)
+{
+    ++m_paramWriteRevision;
+    m_paramHoldUntil[key] = std::chrono::steady_clock::now() + duration;
+}
+
+bool AppState::IsParamHeld(std::string const& key, std::chrono::steady_clock::time_point now) const
+{
+    auto it = m_paramHoldUntil.find(key);
+    return it != m_paramHoldUntil.end() && now < it->second;
+}
+
+void AppState::RestoreHeldParams(GPro::MonitorState const& prev, std::chrono::steady_clock::time_point now)
+{
+    if (IsParamHeld("source", now))             m_monitor.source = prev.source;
+    if (IsParamHeld("picture_mode", now))       m_monitor.pictureMode = prev.pictureMode;
+    if (IsParamHeld("local_dimming", now))      m_monitor.localDimming = prev.localDimming;
+    if (IsParamHeld("light_sensor", now))       m_monitor.lightSensor = prev.lightSensor;
+    if (IsParamHeld("black_level", now))        m_monitor.blackLevel = prev.blackLevel;
+    if (IsParamHeld("contrast", now))           m_monitor.contrast = prev.contrast;
+    if (IsParamHeld("saturation", now))         m_monitor.saturation = prev.saturation;
+    if (IsParamHeld("hue", now))                m_monitor.hue = prev.hue;
+    if (IsParamHeld("sharpness", now))          m_monitor.sharpness = prev.sharpness;
+    if (IsParamHeld("color_temp", now))         m_monitor.colorTemp = prev.colorTemp;
+    if (IsParamHeld("color_gains", now))
+    {
+        m_monitor.redGain = prev.redGain;
+        m_monitor.greenGain = prev.greenGain;
+        m_monitor.blueGain = prev.blueGain;
+    }
+    if (IsParamHeld("hdr_tone_mapping", now))   m_monitor.hdrToneMapping = prev.hdrToneMapping;
+    if (IsParamHeld("dynamic_definition", now)) m_monitor.dynamicDefinition = prev.dynamicDefinition;
+    if (IsParamHeld("memc", now))               m_monitor.memc = prev.memc;
+    if (IsParamHeld("response_time", now))      m_monitor.responseTime = prev.responseTime;
+    if (IsParamHeld("gamut", now))              m_monitor.gamut = prev.gamut;
+    if (IsParamHeld("freesync", now))           m_monitor.freesync = prev.freesync;
+    if (IsParamHeld("mode_320", now))           m_monitor.mode320 = prev.mode320;
+    if (IsParamHeld("crosshair", now))          m_monitor.crosshair = prev.crosshair;
+    if (IsParamHeld("dynamic_crosshair", now))  m_monitor.dynamicCrosshair = prev.dynamicCrosshair;
+    if (IsParamHeld("sniper_scope", now))       m_monitor.sniperScope = prev.sniperScope;
+    if (IsParamHeld("sniper_night", now))       m_monitor.sniperNight = prev.sniperNight;
+    if (IsParamHeld("fps_counter", now))        m_monitor.fpsCounter = prev.fpsCounter;
+    if (IsParamHeld("stopwatch", now))          m_monitor.stopwatch = prev.stopwatch;
+    if (IsParamHeld("game_timer", now))         m_monitor.gameTimer = prev.gameTimer;
+    if (IsParamHeld("screen_light", now))
+    {
+        m_monitor.lightMode = prev.lightMode;
+        m_monitor.lightBrightness = prev.lightBrightness;
+        m_monitor.lightTemp = prev.lightTemp;
+        m_monitor.lightColor = prev.lightColor;
+    }
+    if (IsParamHeld("sound_output", now))       m_monitor.soundOutput = prev.soundOutput;
+    if (IsParamHeld("ui_4k", now))              m_monitor.ui4k = prev.ui4k;
+}
+
 void AppState::Refresh(bool fromTimer)
 {
     PollWindowsHdr();
@@ -169,12 +224,13 @@ void AppState::Refresh(bool fromTimer)
     if (m_polling.exchange(true)) return;
     bool needDeploy = !m_jarReady;
     auto volumeRevision = m_volumeRevision;
+    auto paramRevision = m_paramWriteRevision;
     auto connection = m_connection.load();
     auto self = shared_from_this();
     try
     {
-        std::thread([self, needDeploy, volumeRevision, connection] {
-            self->PollOnce(needDeploy, false, volumeRevision, connection);
+        std::thread([self, needDeploy, volumeRevision, paramRevision, connection] {
+            self->PollOnce(needDeploy, false, volumeRevision, paramRevision, connection);
         }).detach();
     }
     catch (...) { m_polling = false; }
@@ -191,18 +247,19 @@ void AppState::RefreshFull()
     if (m_polling.exchange(true)) return;
     bool needDeploy = !m_jarReady;
     auto volumeRevision = m_volumeRevision;
+    auto paramRevision = m_paramWriteRevision;
     auto connection = m_connection.load();
     auto self = shared_from_this();
     try
     {
-        std::thread([self, needDeploy, volumeRevision, connection] {
-            self->PollOnce(needDeploy, true, volumeRevision, connection);
+        std::thread([self, needDeploy, volumeRevision, paramRevision, connection] {
+            self->PollOnce(needDeploy, true, volumeRevision, paramRevision, connection);
         }).detach();
     }
     catch (...) { m_polling = false; }
 }
 
-void AppState::PollOnce(bool needDeploy, bool full, uint64_t volumeRevision, uint64_t connection)
+void AppState::PollOnce(bool needDeploy, bool full, uint64_t volumeRevision, uint64_t paramRevision, uint64_t connection)
 {
     std::optional<std::wstring> address;
     bool adbFound = false;
@@ -238,7 +295,7 @@ void AppState::PollOnce(bool needDeploy, bool full, uint64_t volumeRevision, uin
     catch (...) {}
 
     auto self = shared_from_this();
-    Post([self, address, adbFound, online, deployedOk, polled, needDeploy, volumeRevision, connection] {
+    Post([self, address, adbFound, online, deployedOk, polled, needDeploy, volumeRevision, paramRevision, connection] {
         if (connection != self->m_connection || Config::DeviceAddress() != address)
         {
             self->m_polling = false;
@@ -254,32 +311,34 @@ void AppState::PollOnce(bool needDeploy, bool full, uint64_t volumeRevision, uin
             self->m_volumeAccelerator.Reset();
             if (self->m_volumeQueue) self->m_volumeQueue->Cancel();
         }
-        else
+        else if (paramRevision == self->m_paramWriteRevision)
         {
             bool preserveBacklight = now < self->m_backlightHoldUntil || self->m_draggingBacklight;
             bool preserveVolume = (volumeRevision != self->m_volumeRevision) || self->m_draggingVolume ||
                                   (self->m_volumeQueue && self->m_volumeQueue->Busy()) || now < self->m_volumeHoldUntil;
-            int prevBacklight = self->m_monitor.backlight;
-            int prevVolume = self->m_monitor.volume;
-            bool prevMuted = self->m_monitor.muted;
-            bool prevWinHdr = self->m_monitor.windowsHdr;
+            GPro::MonitorState prev = self->m_monitor;
 
             self->m_monitor = polled;
-            self->m_monitor.windowsHdr = prevWinHdr;
+            self->m_monitor.windowsHdr = prev.windowsHdr;
+            self->RestoreHeldParams(prev, now);
             if (preserveBacklight)
-                self->m_monitor.backlight = prevBacklight;
+                self->m_monitor.backlight = prev.backlight;
             else if (polled.backlight > 0)
                 self->m_lastKnownBacklight = polled.backlight;
 
             if (preserveVolume)
             {
-                self->m_monitor.volume = prevVolume;
-                self->m_monitor.muted = prevMuted;
+                self->m_monitor.volume = prev.volume;
+                self->m_monitor.muted = prev.muted;
             }
             else
             {
                 self->m_lastKnownVolume = polled.volume;
             }
+            if (needDeploy && deployedOk) self->m_jarReady = true;
+        }
+        else
+        {
             if (needDeploy && deployedOk) self->m_jarReady = true;
         }
         self->m_polling = false;
@@ -294,6 +353,8 @@ void AppState::DeviceChanged()
     m_bluetooth = Config::Mode() == Config::ConnectionMode::Bluetooth;
     if (m_volumeQueue) m_volumeQueue->Cancel();
     ++m_volumeRevision;
+    ++m_paramWriteRevision;
+    m_paramHoldUntil.clear();
     m_volumeAccelerator.Reset();
     m_online = false;
     m_adbMissing = false;
@@ -314,9 +375,12 @@ void AppState::DeviceChanged()
 void AppState::SwitchSource(int sourceId)
 {
     if (!GPro::IsValidSource(sourceId)) return;
+    if (!m_online) return;
+    m_monitor.source = sourceId;
+    HoldParam("source", std::chrono::milliseconds(3000));
+    Notify();
     if (m_bluetooth)
     {
-        if (!m_online) return;
         SendBluetooth(Ble::Command::Source, sourceId, [this, sourceId](auto reply) {
             if (!m_online || !reply) return;
             if (reply->source) m_monitor.source = *reply->source;
@@ -589,6 +653,7 @@ void AppState::SetParam(std::string const& key, int value)
     else if (key == "sound_output") m_monitor.soundOutput = value;
     else if (key == "ui_4k") m_monitor.ui4k = (value == 1);
 
+    HoldParam(key);
     Notify();
 
     if (m_bluetooth)
@@ -629,6 +694,8 @@ void AppState::SetColorGains(int r, int g, int b)
     m_monitor.redGain = std::clamp(r, 524, 1524);
     m_monitor.greenGain = std::clamp(g, 524, 1524);
     m_monitor.blueGain = std::clamp(b, 524, 1524);
+    HoldParam("color_temp");
+    HoldParam("color_gains");
     Notify();
 
     if (m_bluetooth)
@@ -655,6 +722,7 @@ void AppState::SetScreenLight(int mode, int brightness, int colorTemp, int color
     m_monitor.lightBrightness = std::clamp(brightness, 0, 14);
     m_monitor.lightTemp = std::clamp(colorTemp, 0, 2);
     m_monitor.lightColor = std::clamp(colorValue, 0, 4);
+    HoldParam("screen_light");
     Notify();
 
     if (m_bluetooth)
@@ -913,6 +981,7 @@ void AppState::BluetoothStatus(Ble::Status status)
         m_bleMutePending = 0;
         m_confirmedBleVolume.reset();
         m_confirmedBleMuted = false;
+        m_paramHoldUntil.clear();
         m_monitor = {};
         m_lastKnownVolume = m_lastKnownBacklight = -1;
         CancelDrags();
@@ -965,26 +1034,25 @@ void AppState::RefreshBluetooth(bool full, Ble::Error retainedError, Ble::Comman
 
 void AppState::ApplyBluetoothState(Ble::Response const& response)
 {
-    bool prevWinHdr = m_monitor.windowsHdr;
-    int prevBacklight = m_monitor.backlight;
-    int prevVolume = m_monitor.volume;
-    bool prevMuted = m_monitor.muted;
+    auto now = std::chrono::steady_clock::now();
+    GPro::MonitorState prev = m_monitor;
 
     Ble::ApplyResponseToState(response, m_monitor);
-    m_monitor.windowsHdr = prevWinHdr;
+    m_monitor.windowsHdr = prev.windowsHdr;
+    RestoreHeldParams(prev, now);
 
     if (response.backlight)
     {
         m_lastKnownBacklight = *response.backlight;
-        if (m_draggingBacklight || m_bleBacklightInFlight)
-            m_monitor.backlight = prevBacklight;
+        if (m_draggingBacklight || m_bleBacklightInFlight || now < m_backlightHoldUntil)
+            m_monitor.backlight = prev.backlight;
     }
 
     RecordBluetoothAudio(response);
     if (m_draggingVolume || m_pendingBleVolume || m_bleVolumeInFlight || m_bleMutePending)
     {
-        m_monitor.volume = prevVolume;
-        m_monitor.muted = prevMuted;
+        m_monitor.volume = prev.volume;
+        m_monitor.muted = prev.muted;
     }
     else
     {

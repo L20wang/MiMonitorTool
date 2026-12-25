@@ -166,7 +166,13 @@ struct Ble::Client::Impl
         retryDelay = 1s;
         try
         {
-            if (!apartment) { winrt::init_apartment(); apartment = true; }
+            static thread_local bool s_apartmentInitialized = false;
+            if (!s_apartmentInitialized)
+            {
+                winrt::init_apartment();
+                s_apartmentInitialized = true;
+            }
+            apartment = true;
             FindAdapter();
         }
         catch (hresult_access_denied const&) { Suspend(Status::PermissionDenied); }
@@ -438,10 +444,9 @@ struct Ble::Client::Impl
 Ble::Client::Client(Dispatch dispatch) : m_impl(std::make_unique<Impl>(*this, std::move(dispatch))) {}
 Ble::Client::~Client()
 {
-    if (m_impl->apartment)
+    if (m_impl)
     {
         m_impl->Stop();
-        winrt::uninit_apartment();
     }
 }
 void Ble::Client::Start(std::wstring_view token, std::optional<Peer> preferred) { m_impl->Start(token, preferred); }
