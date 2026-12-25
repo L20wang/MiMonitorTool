@@ -96,23 +96,55 @@ std::string Config::PresetsFilePathUtf8()
 std::optional<std::wstring> Config::DeviceAddress() { return ReadString(L"DeviceAddress"); }
 bool Config::SetDeviceAddress(std::optional<std::wstring> const& address) { return WriteString(L"DeviceAddress", address); }
 
+std::optional<std::wstring> Config::LanAddress()
+{
+    if (auto addr = ReadString(L"LanAddress")) return addr;
+    // Fallback to IP part of DeviceAddress if previously configured
+    if (auto adb = DeviceAddress())
+    {
+        auto colon = adb->find(L':');
+        std::wstring host = colon == std::wstring::npos ? *adb : adb->substr(0, colon);
+        if (!host.empty()) return host + L":27892";
+    }
+    return std::nullopt;
+}
+bool Config::SetLanAddress(std::optional<std::wstring> const& address) { return WriteString(L"LanAddress", address); }
+
+std::optional<std::wstring> Config::NormalizeLan(std::wstring const& raw)
+{
+    auto norm = Normalize(raw);
+    if (!norm) return std::nullopt;
+    // Normalize() defaults port to 5555 when no port was supplied; replace with 27892 if raw had no ':'
+    if (raw.find(L':') == std::wstring::npos)
+    {
+        auto colon = norm->rfind(L':');
+        if (colon != std::wstring::npos)
+            return norm->substr(0, colon) + L":27892";
+    }
+    return norm;
+}
+
 Config::ConnectionMode Config::Mode()
 {
     auto mode = ReadString(L"ConnectionMode");
+    if (mode == L"lan") return ConnectionMode::Lan;
     if (mode == L"bluetooth") return ConnectionMode::Bluetooth;
     if (mode == L"adb") return ConnectionMode::Adb;
-    return DeviceAddress() ? ConnectionMode::Adb : ConnectionMode::Bluetooth;
+    return DeviceAddress() ? ConnectionMode::Adb : ConnectionMode::Lan;
 }
 
 bool Config::HasSavedMode()
 {
     auto mode = ReadString(L"ConnectionMode");
-    return mode == L"bluetooth" || mode == L"adb";
+    return mode == L"lan" || mode == L"bluetooth" || mode == L"adb";
 }
 
 bool Config::SetMode(ConnectionMode mode)
 {
-    return WriteString(L"ConnectionMode", mode == ConnectionMode::Bluetooth ? L"bluetooth" : L"adb");
+    wchar_t const* value = L"lan";
+    if (mode == ConnectionMode::Bluetooth) value = L"bluetooth";
+    else if (mode == ConnectionMode::Adb) value = L"adb";
+    return WriteString(L"ConnectionMode", value);
 }
 
 std::wstring Config::BleToken() { return ReadString(L"BleToken").value_or(L"GProControlBLE"); }

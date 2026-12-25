@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "BleClient.h"
+#include "LanClient.h"
 #include "PresetEngine.h"
 #include "TrayProtocol.h"
 #include "VolumeKeyPolicy.h"
@@ -38,6 +39,8 @@ public:
     bool AdbMissing() const { return m_adbMissing; }
     bool Configured() const { return m_configured; }
     bool Bluetooth() const { return m_bluetooth; }
+    bool Lan() const { return m_lan; }
+    bool IsCompanion() const { return m_lan || m_bluetooth; }
     bool CanCaptureVolumeKeys() const { return m_online && m_lastKnownVolume >= 0; }
     std::wstring CurrentSourceName() const { return GPro::SourceNameW(m_monitor.source); }
 
@@ -78,9 +81,11 @@ public:
     void UpdatePresetSlot(std::string const& id);
     void ReplacePresetsFromJson(std::string const& jsonText);
 
-    // LAN ADB Scan & Guardian Deployment
+    // LAN Scan, Companion Discovery, Guardian & One-Click Companion APK Install
     void StartLanScan();
+    void StartLanDiscovery();
     void DeployGuardian();
+    void InstallCompanionApp(std::wstring const& adbAddress);
 
 private:
     void Post(std::function<void()> callback);
@@ -93,6 +98,8 @@ private:
     void HoldParam(std::string const& key, std::chrono::milliseconds duration = std::chrono::milliseconds(2500));
     bool IsParamHeld(std::string const& key, std::chrono::steady_clock::time_point now) const;
     void RestoreHeldParams(GPro::MonitorState const& previous, std::chrono::steady_clock::time_point now);
+    void StartLan();
+    void StopLan();
     void StartBluetooth();
     void BluetoothStatus(Ble::Status status);
     void RefreshBluetooth(bool full = false, Ble::Error retainedError = {}, Ble::Command command = {});
@@ -119,6 +126,8 @@ private:
     bool m_adbMissing{ false };
     bool m_configured{ false };
     bool m_scanningLan{ false };
+    bool m_installingCompanion{ false };
+    std::wstring m_installStatus;
     int m_lastKnownVolume{ -1 };
     int m_lastKnownBacklight{ -1 };
     bool m_draggingVolume{ false };
@@ -144,10 +153,12 @@ private:
     std::atomic<bool> m_polling{ false };
     std::atomic<uint64_t> m_connection{ 0 };
     bool m_bluetooth{ false };
+    bool m_lan{ false };
     Ble::Status m_bleStatus{};
     Ble::Error m_bleError{};
     Ble::Command m_bleCommand{};
     std::shared_ptr<Ble::Client> m_ble;
+    std::shared_ptr<Lan::Client> m_lanClient;
     std::optional<int> m_confirmedBleVolume, m_pendingBleVolume;
     bool m_confirmedBleMuted{}, m_bleVolumeInFlight{}, m_bleStateInFlight{}, m_bleBacklightInFlight{};
     unsigned m_bleMutePending{};

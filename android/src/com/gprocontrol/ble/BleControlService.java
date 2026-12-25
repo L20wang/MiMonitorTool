@@ -62,12 +62,14 @@ public final class BleControlService extends Service {
     private static final byte[] UNAUTHORIZED = reply("AUTH", "unauthorized", null);
 
     static volatile String status = "未运行";
+    static volatile String lanStatus = "未运行";
     private volatile boolean destroyed;
     private boolean foreground;
     private HandlerThread thread;
     private Handler worker;
     private BluetoothManager bluetooth;
     private MonitorController monitor;
+    private LanControlServer lanServer;
     private boolean jarsReady;
     private long jarsAttemptAt;
     private byte[] token;
@@ -116,14 +118,17 @@ public final class BleControlService extends Service {
     }
 
     static void requestCheck(Context context) {
-        if (!hasBluetoothPermissions(context)) {
-            status = "缺少蓝牙权限";
+        boolean lanOn = MainActivity.isLanEnabled(context);
+        boolean bleOn = MainActivity.isBleEnabled(context);
+        if (!lanOn && (!bleOn || !hasBluetoothPermissions(context))) {
+            status = bleOn ? "缺少蓝牙权限" : "已关闭";
+            lanStatus = "已关闭";
             return;
         }
         try {
             context.startForegroundService(new Intent(context, BleControlService.class));
         } catch (IllegalStateException | SecurityException error) {
-            Log.w(TAG, "Unable to start foreground BLE service", error);
+            Log.w(TAG, "Unable to start foreground control service", error);
         }
     }
 
@@ -146,27 +151,46 @@ public final class BleControlService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        if (!hasBluetoothPermissions(this)) {
-            status = "缺少蓝牙权限";
+        boolean lanOn = MainActivity.isLanEnabled(this);
+        boolean bleOn = MainActivity.isBleEnabled(this);
+        boolean btPerm = hasBluetoothPermissions(this);
+        if (!lanOn && (!bleOn || !btPerm)) {
+            status = bleOn ? "缺少蓝牙权限" : "已关闭";
+            lanStatus = "已关闭";
             stopSelf();
             return START_NOT_STICKY;
         }
         if (!foreground) {
             NotificationManager notifications = getSystemService(NotificationManager.class);
             notifications.createNotificationChannel(new NotificationChannel(
-                    CHANNEL, "GProControl BLE", NotificationManager.IMPORTANCE_LOW));
+                    CHANNEL, "GProControl", NotificationManager.IMPORTANCE_LOW));
             Notification notification = new Notification.Builder(this, CHANNEL)
                     .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
-                    .setContentTitle("GProControl BLE")
-                    .setContentText("Redmi G Pro 32U 蓝牙控制服务")
+                    .setContentTitle("GProControl 伴侣服务")
+                    .setContentText("Redmi G Pro 32U 局域网 / 蓝牙控制服务")
                     .setOngoing(true)
                     .build();
+            int fgsType = btPerm
+                    ? ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+                    : ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC;
             try {
-                startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
+                startForeground(1, notification, fgsType);
             } catch (SecurityException | IllegalStateException error) {
-                status = "蓝牙前台服务无法启动";
-                stopSelf();
-                return START_NOT_STICKY;
+                if (fgsType != ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC) {
+                    try {
+                        startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+                    } catch (SecurityException | IllegalStateException fallbackError) {
+                        status = "前台服务无法启动";
+                        lanStatus = "前台服务无法启动";
+                        stopSelf();
+                        return START_NOT_STICKY;
+                    }
+                } else {
+                    status = "前台服务无法启动";
+                    lanStatus = "前台服务无法启动";
+                    stopSelf();
+                    return START_NOT_STICKY;
+                }
             }
             foreground = true;
             BootReceiver.scheduleCheck(this);
@@ -186,8 +210,15 @@ public final class BleControlService extends Service {
         unregisterReceiver(wakeReceiver);
         worker.post(() -> {
             closeGatt();
+            if (lanServer != null) {
+                lanServer.stop();
+                lanServer = null;
+            }
             worker.removeCallbacksAndMessages(null);
-            if (foreground) status = "未运行";
+            if (foreground) {
+                status = "未运行";
+                lanStatus = "未运行";
+            }
             thread.quitSafely();
         });
         super.onDestroy();
@@ -216,15 +247,53 @@ public final class BleControlService extends Service {
         monitor.ensureStandbyProtection();
     }
 
+    private String appVersionName() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Exception ignored) {
+            return "1.0";
+        }
+    }
+
     private void checkHealth(boolean probeAdvertising) {
         if (destroyed) return;
         prepareMonitor();
-        try {
-            byte[] updated = MainActivity.token(this).getBytes(StandardCharsets.UTF_8);
-            if (!Arrays.equals(token, updated)) {
-                token = updated;
-                if (!sessions.isEmpty()) closeGatt();
+        byte[] updated = MainActivity.token(this).getBytes(StandardCharsets.UTF_8);
+        if (!Arrays.equals(token, updated)) {
+            token = updated;
+            if (!sessions.isEmpty()) closeGatt();
+            if (lanServer != null) lanServer.disconnectAll();
+        }
+
+        // 1. Manage LAN TCP/UDP server independently
+        boolean lanEnabled = MainActivity.isLanEnabled(this);
+        if (lanEnabled) {
+            if (lanServer == null) {
+                lanServer = new LanControlServer(worker, this::executeLine, appVersionName());
+                lanServer.start();
             }
+            lanStatus = lanServer.status;
+        } else {
+            if (lanServer != null) {
+                lanServer.stop();
+                lanServer = null;
+            }
+            lanStatus = "已关闭";
+        }
+
+        // 2. Manage BLE GATT + Advertising independently
+        boolean bleEnabled = MainActivity.isBleEnabled(this);
+        if (!bleEnabled) {
+            closeGatt();
+            status = "已关闭";
+            return;
+        }
+        if (!hasBluetoothPermissions(this)) {
+            closeGatt();
+            status = "缺少蓝牙权限";
+            return;
+        }
+        try {
             BluetoothAdapter adapter = bluetooth.getAdapter();
             if (adapter == null || !adapter.isEnabled()) {
                 closeGatt();
@@ -564,6 +633,13 @@ public final class BleControlService extends Service {
     }
 
     private byte[] execute(Session session, byte[] line) {
+        boolean[] authRef = new boolean[]{session.authorized};
+        byte[] out = executeLine(authRef, line);
+        session.authorized = authRef[0];
+        return out;
+    }
+
+    private byte[] executeLine(boolean[] authorizedRef, byte[] line) {
         int split = 0;
         while (split < line.length && line[split] != ' ') split++;
         String command = new String(line, 0, split, StandardCharsets.UTF_8);
@@ -572,10 +648,10 @@ public final class BleControlService extends Service {
         String argStr = hasArgument ? new String(argument, StandardCharsets.UTF_8).trim() : "";
 
         if ("AUTH".equals(command)) {
-            session.authorized = MessageDigest.isEqual(token, argument);
-            return reply(command, session.authorized ? null : "unauthorized", null);
+            authorizedRef[0] = token != null && MessageDigest.isEqual(token, argument);
+            return reply(command, authorizedRef[0] ? null : "unauthorized", null);
         }
-        if (!session.authorized) return reply(command, "unauthorized", null);
+        if (!authorizedRef[0]) return reply(command, "unauthorized", null);
 
         JSONObject state = new JSONObject();
         String error;

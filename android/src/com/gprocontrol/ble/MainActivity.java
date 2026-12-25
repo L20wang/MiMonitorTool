@@ -21,14 +21,22 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.net.Inet4Address;
+import java.net.InetAddress;
+import java.net.NetworkInterface;
 import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 public final class MainActivity extends Activity {
     static final String SET_TOKEN = "com.gprocontrol.ble.ACTION_SET_TOKEN";
-    private static final String DEFAULT_TOKEN = "GProControlBLE";
     private static final String TOKEN_KEY = "token";
+    private static final String LAN_ENABLED_KEY = "lan_enabled";
+    private static final String BLE_ENABLED_KEY = "ble_enabled";
+    private static final String TOKEN_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    private static final int RANDOM_TOKEN_LEN = 10;
     private static final int REQUEST_PERMISSIONS = 1001;
     private static final String[] RUNTIME_PERMISSIONS = {
             Manifest.permission.BLUETOOTH_ADVERTISE,
@@ -40,6 +48,8 @@ public final class MainActivity extends Activity {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private TextView statusView;
     private Button grantButton;
+    private Button lanToggleButton;
+    private Button bleToggleButton;
     private boolean promptedPermissions;
     private final Runnable update = new Runnable() {
         @Override
@@ -54,6 +64,9 @@ public final class MainActivity extends Activity {
         super.onCreate(state);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
 
+        // Ensure a per-device random token is generated on first launch
+        token(this);
+
         float density = getResources().getDisplayMetrics().density;
         int pad = Math.round(28 * density);
         int gap = Math.round(12 * density);
@@ -64,7 +77,7 @@ public final class MainActivity extends Activity {
         root.setBackgroundColor(Color.parseColor("#14161A"));
 
         TextView title = new TextView(this);
-        title.setText("GProControl BLE");
+        title.setText("GProControl 伴侣服务");
         title.setTextSize(26);
         title.setTextColor(Color.WHITE);
         root.addView(title);
@@ -78,9 +91,29 @@ public final class MainActivity extends Activity {
         grantButton = makeButton("授权蓝牙与通知权限", gap, v -> requestMissingPermissions());
         root.addView(grantButton);
 
+        lanToggleButton = makeButton("局域网控制：已开启", gap, v -> {
+            setLanEnabled(this, !isLanEnabled(this));
+            BleControlService.requestCheck(this);
+            refreshUi();
+        });
+        root.addView(lanToggleButton);
+
+        bleToggleButton = makeButton("蓝牙控制：已开启", gap, v -> {
+            setBleEnabled(this, !isBleEnabled(this));
+            BleControlService.requestCheck(this);
+            refreshUi();
+        });
+        root.addView(bleToggleButton);
+
+        root.addView(makeButton("重新生成随机配对 Token", gap, v -> {
+            String next = resetToken(this);
+            Toast.makeText(this, "已生成新 Token：" + next, Toast.LENGTH_LONG).show();
+            refreshUi();
+        }));
+
         root.addView(makeButton("打开无障碍设置（后台切源与待机保活）", gap, v -> openAccessibilitySettings()));
         root.addView(makeButton("打开电池优化设置（可选，防止杀后台）", gap, v -> openBatterySettings()));
-        root.addView(makeButton("重新检测并启动蓝牙服务", gap, v -> {
+        root.addView(makeButton("重新检测并启动控制服务", gap, v -> {
             BleControlService.requestCheck(this);
             refreshUi();
         }));
@@ -111,14 +144,13 @@ public final class MainActivity extends Activity {
     @Override
     protected void onStart() {
         super.onStart();
-        if (!BleControlService.hasBluetoothPermissions(this)) {
+        if (isBleEnabled(this) && !BleControlService.hasBluetoothPermissions(this)) {
             if (!promptedPermissions) {
                 promptedPermissions = true;
                 requestMissingPermissions();
             }
-        } else {
-            BleControlService.requestCheck(this);
         }
+        BleControlService.requestCheck(this);
         refreshUi();
         ui.post(update);
     }
@@ -136,7 +168,8 @@ public final class MainActivity extends Activity {
         if (BleControlService.hasBluetoothPermissions(this)) {
             BleControlService.requestCheck(this);
         } else {
-            Toast.makeText(this, "请允许蓝牙权限以开启显示器蓝牙控制", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "未授予蓝牙权限，仅局域网控制可用", Toast.LENGTH_LONG).show();
+            BleControlService.requestCheck(this);
         }
         refreshUi();
     }
@@ -158,7 +191,7 @@ public final class MainActivity extends Activity {
 
     private void openAccessibilitySettings() {
         if (!tryStartActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))) {
-            Toast.makeText(this, "当前系统未提供无障碍设置入口，可使用 install-apk.sh 启用", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "当前系统未提供无障碍设置入口，可使用桌面端一键部署启用", Toast.LENGTH_LONG).show();
         }
     }
 
@@ -182,21 +215,27 @@ public final class MainActivity extends Activity {
 
     private void refreshUi() {
         boolean btReady = BleControlService.hasBluetoothPermissions(this);
+        boolean lanOn = isLanEnabled(this);
+        boolean bleOn = isBleEnabled(this);
         boolean accEnabled = isAccessibilityEnabled();
         boolean batteryExempt = isBatteryOptimizationIgnored();
-        grantButton.setVisibility(btReady ? android.view.View.GONE : android.view.View.VISIBLE);
+        grantButton.setVisibility((!bleOn || btReady) ? android.view.View.GONE : android.view.View.VISIBLE);
+        lanToggleButton.setText(lanOn ? "局域网控制：已开启（点击关闭）" : "局域网控制：已关闭（点击开启）");
+        bleToggleButton.setText(bleOn ? "蓝牙控制：已开启（点击关闭）" : "蓝牙控制：已关闭（点击开启）");
 
+        String ip = getLocalIpv4();
         StringBuilder sb = new StringBuilder();
+        sb.append("局域网服务：").append(BleControlService.lanStatus);
+        if (ip != null && !ip.isEmpty()) {
+            sb.append("  (").append(ip).append(':').append(LanControlServer.TCP_PORT).append(')');
+        }
+        sb.append('\n');
         sb.append("蓝牙服务：").append(BleControlService.status).append('\n');
         sb.append("配对 Token：").append(token(this)).append('\n');
-        sb.append("蓝牙权限：").append(btReady ? "已授权" : "未授权（请点击下方按钮允许）").append('\n');
+        sb.append("蓝牙权限：").append(btReady ? "已授权" : "未授权（仅影响蓝牙模式）").append('\n');
         sb.append("无障碍服务：").append(accEnabled ? "已开启" : "未开启（建议开启以提升后台保活）").append('\n');
         sb.append("电池优化：").append(batteryExempt ? "已忽略省电限制" : "默认（可选关闭）").append("\n\n");
-        if (btReady) {
-            sb.append("蓝牙就绪后可直接切回 Windows 画面（可关闭显示器 Wi-Fi），在 GProControl 设置中选择「蓝牙」并填入上方 Token 即可自动连接，支持全部画质/游戏/灯效/音量与预设组切换。");
-        } else {
-            sb.append("请使用遥控器允许蓝牙权限，授权后会自动启动蓝牙服务。");
-        }
+        sb.append("在 Windows 端 GProControl 设置中选择「局域网直连」或「蓝牙直连」，填入上方配对 Token 即可控制全部画质/游戏/灯效/音量与预设组。若仅使用局域网模式，可关闭上方蓝牙控制开关。");
         statusView.setText(sb.toString());
     }
 
@@ -217,8 +256,67 @@ public final class MainActivity extends Activity {
         return pm != null && pm.isIgnoringBatteryOptimizations(getPackageName());
     }
 
-    static String token(Context context) {
-        return preferences(context).getString(TOKEN_KEY, DEFAULT_TOKEN);
+    static String getLocalIpv4() {
+        try {
+            String fallback = null;
+            for (NetworkInterface nif : Collections.list(NetworkInterface.getNetworkInterfaces())) {
+                if (!nif.isUp() || nif.isLoopback()) continue;
+                for (InetAddress addr : Collections.list(nif.getInetAddresses())) {
+                    if (addr instanceof Inet4Address && !addr.isLoopbackAddress() && addr.isSiteLocalAddress()) {
+                        String ip = addr.getHostAddress();
+                        String name = nif.getName();
+                        if (name != null && (name.startsWith("wlan") || name.startsWith("eth"))) {
+                            return ip;
+                        }
+                        if (fallback == null) fallback = ip;
+                    }
+                }
+            }
+            return fallback;
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    static String generateRandomToken() {
+        SecureRandom rng = new SecureRandom();
+        StringBuilder sb = new StringBuilder(RANDOM_TOKEN_LEN);
+        for (int i = 0; i < RANDOM_TOKEN_LEN; i++) {
+            sb.append(TOKEN_ALPHABET.charAt(rng.nextInt(TOKEN_ALPHABET.length())));
+        }
+        return sb.toString();
+    }
+
+    static synchronized String token(Context context) {
+        SharedPreferences prefs = preferences(context);
+        String existing = prefs.getString(TOKEN_KEY, null);
+        if (existing != null && !existing.isEmpty()) return existing;
+        String generated = generateRandomToken();
+        prefs.edit().putString(TOKEN_KEY, generated).commit();
+        return generated;
+    }
+
+    static synchronized String resetToken(Context context) {
+        String generated = generateRandomToken();
+        preferences(context).edit().putString(TOKEN_KEY, generated).commit();
+        BleControlService.requestCheck(context);
+        return generated;
+    }
+
+    static boolean isLanEnabled(Context context) {
+        return preferences(context).getBoolean(LAN_ENABLED_KEY, true);
+    }
+
+    static void setLanEnabled(Context context, boolean enabled) {
+        preferences(context).edit().putBoolean(LAN_ENABLED_KEY, enabled).commit();
+    }
+
+    static boolean isBleEnabled(Context context) {
+        return preferences(context).getBoolean(BLE_ENABLED_KEY, true);
+    }
+
+    static void setBleEnabled(Context context, boolean enabled) {
+        preferences(context).edit().putBoolean(BLE_ENABLED_KEY, enabled).commit();
     }
 
     private static SharedPreferences preferences(Context context) {
@@ -234,6 +332,12 @@ public final class MainActivity extends Activity {
             if (token == null || !preferences(context).edit().putString(TOKEN_KEY, token).commit()) {
                 setResultCode(Activity.RESULT_CANCELED);
                 return;
+            }
+            if (intent.hasExtra("lan_enabled")) {
+                setLanEnabled(context, intent.getBooleanExtra("lan_enabled", true));
+            }
+            if (intent.hasExtra("ble_enabled")) {
+                setBleEnabled(context, intent.getBooleanExtra("ble_enabled", true));
             }
             BleControlService.requestCheck(context);
             setResultCode(Activity.RESULT_OK);

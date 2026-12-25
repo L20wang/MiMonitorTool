@@ -25,6 +25,7 @@ namespace TrayProtocol
     constexpr ULONG_PTR SetScreenLightId   = 9;
     constexpr ULONG_PTR SendKeyId          = 10;
     constexpr ULONG_PTR ScanResultsJsonId  = 11;
+    constexpr ULONG_PTR InstallCompanionId = 12;
 
     enum class View { TogglePanel, Panel, Settings, SettingsPresets, Hud, PreviewHud };
 
@@ -42,6 +43,7 @@ namespace TrayProtocol
         DeviceChanged,
         SetCapture,
         StartLanScan,
+        StartLanDiscovery,
         DeployGuardian,
         CyclePreset,
         RestoreBaseline,
@@ -77,13 +79,16 @@ namespace TrayProtocol
         bool adbMissing{};
         bool configured{};
         bool bluetooth{};
+        bool lan{};
         bool scanningLan{};
+        bool installingCompanion{};
         Ble::Status bleStatus{};
         Ble::Error bleError{};
         Ble::Command bleCommand{};
         char activePresetId[64]{};
         wchar_t hudTitle[96]{};
         wchar_t hudSubtitle[128]{};
+        wchar_t installStatus[128]{};
         bool hudIsVolume{ true };
     };
 }

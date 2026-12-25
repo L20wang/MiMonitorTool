@@ -8,6 +8,7 @@
 
 #include <regex>
 #include <sstream>
+#include <wincrypt.h>
 
 namespace
 {
@@ -706,6 +707,110 @@ bool Device::DeployAdbGuardian()
         Adb::Shell(L"settings put secure enabled_accessibility_services '" + next + L"'");
     }
     Adb::Shell(L"settings put secure accessibility_enabled 1");
+    Adb::Shell(std::wstring(L"am start -n ") + kPkg + L"/.MainActivity");
+    return true;
+}
+
+std::wstring Device::GenerateRandomToken(size_t length)
+{
+    constexpr wchar_t kAlphabet[] = L"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    constexpr size_t kAlphabetLen = sizeof(kAlphabet) / sizeof(wchar_t) - 1;
+    std::wstring out;
+    out.reserve(length);
+    HCRYPTPROV prov = 0;
+    if (CryptAcquireContextW(&prov, nullptr, nullptr, PROV_RSA_FULL, CRYPT_VERIFYCONTEXT))
+    {
+        std::vector<BYTE> buf(length);
+        if (CryptGenRandom(prov, static_cast<DWORD>(buf.size()), buf.data()))
+        {
+            for (BYTE b : buf)
+                out.push_back(kAlphabet[b % kAlphabetLen]);
+        }
+        CryptReleaseContext(prov, 0);
+    }
+    if (out.size() < length)
+    {
+        auto seed = static_cast<uint64_t>(GetTickCount64()) ^ (static_cast<uint64_t>(GetCurrentProcessId()) << 16);
+        while (out.size() < length)
+        {
+            seed = seed * 6364136223846793005ULL + 1442695040888963407ULL;
+            out.push_back(kAlphabet[(seed >> 33) % kAlphabetLen]);
+        }
+    }
+    return out;
+}
+
+bool Device::InstallCompanionApp(
+    std::wstring const& token,
+    std::function<void(std::wstring const&)> const& onProgress,
+    std::wstring& outError)
+{
+    auto report = [&](wchar_t const* msg) {
+        if (onProgress) onProgress(msg);
+    };
+
+    if (!Adb::Binary())
+    {
+        outError = L"未找到 adb.exe，请检查安装目录";
+        return false;
+    }
+
+    auto apk = FindAsset(L"GProControlBLE.apk");
+    if (apk.empty())
+    {
+        outError = L"未找到内置 GProControlBLE.apk（请确保 Assets 目录完整）";
+        return false;
+    }
+
+    report(L"1/5 正在连接显示器 ADB…");
+    if (!Adb::Connect())
+    {
+        outError = L"无法连接显示器 ADB，请确认 IP 正确且显示器已开启网络 ADB 调试";
+        return false;
+    }
+
+    report(L"2/5 正在推送并安装伴侣 App…");
+    if (!Adb::InstallApk(apk))
+    {
+        outError = L"APK 安装失败（若存在签名冲突，请先在显示器上卸载旧版后重试）";
+        return false;
+    }
+
+    report(L"3/5 正在部署底层控制组件…");
+    Mtk::DeployAllJars();
+
+    report(L"4/5 正在授予权限与后台保活白名单…");
+    constexpr wchar_t kPkg[] = L"com.gprocontrol.ble";
+    constexpr wchar_t kAcc[] = L"com.gprocontrol.ble/com.gprocontrol.ble.KeepAliveAccessibilityService";
+    Adb::Shell(std::wstring(L"pm grant ") + kPkg + L" android.permission.BLUETOOTH_ADVERTISE");
+    Adb::Shell(std::wstring(L"pm grant ") + kPkg + L" android.permission.BLUETOOTH_CONNECT");
+    Adb::Shell(std::wstring(L"pm grant ") + kPkg + L" android.permission.BLUETOOTH_SCAN");
+    Adb::Shell(std::wstring(L"pm grant ") + kPkg + L" android.permission.POST_NOTIFICATIONS");
+    Adb::Shell(std::wstring(L"cmd deviceidle whitelist +") + kPkg);
+
+    auto enabled = Adb::Shell(L"settings get secure enabled_accessibility_services").value_or(L"");
+    if (enabled == L"null") enabled.clear();
+    if (enabled.find(kAcc) == std::wstring::npos && enabled.find(L"com.gprocontrol.ble/.KeepAliveAccessibilityService") == std::wstring::npos)
+    {
+        std::wstring next = enabled.empty() ? std::wstring(kAcc) : (enabled + L":" + kAcc);
+        Adb::Shell(L"settings put secure enabled_accessibility_services '" + next + L"'");
+    }
+    Adb::Shell(L"settings put secure accessibility_enabled 1");
+
+    report(L"5/5 正在同步随机配对 Token 并启动服务…");
+    std::string tokenUtf8 = Config::WideToUtf8(token);
+    constexpr wchar_t kHex[] = L"0123456789abcdef";
+    std::wstring tokenHex;
+    tokenHex.reserve(tokenUtf8.size() * 2);
+    for (unsigned char c : tokenUtf8)
+    {
+        tokenHex.push_back(kHex[(c >> 4) & 0xF]);
+        tokenHex.push_back(kHex[c & 0xF]);
+    }
+    Adb::Shell(
+        L"am broadcast -a com.gprocontrol.ble.ACTION_SET_TOKEN "
+        L"-n 'com.gprocontrol.ble/.MainActivity$TokenReceiver' "
+        L"--es token_hex " + tokenHex + L" --ez lan_enabled true --ez ble_enabled true");
     Adb::Shell(std::wstring(L"am start -n ") + kPkg + L"/.MainActivity");
     return true;
 }

@@ -7,7 +7,7 @@
 
 namespace Config
 {
-    enum class ConnectionMode { Bluetooth, Adb };
+    enum class ConnectionMode { Lan, Bluetooth, Adb };
 
     ConnectionMode Mode();
     bool HasSavedMode();
@@ -15,6 +15,10 @@ namespace Config
 
     std::wstring BleToken();
     bool SetBleToken(std::wstring const& token);
+
+    std::optional<std::wstring> LanAddress();
+    bool SetLanAddress(std::optional<std::wstring> const& address);
+    std::optional<std::wstring> NormalizeLan(std::wstring const& raw);
 
     struct BlePeer { uint64_t address; int type; };
     std::optional<BlePeer> RememberedBlePeer();

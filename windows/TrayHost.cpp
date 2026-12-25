@@ -289,6 +289,12 @@ namespace
                 state->UpdatePresetSlot(id);
                 return TRUE;
             }
+            case InstallCompanionId:
+            {
+                std::string addrUtf8(reinterpret_cast<char const*>(cds->lpData), cds->cbData);
+                state->InstallCompanionApp(Config::Utf8ToWide(addrUtf8));
+                return TRUE;
+            }
             default:
                 return FALSE;
             }
@@ -310,6 +316,7 @@ namespace
             case Command::DeviceChanged: state->DeviceChanged(); break;
             case Command::SetCapture: return SetCapture(value != 0);
             case Command::StartLanScan: state->StartLanScan(); break;
+            case Command::StartLanDiscovery: state->StartLanDiscovery(); break;
             case Command::DeployGuardian: state->DeployGuardian(); break;
             case Command::CyclePreset: state->CyclePreset(); break;
             case Command::RestoreBaseline: state->RestoreBaseline(); break;
@@ -353,7 +360,21 @@ namespace
             TrayVisualState visual = TrayVisualState::NotConfigured;
             std::wstring tooltip = L"GProControl · 未配置设备";
             auto snap = state->Snapshot();
-            if (snap.bluetooth)
+            if (snap.lan)
+            {
+                if (!snap.configured)
+                {
+                    visual = TrayVisualState::NotConfigured;
+                    tooltip = L"GProControl · 局域网未配置";
+                }
+                else
+                {
+                    visual = snap.online ? TrayVisualState::Online : TrayVisualState::Offline;
+                    tooltip = std::wstring(L"GProControl · 局域网 ") + Ble::Detail(snap.bleStatus, snap.bleError, snap.bleCommand);
+                    if (snap.online) tooltip += L" · " + state->CurrentSourceName();
+                }
+            }
+            else if (snap.bluetooth)
             {
                 visual = snap.online ? TrayVisualState::Online : TrayVisualState::Offline;
                 tooltip = L"GProControl · " + Ble::Detail(snap.bleStatus, snap.bleError, snap.bleCommand);

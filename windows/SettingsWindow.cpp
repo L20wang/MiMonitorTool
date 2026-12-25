@@ -214,45 +214,152 @@ StackPanel SettingsWindow::BuildConnectionTab()
     StackPanel tab;
     tab.Spacing(14);
     auto secondaryBrush = Application::Current().Resources().Lookup(box_value(L"TextFillColorSecondaryBrush")).as<Brush>();
+    auto cardBg = Application::Current().Resources().Lookup(box_value(L"CardBackgroundFillColorDefaultBrush")).as<Brush>();
+    auto cardBorder = Application::Current().Resources().Lookup(box_value(L"CardStrokeColorDefaultBrush")).as<Brush>();
 
     m_mode = ComboBox();
     m_mode.Header(box_value(L"连接方式"));
     m_mode.HorizontalAlignment(HorizontalAlignment::Stretch);
-    m_mode.Items().Append(box_value(L"蓝牙 BLE（推荐 · 离线低功耗，支持完整画质/灯效/预设）"));
-    m_mode.Items().Append(box_value(L"无线 ADB（免装蓝牙 APK，支持局域网自动扫描与保活守护）"));
+    m_mode.Items().Append(box_value(L"局域网直连（推荐 · 极速低延迟，无需蓝牙，支持完整控制）"));
+    m_mode.Items().Append(box_value(L"蓝牙直连 BLE（离线低功耗，显示器断网也可控）"));
+    m_mode.Items().Append(box_value(L"纯 ADB 模式（免装伴侣 App，依赖无线 ADB 调试）"));
     tab.Children().Append(m_mode);
 
-    // BLE section
+    // LAN Direct section
+    m_lanSection = StackPanel();
+    m_lanSection.Spacing(8);
+    Grid lanRow;
+    lanRow.ColumnSpacing(8);
+    AddCol(lanRow, GridUnitType::Star, 1);
+    AddCol(lanRow, GridUnitType::Auto, 0);
+
+    m_lanAddressField = TextBox();
+    m_lanAddressField.Header(box_value(L"显示器局域网地址"));
+    m_lanAddressField.PlaceholderText(L"例如 192.168.31.94:27892");
+    m_lanAddressField.MaxLength(64);
+    m_lanAddressField.HorizontalAlignment(HorizontalAlignment::Stretch);
+    m_lanAddressField.TextChanged([this](auto const&, auto const&) { ClearError(); });
+    lanRow.Children().Append(m_lanAddressField);
+
+    m_discoverLanBtn = Button();
+    m_discoverLanBtn.Content(box_value(L"自动发现"));
+    m_discoverLanBtn.VerticalAlignment(VerticalAlignment::Bottom);
+    m_discoverLanBtn.Click([this](auto const&, auto const&) { if (OnStartLanDiscovery) OnStartLanDiscovery(); });
+    Grid::SetColumn(m_discoverLanBtn, 1);
+    lanRow.Children().Append(m_discoverLanBtn);
+    m_lanSection.Children().Append(lanRow);
+
+    m_lanScanResultsPanel = StackPanel();
+    m_lanScanResultsPanel.Spacing(4);
+    m_lanSection.Children().Append(m_lanScanResultsPanel);
+
+    TextBlock lanHint;
+    lanHint.Text(L"电脑与显示器处于同一局域网时，直接连接伴侣 App（默认端口 27892），响应最快且无需电脑蓝牙。");
+    lanHint.FontSize(12); lanHint.TextWrapping(TextWrapping::Wrap); lanHint.Foreground(secondaryBrush);
+    m_lanSection.Children().Append(lanHint);
+    tab.Children().Append(m_lanSection);
+
+    // BLE hint section (shown only in BLE mode)
     m_bleSection = StackPanel();
     m_bleSection.Spacing(8);
-    m_tokenField = PasswordBox();
-    m_tokenField.Header(box_value(L"蓝牙 Token"));
-    m_tokenField.PlaceholderText(L"默认 GProControlBLE，可在显示器端 APK 查看");
-    m_tokenField.MaxLength(113);
-    m_tokenField.PasswordChanged([this](auto const&, auto const&) { ClearError(); });
-    m_bleSection.Children().Append(m_tokenField);
-
     TextBlock bleHint;
-    bleHint.Text(L"在显示器上安装并打开 GProControlBLE.apk，授权蓝牙权限后即可关闭显示器 Wi-Fi，所有画质、游戏、灯效与预设切换均通过低功耗蓝牙直达。");
+    bleHint.Text(L"显示器安装并开启伴侣 App 的蓝牙服务后，即使关闭显示器 Wi-Fi 也能通过低功耗蓝牙控制全部画质/游戏/灯效与预设。");
     bleHint.FontSize(12); bleHint.TextWrapping(TextWrapping::Wrap); bleHint.Foreground(secondaryBrush);
     m_bleSection.Children().Append(bleHint);
+    tab.Children().Append(m_bleSection);
 
-    Grid bleRow;
-    bleRow.ColumnSpacing(10);
-    AddCol(bleRow, GridUnitType::Star, 1);
-    AddCol(bleRow, GridUnitType::Auto, 0);
+    // Shared Companion Token + Status (shown in both LAN and BLE modes)
+    m_companionTokenSection = StackPanel();
+    m_companionTokenSection.Spacing(8);
+    m_tokenField = PasswordBox();
+    m_tokenField.Header(box_value(L"伴侣 App 配对 Token"));
+    m_tokenField.PlaceholderText(L"可在显示器端伴侣 App 首页查看，或通过下方一键安装自动同步");
+    m_tokenField.MaxLength(113);
+    m_tokenField.PasswordChanged([this](auto const&, auto const&) { ClearError(); });
+    m_companionTokenSection.Children().Append(m_tokenField);
+
+    Grid statusRow;
+    statusRow.ColumnSpacing(10);
+    AddCol(statusRow, GridUnitType::Star, 1);
+    AddCol(statusRow, GridUnitType::Auto, 0);
     m_bleDetail = TextBlock();
     m_bleDetail.TextWrapping(TextWrapping::Wrap);
     m_bleDetail.VerticalAlignment(VerticalAlignment::Center);
     m_bleDetail.Foreground(secondaryBrush);
-    bleRow.Children().Append(m_bleDetail);
+    statusRow.Children().Append(m_bleDetail);
     Button reconnectBtn;
-    reconnectBtn.Content(box_value(L"重连蓝牙"));
+    reconnectBtn.Content(box_value(L"应用并重连"));
     reconnectBtn.Click([this](auto const&, auto const&) { SaveConnection(false); });
     Grid::SetColumn(reconnectBtn, 1);
-    bleRow.Children().Append(reconnectBtn);
-    m_bleSection.Children().Append(bleRow);
-    tab.Children().Append(m_bleSection);
+    statusRow.Children().Append(reconnectBtn);
+    m_companionTokenSection.Children().Append(statusRow);
+    tab.Children().Append(m_companionTokenSection);
+
+    // One-Click ADB Companion App Installer Card (shown in LAN & BLE modes)
+    m_installCard = Border();
+    m_installCard.Background(cardBg);
+    m_installCard.BorderBrush(cardBorder);
+    m_installCard.BorderThickness(Thickness{ 1, 1, 1, 1 });
+    m_installCard.CornerRadius(CornerRadius{ 8, 8, 8, 8 });
+    m_installCard.Padding(Thickness{ 12, 10, 12, 10 });
+
+    StackPanel installBox;
+    installBox.Spacing(8);
+    TextBlock installTitle;
+    installTitle.Text(L"首次使用：通过 ADB 一键安装显示器伴侣 App");
+    installTitle.FontSize(13);
+    installTitle.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
+    installBox.Children().Append(installTitle);
+
+    TextBlock installDesc;
+    installDesc.Text(L"在显示器开启「网络 ADB 调试」后，填入显示器 IP 并点击一键安装，将自动推送安装伴侣 App、授权权限、生成随机安全 Token 并同步到本机。");
+    installDesc.FontSize(12);
+    installDesc.TextWrapping(TextWrapping::Wrap);
+    installDesc.Foreground(secondaryBrush);
+    installBox.Children().Append(installDesc);
+
+    Grid installRow;
+    installRow.ColumnSpacing(8);
+    AddCol(installRow, GridUnitType::Star, 1);
+    AddCol(installRow, GridUnitType::Auto, 0);
+    AddCol(installRow, GridUnitType::Auto, 0);
+
+    m_installIpField = TextBox();
+    m_installIpField.PlaceholderText(L"显示器 IP（如 192.168.31.94）");
+    m_installIpField.MaxLength(64);
+    m_installIpField.HorizontalAlignment(HorizontalAlignment::Stretch);
+    installRow.Children().Append(m_installIpField);
+
+    m_installScanBtn = Button();
+    m_installScanBtn.Content(box_value(L"扫描 ADB"));
+    m_installScanBtn.Click([this](auto const&, auto const&) { if (OnStartLanScan) OnStartLanScan(); });
+    Grid::SetColumn(m_installScanBtn, 1);
+    installRow.Children().Append(m_installScanBtn);
+
+    m_installCompanionBtn = Button();
+    m_installCompanionBtn.Content(box_value(L"一键安装 App"));
+    m_installCompanionBtn.Style(Application::Current().Resources().Lookup(box_value(L"AccentButtonStyle")).as<Style>());
+    m_installCompanionBtn.Click([this](auto const&, auto const&) {
+        if (OnInstallCompanion)
+            OnInstallCompanion(Config::WideToUtf8(std::wstring(m_installIpField.Text())));
+    });
+    Grid::SetColumn(m_installCompanionBtn, 2);
+    installRow.Children().Append(m_installCompanionBtn);
+    installBox.Children().Append(installRow);
+
+    m_installScanResultsPanel = StackPanel();
+    m_installScanResultsPanel.Spacing(4);
+    installBox.Children().Append(m_installScanResultsPanel);
+
+    m_installStatusText = TextBlock();
+    m_installStatusText.FontSize(12);
+    m_installStatusText.TextWrapping(TextWrapping::Wrap);
+    m_installStatusText.Foreground(secondaryBrush);
+    m_installStatusText.Visibility(Visibility::Collapsed);
+    installBox.Children().Append(m_installStatusText);
+
+    m_installCard.Child(installBox);
+    tab.Children().Append(m_installCard);
 
     // ADB section
     m_adbSection = StackPanel();
@@ -835,9 +942,15 @@ void SettingsWindow::ClearError()
 
 void SettingsWindow::ChangeMode()
 {
-    bool ble = m_mode.SelectedIndex() == 0;
-    m_bleSection.Visibility(ble ? Visibility::Visible : Visibility::Collapsed);
-    m_adbSection.Visibility(ble ? Visibility::Collapsed : Visibility::Visible);
+    int idx = m_mode.SelectedIndex();
+    bool lan = (idx == 0);
+    bool ble = (idx == 1);
+    bool adb = (idx == 2);
+    if (m_lanSection) m_lanSection.Visibility(lan ? Visibility::Visible : Visibility::Collapsed);
+    if (m_bleSection) m_bleSection.Visibility(ble ? Visibility::Visible : Visibility::Collapsed);
+    if (m_companionTokenSection) m_companionTokenSection.Visibility((lan || ble) ? Visibility::Visible : Visibility::Collapsed);
+    if (m_installCard) m_installCard.Visibility((lan || ble) ? Visibility::Visible : Visibility::Collapsed);
+    if (m_adbSection) m_adbSection.Visibility(adb ? Visibility::Visible : Visibility::Collapsed);
     m_errorInfo.IsOpen(false);
     ResizeToContent();
 }
@@ -845,9 +958,17 @@ void SettingsWindow::ChangeMode()
 void SettingsWindow::SaveConnection(bool close)
 {
     auto err = [this](wchar_t const* msg) { m_errorInfo.Message(msg); m_errorInfo.IsOpen(true); ResizeToContent(); };
-    bool ble = m_mode.SelectedIndex() == 0;
+    int idx = m_mode.SelectedIndex();
     bool ok = false;
-    if (ble)
+    if (idx == 0)
+    {
+        auto addr = Config::NormalizeLan(std::wstring(m_lanAddressField.Text()));
+        if (!addr) { err(L"请输入有效的局域网 IPv4 地址（端口默认 27892）。"); return; }
+        std::wstring token(m_tokenField.Password());
+        if (!Ble::AuthLineUtf8(Config::WideToUtf8(token))) { err(L"Token 需为 1–113 字节且不含控制字符。"); return; }
+        ok = Config::SetLanAddress(*addr) && Config::SetBleToken(token) && Config::SetMode(Config::ConnectionMode::Lan);
+    }
+    else if (idx == 1)
     {
         std::wstring token(m_tokenField.Password());
         if (!Ble::AuthLineUtf8(Config::WideToUtf8(token))) { err(L"Token 需为 1–113 字节且不含控制字符。"); return; }
@@ -870,14 +991,56 @@ void SettingsWindow::ApplyState(
     std::string const& scanResultsJson)
 {
     m_lastSnapshot = state;
-    auto detail = state.bluetooth ? Ble::Detail(state.bleStatus, state.bleError, state.bleCommand) : L"蓝牙模式未启用";
-    if (m_bleDetail) m_bleDetail.Text(detail);
+    if (m_bleDetail)
+    {
+        if (state.lan)
+            m_bleDetail.Text(hstring(L"局域网状态：" + Ble::Detail(state.bleStatus, state.bleError, state.bleCommand)));
+        else if (state.bluetooth)
+            m_bleDetail.Text(hstring(L"蓝牙状态：" + Ble::Detail(state.bleStatus, state.bleError, state.bleCommand)));
+        else
+            m_bleDetail.Text(L"当前为纯 ADB 模式");
+    }
+    if (m_discoverLanBtn)
+    {
+        m_discoverLanBtn.IsEnabled(!state.scanningLan);
+        m_discoverLanBtn.Content(box_value(state.scanningLan ? L"发现中…" : L"自动发现"));
+    }
     if (m_scanBtn)
     {
         m_scanBtn.IsEnabled(!state.scanningLan);
         m_scanBtn.Content(box_value(state.scanningLan ? L"扫描中…" : L"扫描局域网"));
     }
-    if (m_guardianBtn) m_guardianBtn.IsEnabled(!state.bluetooth && state.online);
+    if (m_installScanBtn)
+    {
+        m_installScanBtn.IsEnabled(!state.scanningLan && !state.installingCompanion);
+        m_installScanBtn.Content(box_value(state.scanningLan ? L"扫描中…" : L"扫描 ADB"));
+    }
+    if (m_installCompanionBtn)
+    {
+        m_installCompanionBtn.IsEnabled(!state.installingCompanion);
+        m_installCompanionBtn.Content(box_value(state.installingCompanion ? L"安装中…" : L"一键安装 App"));
+    }
+    std::wstring installStatus(state.installStatus);
+    if (m_installStatusText && installStatus != m_lastInstallStatus)
+    {
+        m_lastInstallStatus = installStatus;
+        if (installStatus.empty())
+        {
+            m_installStatusText.Visibility(Visibility::Collapsed);
+        }
+        else
+        {
+            m_installStatusText.Text(hstring(installStatus));
+            m_installStatusText.Visibility(Visibility::Visible);
+            if (installStatus.rfind(L"安装成功", 0) == 0)
+            {
+                if (m_lanAddressField) m_lanAddressField.Text(Config::LanAddress().value_or(L""));
+                if (m_tokenField) m_tokenField.Password(Config::BleToken());
+            }
+            ResizeToContent();
+        }
+    }
+    if (m_guardianBtn) m_guardianBtn.IsEnabled(!state.bluetooth && !state.lan && state.online);
 
     if (!presetsJson.empty() && presetsJson != m_lastPresetsJson)
     {
@@ -901,9 +1064,11 @@ void SettingsWindow::ApplyState(
 
 void SettingsWindow::RebuildScanResults(std::string const& json)
 {
-    if (!m_scanResultsPanel) return;
-    m_scanResultsPanel.Children().Clear();
-    // Parse simple array of {"ip":"...","model":"..."}
+    if (m_scanResultsPanel) m_scanResultsPanel.Children().Clear();
+    if (m_lanScanResultsPanel) m_lanScanResultsPanel.Children().Clear();
+    if (m_installScanResultsPanel) m_installScanResultsPanel.Children().Clear();
+
+    bool isLanDiscovery = json.find("\"kind\":\"lan\"") != std::string::npos;
     size_t pos = 0;
     while ((pos = json.find("\"ip\":\"", pos)) != std::string::npos)
     {
@@ -911,7 +1076,7 @@ void SettingsWindow::RebuildScanResults(std::string const& json)
         auto endIp = json.find('"', pos);
         if (endIp == std::string::npos) break;
         std::string ip = json.substr(pos, endIp - pos);
-        std::string model = "ADB 设备";
+        std::string model = isLanDiscovery ? "GProControl 伴侣" : "ADB 设备";
         auto mPos = json.find("\"model\":\"", endIp);
         if (mPos != std::string::npos)
         {
@@ -919,16 +1084,48 @@ void SettingsWindow::RebuildScanResults(std::string const& json)
             auto endM = json.find('"', mPos);
             if (endM != std::string::npos) model = json.substr(mPos, endM - mPos);
         }
-        Button itemBtn;
         std::wstring ipW = Config::Utf8ToWide(ip);
-        itemBtn.Content(box_value(L"发现设备：" + ipW + L" (" + Config::Utf8ToWide(model) + L") — 点击填入"));
-        itemBtn.HorizontalAlignment(HorizontalAlignment::Stretch);
-        itemBtn.Click([this, ipW](auto const&, auto const&) {
-            m_addressField.Text(ipW);
-        });
-        m_scanResultsPanel.Children().Append(itemBtn);
+        std::wstring label = L"发现设备：" + ipW + L" (" + Config::Utf8ToWide(model) + L") — 点击填入";
+
+        if (isLanDiscovery)
+        {
+            if (m_lanScanResultsPanel)
+            {
+                Button itemBtn;
+                itemBtn.Content(box_value(label));
+                itemBtn.HorizontalAlignment(HorizontalAlignment::Stretch);
+                itemBtn.Click([this, ipW](auto const&, auto const&) {
+                    if (m_lanAddressField) m_lanAddressField.Text(ipW + L":27892");
+                });
+                m_lanScanResultsPanel.Children().Append(itemBtn);
+            }
+        }
+        else
+        {
+            if (m_scanResultsPanel)
+            {
+                Button itemBtn;
+                itemBtn.Content(box_value(label));
+                itemBtn.HorizontalAlignment(HorizontalAlignment::Stretch);
+                itemBtn.Click([this, ipW](auto const&, auto const&) {
+                    if (m_addressField) m_addressField.Text(ipW);
+                });
+                m_scanResultsPanel.Children().Append(itemBtn);
+            }
+            if (m_installScanResultsPanel)
+            {
+                Button itemBtn;
+                itemBtn.Content(box_value(label));
+                itemBtn.HorizontalAlignment(HorizontalAlignment::Stretch);
+                itemBtn.Click([this, ipW](auto const&, auto const&) {
+                    if (m_installIpField) m_installIpField.Text(ipW);
+                });
+                m_installScanResultsPanel.Children().Append(itemBtn);
+            }
+        }
         pos = endIp + 1;
     }
+    ResizeToContent();
 }
 
 void SettingsWindow::RebuildPresetList()
@@ -1221,9 +1418,22 @@ void SettingsWindow::Show(int initialTab)
     bool wasVisible = m_appWindow.IsVisible();
     if (!wasVisible)
     {
-        m_addressField.Text(Config::DeviceAddress().value_or(L""));
+        auto adbAddr = Config::DeviceAddress().value_or(L"");
+        auto lanAddr = Config::LanAddress().value_or(L"");
+        m_addressField.Text(adbAddr);
+        if (m_lanAddressField) m_lanAddressField.Text(lanAddr);
+        if (m_installIpField)
+        {
+            std::wstring ipOnly = !adbAddr.empty() ? adbAddr : lanAddr;
+            auto colon = ipOnly.find(L':');
+            if (colon != std::wstring::npos) ipOnly = ipOnly.substr(0, colon);
+            m_installIpField.Text(ipOnly);
+        }
         m_tokenField.Password(Config::BleToken());
-        m_mode.SelectedIndex(Config::Mode() == Config::ConnectionMode::Bluetooth ? 0 : 1);
+        auto mode = Config::Mode();
+        int modeIdx = (mode == Config::ConnectionMode::Lan) ? 0 : (mode == Config::ConnectionMode::Bluetooth ? 1 : 2);
+        m_mode.SelectedIndex(modeIdx);
+        ChangeMode();
         m_errorInfo.IsOpen(false);
         m_presetInfo.IsOpen(false);
         SelectTab(initialTab);

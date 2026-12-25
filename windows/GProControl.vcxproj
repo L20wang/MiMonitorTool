@@ -109,6 +109,7 @@
     <ClInclude Include="App.h" />
     <ClInclude Include="AppState.h" />
     <ClInclude Include="BleClient.h" />
+    <ClInclude Include="LanClient.h" />
     <ClInclude Include="BleProtocolCore.h" />
     <ClInclude Include="Config.h" />
     <ClInclude Include="Crash.h" />
@@ -144,6 +145,7 @@
     <ClCompile Include="OverlayHud.cpp" />
     <ClCompile Include="Adb.cpp" />
     <ClCompile Include="BleClient.cpp" />
+    <ClCompile Include="LanClient.cpp" />
     <ClCompile Include="BleProtocolCore.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="PresetEngine.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="Config.cpp" />

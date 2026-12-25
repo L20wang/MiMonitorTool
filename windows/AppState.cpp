@@ -51,13 +51,16 @@ TrayProtocol::Snapshot AppState::Snapshot() const
     snap.adbMissing = m_adbMissing;
     snap.configured = m_configured;
     snap.bluetooth = m_bluetooth;
+    snap.lan = m_lan;
     snap.scanningLan = m_scanningLan;
+    snap.installingCompanion = m_installingCompanion;
     snap.bleStatus = m_bleStatus;
     snap.bleError = m_bleError;
     snap.bleCommand = m_bleCommand;
     strncpy_s(snap.activePresetId, m_presets.ActivePresetId().c_str(), _TRUNCATE);
     wcsncpy_s(snap.hudTitle, m_hudTitle.c_str(), _TRUNCATE);
     wcsncpy_s(snap.hudSubtitle, m_hudSubtitle.c_str(), _TRUNCATE);
+    wcsncpy_s(snap.installStatus, m_installStatus.c_str(), _TRUNCATE);
     snap.hudIsVolume = m_hudIsVolume;
     return snap;
 }
@@ -211,11 +214,12 @@ void AppState::RestoreHeldParams(GPro::MonitorState const& prev, std::chrono::st
 void AppState::Refresh(bool fromTimer)
 {
     PollWindowsHdr();
-    if (m_bluetooth)
+    if (IsCompanion())
     {
         if (!fromTimer)
         {
             if (m_online) RefreshBluetooth(false);
+            else if (m_lan) StartLan();
             else StartBluetooth();
         }
         return;
@@ -239,7 +243,7 @@ void AppState::Refresh(bool fromTimer)
 void AppState::RefreshFull()
 {
     PollWindowsHdr();
-    if (m_bluetooth)
+    if (IsCompanion())
     {
         if (m_online) RefreshBluetooth(true);
         return;
@@ -299,7 +303,7 @@ void AppState::PollOnce(bool needDeploy, bool full, uint64_t volumeRevision, uin
         if (connection != self->m_connection || Config::DeviceAddress() != address)
         {
             self->m_polling = false;
-            if (!self->m_bluetooth) self->Refresh();
+            if (!self->IsCompanion()) self->Refresh();
             return;
         }
         auto now = std::chrono::steady_clock::now();
@@ -350,7 +354,9 @@ void AppState::DeviceChanged()
 {
     ++m_connection;
     StopBluetooth();
-    m_bluetooth = Config::Mode() == Config::ConnectionMode::Bluetooth;
+    auto mode = Config::Mode();
+    m_lan = (mode == Config::ConnectionMode::Lan);
+    m_bluetooth = (mode == Config::ConnectionMode::Bluetooth);
     if (m_volumeQueue) m_volumeQueue->Cancel();
     ++m_volumeRevision;
     ++m_paramWriteRevision;
@@ -358,7 +364,9 @@ void AppState::DeviceChanged()
     m_volumeAccelerator.Reset();
     m_online = false;
     m_adbMissing = false;
-    m_configured = m_bluetooth || Config::DeviceAddress().has_value();
+    m_configured = m_bluetooth
+        || (m_lan && Config::LanAddress().has_value())
+        || (!IsCompanion() && Config::DeviceAddress().has_value());
     m_jarReady = false;
     m_lastKnownVolume = m_lastKnownBacklight = -1;
     m_monitor = {};
@@ -379,7 +387,7 @@ void AppState::SwitchSource(int sourceId)
     m_monitor.source = sourceId;
     HoldParam("source", std::chrono::milliseconds(3000));
     Notify();
-    if (m_bluetooth)
+    if (IsCompanion())
     {
         SendBluetooth(Ble::Command::Source, sourceId, [this, sourceId](auto reply) {
             if (!m_online || !reply) return;
@@ -411,7 +419,7 @@ void AppState::BeginVolumeDrag()
     m_draggingVolume = true;
     ++m_volumeRevision;
     if (m_volumeQueue) m_volumeQueue->Cancel();
-    if (m_bluetooth) CancelBluetoothVolume();
+    if (IsCompanion()) CancelBluetoothVolume();
     m_volumeHoldUntil = std::chrono::steady_clock::time_point::max();
 }
 
@@ -437,7 +445,7 @@ void AppState::HandleVolumeKey(VolumeKeyAction action)
         double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
         auto step = m_volumeAccelerator.Next(direction, action.repeat, now);
         if (!step) return;
-        int current = (!m_bluetooth && m_monitor.muted) ? m_restoreVolume : m_lastKnownVolume;
+        int current = (!IsCompanion() && m_monitor.muted) ? m_restoreVolume : m_lastKnownVolume;
         ApplyVolume(current + direction * *step, std::chrono::milliseconds(350));
     }
     ShowVolumeHud();
@@ -448,7 +456,7 @@ void AppState::ApplyVolume(int target, std::chrono::milliseconds debounce)
     if (m_lastKnownVolume < 0) return;
     int maximum = std::max(1, m_monitor.volumeMax);
     int predicted = std::clamp(target, 0, maximum);
-    if (m_bluetooth)
+    if (IsCompanion())
     {
         if (!m_online) return;
         bool unmute = m_monitor.muted && (predicted > 0 || (debounce.count() && target > m_lastKnownVolume));
@@ -494,7 +502,7 @@ void AppState::EnqueueVolume(int target, std::chrono::milliseconds debounce)
         }, [weak, dispatch](uint64_t generation, std::optional<int> corrected) {
             dispatch([weak, generation, corrected] {
                 auto self = weak.lock();
-                if (!self || self->m_bluetooth || !self->m_volumeQueue->IsCurrent(generation) || self->m_draggingVolume) return;
+                if (!self || self->IsCompanion() || !self->m_volumeQueue->IsCurrent(generation) || self->m_draggingVolume) return;
                 if (corrected)
                 {
                     self->m_lastKnownVolume = *corrected;
@@ -521,7 +529,7 @@ void AppState::SetBacklight(int target)
     m_draggingBacklight = false;
     m_backlightHoldUntil = std::chrono::steady_clock::now() + kBacklightHoldAfterSet;
     int predicted = std::clamp(target, 1, 100);
-    if (m_bluetooth)
+    if (IsCompanion())
     {
         if (!m_online) return;
         auto revision = ++m_bleBacklightRevision;
@@ -564,7 +572,7 @@ void AppState::ToggleMute()
 {
     if (m_lastKnownVolume < 0) return;
     m_volumeAccelerator.Reset();
-    if (m_bluetooth)
+    if (IsCompanion())
     {
         if (!m_online) return;
         CancelBluetoothVolume();
@@ -656,7 +664,7 @@ void AppState::SetParam(std::string const& key, int value)
     HoldParam(key);
     Notify();
 
-    if (m_bluetooth)
+    if (IsCompanion())
     {
         auto line = Ble::SetParamLine(key, effectiveVal);
         if (!line) return;
@@ -698,7 +706,7 @@ void AppState::SetColorGains(int r, int g, int b)
     HoldParam("color_gains");
     Notify();
 
-    if (m_bluetooth)
+    if (IsCompanion())
     {
         if (auto line = Ble::ColorGainsLine(m_monitor.redGain, m_monitor.greenGain, m_monitor.blueGain))
             SendBluetoothRaw(Ble::Command::ColorGains, std::move(*line), {});
@@ -725,7 +733,7 @@ void AppState::SetScreenLight(int mode, int brightness, int colorTemp, int color
     HoldParam("screen_light");
     Notify();
 
-    if (m_bluetooth)
+    if (IsCompanion())
     {
         if (auto line = Ble::LightLine(m_monitor.lightMode, m_monitor.lightBrightness, m_monitor.lightTemp, m_monitor.lightColor))
             SendBluetoothRaw(Ble::Command::Light, std::move(*line), {});
@@ -745,7 +753,7 @@ void AppState::SetScreenLight(int mode, int brightness, int colorTemp, int color
 void AppState::SendRemoteKey(std::string const& keycode)
 {
     if (!m_online) return;
-    if (m_bluetooth)
+    if (IsCompanion())
     {
         if (auto line = Ble::KeyLine(keycode))
             SendBluetoothRaw(Ble::Command::Key, std::move(*line), {});
@@ -764,7 +772,7 @@ void AppState::SendRemoteKey(std::string const& keycode)
 void AppState::ResetPictureMode()
 {
     if (!m_online) return;
-    if (m_bluetooth)
+    if (IsCompanion())
     {
         SendBluetooth(Ble::Command::ResetPic, 0, [this](auto) { RefreshBluetooth(true); });
     }
@@ -838,7 +846,7 @@ void AppState::ApplyPresetPayload(
 
     Log::Line(L"Applying preset: " + Config::Utf8ToWide(presetName) + (isHdr ? L" [HDR]" : L" [SDR]"));
 
-    if (m_bluetooth)
+    if (IsCompanion())
     {
         auto json = GPro::SerializePayloadJson(payload);
         auto line = Ble::PresetLine(json);
@@ -922,9 +930,37 @@ void AppState::StartLanScan()
     }).detach();
 }
 
+void AppState::StartLanDiscovery()
+{
+    if (m_scanningLan) return;
+    m_scanningLan = true;
+    Notify();
+    auto self = shared_from_this();
+    std::thread([self] {
+        auto found = Lan::DiscoverMonitors(1000);
+        std::ostringstream os;
+        os << "[";
+        for (size_t i = 0; i < found.size(); ++i)
+        {
+            if (i > 0) os << ",";
+            os << "{\"ip\":\"" << EscapeSimpleJson(Config::WideToUtf8(found[i].ip))
+               << "\",\"port\":" << found[i].port
+               << ",\"kind\":\"lan\""
+               << ",\"model\":\"" << EscapeSimpleJson(Config::WideToUtf8(found[i].model)) << "\"}";
+        }
+        os << "]";
+        std::string json = os.str();
+        self->Post([self, json] {
+            self->m_scanResultsJson = json;
+            self->m_scanningLan = false;
+            self->Notify();
+        });
+    }).detach();
+}
+
 void AppState::DeployGuardian()
 {
-    if (m_bluetooth || !m_online) return;
+    if (IsCompanion() || !m_online) return;
     ShowActionHud(L"ADB 保活守护", L"正在向显示器部署 ADB Guardian…");
     auto self = shared_from_this();
     std::thread([self] {
@@ -935,7 +971,102 @@ void AppState::DeployGuardian()
     }).detach();
 }
 
-// MARK: Bluetooth Internals
+void AppState::InstallCompanionApp(std::wstring const& adbAddress)
+{
+    if (m_installingCompanion) return;
+    auto normalizedAdb = Config::Normalize(adbAddress);
+    if (!normalizedAdb)
+    {
+        m_installStatus = L"安装失败：请输入有效的显示器 IP 地址";
+        Notify();
+        return;
+    }
+
+    // Save ADB address so Adb::Connect() targets this monitor
+    Config::SetDeviceAddress(normalizedAdb);
+
+    // Generate a strong random token if still using default/empty token
+    std::wstring token = Config::BleToken();
+    if (token.empty() || token == L"GProControlBLE")
+        token = Device::GenerateRandomToken(10);
+
+    m_installingCompanion = true;
+    m_installStatus = L"正在准备通过 ADB 安装伴侣 App…";
+    Notify();
+
+    auto self = shared_from_this();
+    std::thread([self, normalizedAdb = *normalizedAdb, token] {
+        std::wstring error;
+        bool ok = Device::InstallCompanionApp(
+            token,
+            [self](std::wstring const& step) {
+                self->Post([self, step] {
+                    self->m_installStatus = step;
+                    self->Notify();
+                });
+            },
+            error);
+
+        if (ok)
+        {
+            // Give the freshly started companion service a moment to open port 27892
+            std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+        }
+
+        self->Post([self, ok, normalizedAdb, token, error] {
+            self->m_installingCompanion = false;
+            if (ok)
+            {
+                auto colon = normalizedAdb.find(L':');
+                std::wstring host = colon == std::wstring::npos ? normalizedAdb : normalizedAdb.substr(0, colon);
+                Config::SetLanAddress(host + L":27892");
+                Config::SetBleToken(token);
+                if (Config::Mode() == Config::ConnectionMode::Adb)
+                    Config::SetMode(Config::ConnectionMode::Lan);
+                self->m_installStatus = L"安装成功！已自动同步随机 Token：" + token;
+                self->ShowActionHud(L"伴侣 App 安装成功", L"已同步随机 Token 并启动服务");
+                self->DeviceChanged();
+            }
+            else
+            {
+                self->m_installStatus = L"安装失败：" + error;
+                self->ShowActionHud(L"伴侣 App 安装失败", error);
+                self->Notify();
+            }
+        });
+    }).detach();
+}
+
+// MARK: LAN & Bluetooth Companion Internals
+
+void AppState::StartLan()
+{
+    auto addr = Config::LanAddress();
+    if (!addr || addr->empty())
+    {
+        m_configured = false;
+        BluetoothStatus(Ble::Status::Waiting);
+        return;
+    }
+    m_configured = true;
+    if (!m_lanClient)
+    {
+        m_lanClient = std::make_shared<Lan::Client>(m_dispatch);
+        m_lanClient->OnStatus = [this](auto status) { BluetoothStatus(status); };
+        m_lanClient->OnState = [this](auto const& reply) { ApplyBluetoothState(reply); Notify(); };
+    }
+    m_lanClient->Start(*addr, Config::BleToken());
+}
+
+void AppState::StopLan()
+{
+    if (auto lan = std::exchange(m_lanClient, nullptr))
+    {
+        lan->OnStatus = {};
+        lan->OnState = {};
+        lan->Stop();
+    }
+}
 
 void AppState::StartBluetooth()
 {
@@ -953,6 +1084,7 @@ void AppState::StartBluetooth()
 
 void AppState::StopBluetooth()
 {
+    StopLan();
     if (auto ble = std::exchange(m_ble, nullptr))
     {
         m_online = false;
@@ -960,6 +1092,7 @@ void AppState::StopBluetooth()
         ble->Stop();
         ble->OnDeadlineChanged = {};
     }
+    m_online = false;
     m_bleVolumeInFlight = m_bleStateInFlight = m_bleBacklightInFlight = false;
     m_bleMutePending = 0;
     m_confirmedBleVolume.reset();
@@ -969,7 +1102,7 @@ void AppState::StopBluetooth()
 
 void AppState::BluetoothStatus(Ble::Status status)
 {
-    Log::Line(std::wstring(L"BLE: ") + Ble::StatusText(status));
+    Log::Line(std::wstring(m_lan ? L"LAN: " : L"BLE: ") + Ble::StatusText(status));
     m_bleStatus = status;
     m_bleError = Ble::Error::None;
     m_online = status == Ble::Status::Ready;
@@ -992,30 +1125,44 @@ void AppState::BluetoothStatus(Ble::Status status)
 
 void AppState::SendBluetooth(Ble::Command command, int value, Ble::Client::Completion completion)
 {
-    if (!m_ble) return;
-    m_ble->Send(command, value, [this, command, completion = std::move(completion)](auto reply) {
+    auto wrapped = [this, command, completion = std::move(completion)](auto reply) {
         if (!m_online) return;
         m_bleError = reply ? reply->error : Ble::Error::Unfinished;
         m_bleCommand = command;
         if (m_bleError != Ble::Error::None)
-            Log::Line(L"BLE: " + Ble::Detail(m_bleStatus, m_bleError, command));
+            Log::Line(std::wstring(m_lan ? L"LAN: " : L"BLE: ") + Ble::Detail(m_bleStatus, m_bleError, command));
         if (completion) completion(reply);
         Notify();
-    });
+    };
+    if (m_lan)
+    {
+        if (!m_lanClient) return;
+        m_lanClient->Send(command, value, std::move(wrapped));
+        return;
+    }
+    if (!m_ble) return;
+    m_ble->Send(command, value, std::move(wrapped));
 }
 
 void AppState::SendBluetoothRaw(Ble::Command command, std::string line, Ble::Client::Completion completion)
 {
-    if (!m_ble) return;
-    m_ble->SendRaw(command, std::move(line), [this, command, completion = std::move(completion)](auto reply) {
+    auto wrapped = [this, command, completion = std::move(completion)](auto reply) {
         if (!m_online) return;
         m_bleError = reply ? reply->error : Ble::Error::Unfinished;
         m_bleCommand = command;
         if (m_bleError != Ble::Error::None)
-            Log::Line(L"BLE: " + Ble::Detail(m_bleStatus, m_bleError, command));
+            Log::Line(std::wstring(m_lan ? L"LAN: " : L"BLE: ") + Ble::Detail(m_bleStatus, m_bleError, command));
         if (completion) completion(reply);
         Notify();
-    });
+    };
+    if (m_lan)
+    {
+        if (!m_lanClient) return;
+        m_lanClient->SendRaw(command, std::move(line), std::move(wrapped));
+        return;
+    }
+    if (!m_ble) return;
+    m_ble->SendRaw(command, std::move(line), std::move(wrapped));
 }
 
 void AppState::RefreshBluetooth(bool full, Ble::Error retainedError, Ble::Command command)

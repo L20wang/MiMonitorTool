@@ -2,6 +2,7 @@
 
 #include "MonitorTypes.h"
 
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -45,4 +46,9 @@ namespace Device
 
     PresetApplySummary ApplyPresetAdb(std::map<std::string, int> const& payload, GPro::MonitorState const& currentState);
     bool DeployAdbGuardian();
+    std::wstring GenerateRandomToken(size_t length = 10);
+    bool InstallCompanionApp(
+        std::wstring const& token,
+        std::function<void(std::wstring const&)> const& onProgress,
+        std::wstring& outError);
 }

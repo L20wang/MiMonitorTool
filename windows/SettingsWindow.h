@@ -36,7 +36,9 @@ public:
     std::function<void()> OnReloadSettings;
     std::function<bool(bool)> OnCaptureChanged;
     std::function<void()> OnStartLanScan;
+    std::function<void()> OnStartLanDiscovery;
     std::function<void()> OnDeployGuardian;
+    std::function<void(std::string const&)> OnInstallCompanion;
     std::function<void(std::string const&, int)> OnSetParam;
     std::function<void(std::string const&)> OnApplyPreset;
     std::function<void(std::string const&)> OnSavePresetsJson;
@@ -84,8 +86,19 @@ private:
 
     // Connection Tab
     winrt::Microsoft::UI::Xaml::Controls::ComboBox m_mode{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::StackPanel m_lanSection{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::TextBox m_lanAddressField{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::Button m_discoverLanBtn{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::StackPanel m_lanScanResultsPanel{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::StackPanel m_companionTokenSection{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::StackPanel m_adbSection{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::StackPanel m_bleSection{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::Border m_installCard{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::TextBox m_installIpField{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::Button m_installScanBtn{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::Button m_installCompanionBtn{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::TextBlock m_installStatusText{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::StackPanel m_installScanResultsPanel{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::TextBox m_addressField{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::Button m_scanBtn{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::StackPanel m_scanResultsPanel{ nullptr };
@@ -94,6 +107,7 @@ private:
     winrt::Microsoft::UI::Xaml::Controls::TextBlock m_bleDetail{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::InfoBar m_errorInfo{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::Button m_saveConnBtn{ nullptr };
+    std::wstring m_lastInstallStatus;
 
     // Presets Tab
     GPro::PresetStore m_store;
