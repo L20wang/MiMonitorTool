@@ -43,7 +43,15 @@ jobs:
 
       - name: Install Android SDK 34 build-tools
         run: |
-          sdkmanager "platforms;android-34" "build-tools;34.0.0"
+          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          export ANDROID_HOME="$SDK"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          SDKMAN="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$SDKMAN" ]]; then
+            SDKMAN="$(find "$SDK/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1)"
+          fi
+          yes | "$SDKMAN" --licenses >/dev/null 2>&1 || true
+          "$SDKMAN" "platforms;android-34" "build-tools;34.0.0"
 
       - name: Decode persistent signing keystore (non-PR builds only)
         if: github.event_name != 'pull_request' && env.HAS_KEYSTORE == 'true'

@@ -7,6 +7,7 @@
 
 #include <cassert>
 #include <cstdio>
+#include <filesystem>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -151,7 +152,7 @@ static int TestPresetEngine()
     CHECK(store.FindByHotkey(hk)->id == "fps_game");
 
     // JSON round-trip & file persistence
-    std::string tmpPath = "/tmp/gprocontrol_presets_test.json";
+    auto tmpPath = (std::filesystem::temp_directory_path() / "gprocontrol_presets_test.json").string();
     CHECK(store.SaveToFile(tmpPath));
     PresetStore loaded;
     CHECK(loaded.LoadFromFile(tmpPath));
