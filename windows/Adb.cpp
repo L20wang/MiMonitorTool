@@ -261,3 +261,58 @@ std::optional<std::wstring> Adb::TvServiceRunChained(std::vector<std::vector<std
 {
     return Shell(BuildTvServiceCommand(commands), timeoutMs);
 }
+
+std::optional<ProcResult> Adb::ExecOn(std::wstring const& address, std::vector<std::wstring> const& arguments, int timeoutMs)
+{
+    if (address.empty()) return std::nullopt;
+    auto binary = Binary();
+    if (!binary) return std::nullopt;
+
+    std::vector<std::wstring> full;
+    full.reserve(arguments.size() + 2);
+    full.push_back(L"-s");
+    full.push_back(address);
+    full.insert(full.end(), arguments.begin(), arguments.end());
+
+    std::lock_guard<std::mutex> lock(g_ioMutex);
+    return Run(*binary, full, timeoutMs);
+}
+
+bool Adb::ConnectTo(std::wstring const& address)
+{
+    if (address.empty()) return false;
+    auto binary = Binary();
+    if (!binary) return false;
+
+    std::lock_guard<std::mutex> lock(g_ioMutex);
+    Run(*binary, { L"connect", address }, 4000);
+    auto state = Run(*binary, { L"-s", address, L"get-state" }, 4000);
+    return state.output == L"device";
+}
+
+std::optional<std::wstring> Adb::ShellOn(std::wstring const& address, std::wstring const& command, int timeoutMs)
+{
+    auto result = ExecOn(address, { L"shell", command }, timeoutMs);
+    if (!result || result->exitCode != 0) return std::nullopt;
+    return result->output;
+}
+
+bool Adb::PushTo(std::wstring const& address, std::wstring const& localPath, std::wstring const& remotePath)
+{
+    auto result = ExecOn(address, { L"push", localPath, remotePath }, 12000);
+    return result && result->exitCode == 0;
+}
+
+bool Adb::InstallApkOn(std::wstring const& address, std::wstring const& localApkPath)
+{
+    auto result = ExecOn(address, { L"install", L"-r", L"-d", localApkPath }, 30000);
+    return result && result->exitCode == 0;
+}
+
+std::optional<std::wstring> Adb::TvServiceRunChainedOn(
+    std::wstring const& address,
+    std::vector<std::vector<std::wstring>> const& commands,
+    int timeoutMs)
+{
+    return ShellOn(address, BuildTvServiceCommand(commands), timeoutMs);
+}

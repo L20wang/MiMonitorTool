@@ -581,6 +581,7 @@ Device::PresetApplySummary Device::ApplyPresetAdb(
     auto record = [&](bool ok) { if (ok) ++summary.applied; else ++summary.failed; };
 
     // 1. Source
+    bool sourceChanged = false;
     if (auto it = payload.find("source"); it != payload.end() && it->second != working.source)
     {
         bool ok = SwitchSource(it->second);
@@ -588,6 +589,7 @@ Device::PresetApplySummary Device::ApplyPresetAdb(
         if (ok)
         {
             working.source = it->second;
+            sourceChanged = true;
             std::this_thread::sleep_for(std::chrono::milliseconds(800));
         }
     }
@@ -599,16 +601,16 @@ Device::PresetApplySummary Device::ApplyPresetAdb(
     {
         if (GPro::IsDpSource(working.source))
         {
-            if (hasFs && payload.at("freesync") != working.freesync)
+            if (hasFs && (sourceChanged || payload.at("freesync") != working.freesync))
                 record(SetParamAdb("freesync", payload.at("freesync"), working));
-            if (has320 && payload.at("mode_320") != working.mode320)
+            if (has320 && (sourceChanged || payload.at("mode_320") != working.mode320))
                 record(SetParamAdb("mode_320", payload.at("mode_320"), working));
         }
         else
         {
             bool want320 = has320 ? (payload.at("mode_320") == 1) : (working.mode320 == 1);
             bool wantFs = hasFs ? (payload.at("freesync") == 1) : (working.freesync == 1);
-            if (want320 != (working.mode320 == 1) || wantFs != (working.freesync == 1))
+            if (sourceChanged || want320 != (working.mode320 == 1) || wantFs != (working.freesync == 1))
             {
                 bool ok = Mtk::JniSet(L"g_video__freesync_switch", wantFs ? 3 : 0) &&
                           Mtk::JniSet(L"g_fusion_picture__hdmi_edid_version", GPro::HdmiEdidFor(want320, wantFs));
@@ -618,31 +620,79 @@ Device::PresetApplySummary Device::ApplyPresetAdb(
         }
     }
 
+    bool hasFull = working.fullStateLoaded && !sourceChanged;
+    auto currentParam = [&](std::string_view key) -> std::optional<int>
+    {
+        if (sourceChanged) return std::nullopt;
+        if (key == "picture_mode") return working.pictureMode;
+        if (key == "backlight") return working.backlight;
+        if (key == "volume") return working.volume;
+        if (!hasFull) return std::nullopt;
+        if (key == "light_sensor") return working.lightSensor;
+        if (key == "black_level") return working.blackLevel;
+        if (key == "contrast") return working.contrast;
+        if (key == "saturation") return working.saturation;
+        if (key == "hue") return working.hue;
+        if (key == "sharpness") return working.sharpness;
+        if (key == "color_temp") return working.colorTemp;
+        if (key == "local_dimming") return working.localDimming;
+        if (key == "hdr_tone_mapping") return working.hdrToneMapping;
+        if (key == "dynamic_definition") return working.dynamicDefinition;
+        if (key == "memc") return working.memc;
+        if (key == "response_time") return working.responseTime;
+        if (key == "gamut") return working.gamut;
+        if (key == "crosshair") return working.crosshair;
+        if (key == "dynamic_crosshair") return working.dynamicCrosshair;
+        if (key == "sniper_scope") return working.sniperScope;
+        if (key == "sniper_night") return working.sniperNight;
+        if (key == "fps_counter") return working.fpsCounter;
+        if (key == "stopwatch") return working.stopwatch;
+        if (key == "game_timer") return working.gameTimer;
+        if (key == "sound_output") return working.soundOutput;
+        return std::nullopt;
+    };
+
     // 3. Picture mode (resets defaults on firmware — MUST precede picture params!)
+    bool pictureModeChanged = false;
     if (auto it = payload.find("picture_mode"); it != payload.end())
     {
-        bool ok = SetParamAdb("picture_mode", it->second, working);
-        record(ok);
-        if (ok)
+        auto cur = currentParam("picture_mode");
+        if (!cur || *cur != it->second)
         {
-            working.pictureMode = it->second;
-            std::this_thread::sleep_for(std::chrono::milliseconds(150));
+            bool ok = SetParamAdb("picture_mode", it->second, working);
+            record(ok);
+            if (ok)
+            {
+                working.pictureMode = it->second;
+                pictureModeChanged = true;
+                std::this_thread::sleep_for(std::chrono::milliseconds(150));
+            }
         }
     }
 
-    // 4. Picture params
+    // 4. Picture params (when picture_mode changes, firmware resets picture defaults so write all)
     for (char const* key : {
             "light_sensor", "backlight", "black_level", "contrast",
             "saturation", "hue", "sharpness", "color_temp" })
     {
         if (auto it = payload.find(key); it != payload.end())
-            record(SetParamAdb(key, it->second, working));
+        {
+            auto cur = pictureModeChanged ? std::nullopt : currentParam(key);
+            if (!cur || *cur != it->second)
+                record(SetParamAdb(key, it->second, working));
+        }
     }
 
     if (payload.count("color_temp") && payload.at("color_temp") == 3 &&
         payload.count("red_gain") && payload.count("green_gain") && payload.count("blue_gain"))
     {
-        record(Mtk::SetColorGains(payload.at("red_gain"), payload.at("green_gain"), payload.at("blue_gain")));
+        int r = payload.at("red_gain");
+        int g = payload.at("green_gain");
+        int b = payload.at("blue_gain");
+        bool needGains = sourceChanged || pictureModeChanged || !hasFull ||
+                         r != working.redGain || g != working.greenGain || b != working.blueGain;
+        if (needGains)
+            record(Mtk::SetColorGains(r, g, b));
     }
 
     for (char const* key : {
@@ -653,7 +703,9 @@ Device::PresetApplySummary Device::ApplyPresetAdb(
         {
             if (std::string_view(key) == "hdr_tone_mapping" && !GPro::IsHdrPictureMode(working.pictureMode))
                 continue;
-            record(SetParamAdb(key, it->second, working));
+            auto cur = pictureModeChanged ? std::nullopt : currentParam(key);
+            if (!cur || *cur != it->second)
+                record(SetParamAdb(key, it->second, working));
         }
     }
 
@@ -668,7 +720,9 @@ Device::PresetApplySummary Device::ApplyPresetAdb(
                             std::string_view(key) == "sniper_scope" || std::string_view(key) == "sniper_night");
             if (overlay && it->second != 0 && !GPro::IsGamePictureMode(working.pictureMode))
                 continue;
-            record(SetParamAdb(key, it->second, working));
+            auto cur = currentParam(key);
+            if (!cur || *cur != it->second)
+                record(SetParamAdb(key, it->second, working));
         }
     }
 
@@ -679,17 +733,27 @@ Device::PresetApplySummary Device::ApplyPresetAdb(
         int li = payload.count("light_brightness") ? payload.at("light_brightness") : 9;
         int lt = payload.count("light_temp") ? payload.at("light_temp") : 1;
         int lc = payload.count("light_color") ? payload.at("light_color") : 0;
-        record(Mtk::SetScreenLight(lm, li, lt, lc));
+        bool needLight = !hasFull || lm != working.lightMode || li != working.lightBrightness ||
+                         lt != working.lightTemp || lc != working.lightColor;
+        if (needLight)
+            record(Mtk::SetScreenLight(lm, li, lt, lc));
     }
 
     // 7. Audio (sound output -> volume -> mute)
     if (auto it = payload.find("sound_output"); it != payload.end())
-        record(SetParamAdb("sound_output", it->second, working));
+    {
+        auto cur = currentParam("sound_output");
+        if (!cur || *cur != it->second)
+            record(SetParamAdb("sound_output", it->second, working));
+    }
     if (auto it = payload.find("volume"); it != payload.end())
-        record(VolDirect::Set(it->second));
+    {
+        if (sourceChanged || it->second != working.volume)
+            record(VolDirect::Set(it->second));
+    }
     if (auto it = payload.find("muted"); it != payload.end())
     {
-        if ((it->second == 1) != working.muted)
+        if (sourceChanged || (it->second == 1) != working.muted)
             record(SetParamAdb("muted", it->second, working));
     }
     return summary;
@@ -746,6 +810,7 @@ std::wstring Device::GenerateRandomToken(size_t length)
 }
 
 bool Device::InstallCompanionApp(
+    std::wstring const& adbAddress,
     std::wstring const& token,
     std::function<void(std::wstring const&)> const& onProgress,
     std::wstring& outError)
@@ -768,39 +833,52 @@ bool Device::InstallCompanionApp(
     }
 
     report(L"1/5 正在连接显示器 ADB…");
-    if (!Adb::Connect())
+    if (!Adb::ConnectTo(adbAddress))
     {
         outError = L"无法连接显示器 ADB，请确认 IP 正确且显示器已开启网络 ADB 调试";
         return false;
     }
 
     report(L"2/5 正在推送并安装伴侣 App…");
-    if (!Adb::InstallApk(apk))
+    if (!Adb::InstallApkOn(adbAddress, apk))
     {
         outError = L"APK 安装失败（若存在签名冲突，请先在显示器上卸载旧版后重试）";
         return false;
     }
 
     report(L"3/5 正在部署底层控制组件…");
-    Mtk::DeployAllJars();
+    auto deployJarOn = [&](std::wstring const& jarName, std::wstring const& remotePath) {
+        auto local = FindAsset(jarName);
+        if (local.empty()) return false;
+        std::wstring staged = std::wstring(L"/sdcard/") + jarName;
+        if (!Adb::PushTo(adbAddress, local, staged)) return false;
+        return Adb::TvServiceRunChainedOn(adbAddress, {
+            { L"mkdir", L"-p", kCacheDir },
+            { L"cp", staged, remotePath },
+            { L"chmod", L"644", remotePath }
+        }, 5000).has_value();
+    };
+    deployJarOn(L"MtkDirectTool.jar", kMtkJarPath);
+    deployJarOn(L"VolDirectTool.jar", kVolJarPath);
+    deployJarOn(L"ColorfulLedTool.jar", kLedJarPath);
 
     report(L"4/5 正在授予权限与后台保活白名单…");
     constexpr wchar_t kPkg[] = L"com.gprocontrol.ble";
     constexpr wchar_t kAcc[] = L"com.gprocontrol.ble/com.gprocontrol.ble.KeepAliveAccessibilityService";
-    Adb::Shell(std::wstring(L"pm grant ") + kPkg + L" android.permission.BLUETOOTH_ADVERTISE");
-    Adb::Shell(std::wstring(L"pm grant ") + kPkg + L" android.permission.BLUETOOTH_CONNECT");
-    Adb::Shell(std::wstring(L"pm grant ") + kPkg + L" android.permission.BLUETOOTH_SCAN");
-    Adb::Shell(std::wstring(L"pm grant ") + kPkg + L" android.permission.POST_NOTIFICATIONS");
-    Adb::Shell(std::wstring(L"cmd deviceidle whitelist +") + kPkg);
+    Adb::ShellOn(adbAddress, std::wstring(L"pm grant ") + kPkg + L" android.permission.BLUETOOTH_ADVERTISE");
+    Adb::ShellOn(adbAddress, std::wstring(L"pm grant ") + kPkg + L" android.permission.BLUETOOTH_CONNECT");
+    Adb::ShellOn(adbAddress, std::wstring(L"pm grant ") + kPkg + L" android.permission.BLUETOOTH_SCAN");
+    Adb::ShellOn(adbAddress, std::wstring(L"pm grant ") + kPkg + L" android.permission.POST_NOTIFICATIONS");
+    Adb::ShellOn(adbAddress, std::wstring(L"cmd deviceidle whitelist +") + kPkg);
 
-    auto enabled = Adb::Shell(L"settings get secure enabled_accessibility_services").value_or(L"");
+    auto enabled = Adb::ShellOn(adbAddress, L"settings get secure enabled_accessibility_services").value_or(L"");
     if (enabled == L"null") enabled.clear();
     if (enabled.find(kAcc) == std::wstring::npos && enabled.find(L"com.gprocontrol.ble/.KeepAliveAccessibilityService") == std::wstring::npos)
     {
         std::wstring next = enabled.empty() ? std::wstring(kAcc) : (enabled + L":" + kAcc);
-        Adb::Shell(L"settings put secure enabled_accessibility_services '" + next + L"'");
+        Adb::ShellOn(adbAddress, L"settings put secure enabled_accessibility_services '" + next + L"'");
     }
-    Adb::Shell(L"settings put secure accessibility_enabled 1");
+    Adb::ShellOn(adbAddress, L"settings put secure accessibility_enabled 1");
 
     report(L"5/5 正在同步随机配对 Token 并启动服务…");
     std::string tokenUtf8 = Config::WideToUtf8(token);
@@ -812,10 +890,10 @@ bool Device::InstallCompanionApp(
         tokenHex.push_back(kHex[(c >> 4) & 0xF]);
         tokenHex.push_back(kHex[c & 0xF]);
     }
-    Adb::Shell(
+    Adb::ShellOn(adbAddress,
         L"am broadcast -a com.gprocontrol.ble.ACTION_SET_TOKEN "
         L"-n 'com.gprocontrol.ble/.MainActivity$TokenReceiver' "
         L"--es token_hex " + tokenHex + L" --ez lan_enabled true --ez ble_enabled true");
-    Adb::Shell(std::wstring(L"am start -n ") + kPkg + L"/.MainActivity");
+    Adb::ShellOn(adbAddress, std::wstring(L"am start -n ") + kPkg + L"/.MainActivity");
     return true;
 }

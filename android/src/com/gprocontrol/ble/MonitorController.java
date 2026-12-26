@@ -995,15 +995,59 @@ final class MonitorController {
      * 6. Screen Light (4-tuple atomic)
      * 7. Audio (sound_output, volume, muted)
      */
+    private static String stateKeyForPayload(String payloadKey) {
+        switch (payloadKey) {
+            case "picture_mode":       return "pictureMode";
+            case "light_sensor":       return "lightSensor";
+            case "backlight":          return "backlight";
+            case "black_level":        return "blackLevel";
+            case "contrast":           return "contrast";
+            case "saturation":         return "saturation";
+            case "hue":                return "hue";
+            case "sharpness":          return "sharpness";
+            case "color_temp":         return "colorTemp";
+            case "local_dimming":      return "localDimming";
+            case "hdr_tone_mapping":   return "hdrToneMapping";
+            case "dynamic_definition": return "dynamicDefinition";
+            case "memc":               return "memc";
+            case "response_time":      return "responseTime";
+            case "gamut":              return "gamut";
+            case "crosshair":          return "crosshair";
+            case "dynamic_crosshair":  return "dynamicCrosshair";
+            case "sniper_scope":       return "sniperScope";
+            case "sniper_night":       return "sniperNight";
+            case "fps_counter":        return "fpsCounter";
+            case "stopwatch":          return "stopwatch";
+            case "game_timer":         return "gameTimer";
+            case "sound_output":       return "soundOutput";
+            default:                   return null;
+        }
+    }
+
+    private static boolean sameInt(JSONObject cur, String key, int value) {
+        return key != null && cur.has(key) && cur.optInt(key, Integer.MIN_VALUE) == value;
+    }
+
     String applyPreset(JSONObject payload, JSONObject replyBody) throws JSONException {
         int applied = 0;
         JSONArray failed = new JSONArray();
+
+        // Snapshot current hardware state once (~40ms via daemon) so unchanged settings are skipped
+        JSONObject cur = new JSONObject();
+        try {
+            addFullState(cur);
+        } catch (RuntimeException ignored) {}
 
         if (payload.has("source")) {
             int targetSrc = payload.getInt("source");
             if (setting(LAST_SOURCE, -1) != targetSrc) {
                 String err = switchSource(targetSrc);
-                if (err == null) applied++; else failed.put("source:" + err);
+                if (err == null) {
+                    applied++;
+                    cur = new JSONObject();
+                } else {
+                    failed.put("source:" + err);
+                }
             } else {
                 applied++;
             }
@@ -1021,16 +1065,23 @@ final class MonitorController {
             }
         }
 
-        int effectiveMode = setting("picture_mode", 14);
+        int effectiveMode = cur.optInt("pictureMode", setting("picture_mode", 14));
+        boolean pictureModeChanged = false;
         if (payload.has("picture_mode")) {
             int pm = payload.getInt("picture_mode");
-            String err = setParam("picture_mode", pm);
-            if (err == null) {
-                applied++;
+            if (sameInt(cur, "pictureMode", pm)) {
                 effectiveMode = pm;
-                SystemClock.sleep(120);
+                applied++;
             } else {
-                failed.put("picture_mode:" + err);
+                String err = setParam("picture_mode", pm);
+                if (err == null) {
+                    applied++;
+                    effectiveMode = pm;
+                    pictureModeChanged = true;
+                    SystemClock.sleep(120);
+                } else {
+                    failed.put("picture_mode:" + err);
+                }
             }
         }
 
@@ -1040,17 +1091,30 @@ final class MonitorController {
         };
         for (String key : pictureOrder) {
             if (!payload.has(key)) continue;
-            String err = setParam(key, payload.getInt(key));
+            int val = payload.getInt(key);
+            if (!pictureModeChanged && sameInt(cur, stateKeyForPayload(key), val)) {
+                applied++;
+                continue;
+            }
+            String err = setParam(key, val);
             if (err == null) applied++; else failed.put(key + ":" + err);
         }
 
         if (payload.has("color_temp") && payload.getInt("color_temp") == 3
                 && payload.has("red_gain") && payload.has("green_gain") && payload.has("blue_gain")) {
-            String err = setColorGains(
-                    payload.getInt("red_gain"),
-                    payload.getInt("green_gain"),
-                    payload.getInt("blue_gain"));
-            if (err == null) applied++; else failed.put("color_gains:" + err);
+            int r = payload.getInt("red_gain");
+            int g = payload.getInt("green_gain");
+            int b = payload.getInt("blue_gain");
+            if (!pictureModeChanged
+                    && sameInt(cur, "colorTemp", 3)
+                    && sameInt(cur, "redGain", r)
+                    && sameInt(cur, "greenGain", g)
+                    && sameInt(cur, "blueGain", b)) {
+                applied++;
+            } else {
+                String err = setColorGains(r, g, b);
+                if (err == null) applied++; else failed.put("color_gains:" + err);
+            }
         }
 
         String[] advancedOrder = {
@@ -1060,7 +1124,12 @@ final class MonitorController {
         for (String key : advancedOrder) {
             if (!payload.has(key)) continue;
             if ("hdr_tone_mapping".equals(key) && !isHdrMode(effectiveMode)) continue;
-            String err = setParam(key, payload.getInt(key));
+            int val = payload.getInt(key);
+            if (!pictureModeChanged && sameInt(cur, stateKeyForPayload(key), val)) {
+                applied++;
+                continue;
+            }
+            String err = setParam(key, val);
             if (err == null) applied++; else failed.put(key + ":" + err);
         }
 
@@ -1076,6 +1145,10 @@ final class MonitorController {
                     && !isGameMode(effectiveMode)) {
                 continue;
             }
+            if (sameInt(cur, stateKeyForPayload(key), val)) {
+                applied++;
+                continue;
+            }
             String err = setParam(key, val);
             if (err == null) applied++; else failed.put(key + ":" + err);
         }
@@ -1085,21 +1158,43 @@ final class MonitorController {
             int li = payload.optInt("light_brightness", 9);
             int lt = payload.optInt("light_temp", 1);
             int lc = payload.optInt("light_color", 0);
-            String err = setScreenLight(lm, li, lt, lc);
-            if (err == null) applied++; else failed.put("screen_light:" + err);
+            if (sameInt(cur, "lightMode", lm)
+                    && sameInt(cur, "lightBrightness", li)
+                    && sameInt(cur, "lightTemp", lt)
+                    && sameInt(cur, "lightColor", lc)) {
+                applied++;
+            } else {
+                String err = setScreenLight(lm, li, lt, lc);
+                if (err == null) applied++; else failed.put("screen_light:" + err);
+            }
         }
 
         if (payload.has("sound_output")) {
-            String err = setParam("sound_output", payload.getInt("sound_output"));
-            if (err == null) applied++; else failed.put("sound_output:" + err);
+            int val = payload.getInt("sound_output");
+            if (sameInt(cur, "soundOutput", val)) {
+                applied++;
+            } else {
+                String err = setParam("sound_output", val);
+                if (err == null) applied++; else failed.put("sound_output:" + err);
+            }
         }
         if (payload.has("volume")) {
-            String err = setVolume(payload.getInt("volume"));
-            if (err == null) applied++; else failed.put("volume:" + err);
+            int val = payload.getInt("volume");
+            if (sameInt(cur, "volume", val)) {
+                applied++;
+            } else {
+                String err = setVolume(val);
+                if (err == null) applied++; else failed.put("volume:" + err);
+            }
         }
         if (payload.has("muted")) {
-            String err = setMuted(payload.getInt("muted") == 1);
-            if (err == null) applied++; else failed.put("muted:" + err);
+            boolean wantMuted = payload.getInt("muted") == 1;
+            if (cur.has("muted") && cur.optBoolean("muted", !wantMuted) == wantMuted) {
+                applied++;
+            } else {
+                String err = setMuted(wantMuted);
+                if (err == null) applied++; else failed.put("muted:" + err);
+            }
         }
 
         replyBody.put("applied", applied);

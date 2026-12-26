@@ -841,13 +841,19 @@ void AppState::ApplyPresetById(std::string const& id, bool showHud)
             auto actualWinHdr = HdrMonitor::QueryWindowsHdrEnabled(target->deviceName);
             if (!actualWinHdr || *actualWinHdr != desiredHdr)
             {
-                if (HdrMonitor::SetWindowsHdrEnabled(desiredHdr, target->deviceName))
+                auto res = HdrMonitor::SetWindowsHdrEnabled(desiredHdr, target->deviceName);
+                if (res == HdrMonitor::HdrToggleResult::Changed)
                 {
                     toggledSystemHdr = true;
                     m_hdrAutoFollowSuppressUntil = std::chrono::steady_clock::now() + std::chrono::seconds(4);
                     m_lastWindowsHdr = desiredHdr;
                     m_monitor.windowsHdr = desiredHdr;
                     Log::Line(L"Preset toggled Windows HDR on " + target->deviceName + (desiredHdr ? L" -> HDR" : L" -> SDR"));
+                }
+                else if (res == HdrMonitor::HdrToggleResult::AlreadyMatched)
+                {
+                    m_lastWindowsHdr = desiredHdr;
+                    m_monitor.windowsHdr = desiredHdr;
                 }
             }
         }
@@ -1072,6 +1078,7 @@ void AppState::InstallCompanionApp(std::wstring const& adbAddress)
     std::thread([self, normalizedAdb = *normalizedAdb, token] {
         std::wstring error;
         bool ok = Device::InstallCompanionApp(
+            normalizedAdb,
             token,
             [self](std::wstring const& step) {
                 self->Post([self, step] {

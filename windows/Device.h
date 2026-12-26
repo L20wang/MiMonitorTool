@@ -48,6 +48,7 @@ namespace Device
     bool DeployAdbGuardian();
     std::wstring GenerateRandomToken(size_t length = 10);
     bool InstallCompanionApp(
+        std::wstring const& adbAddress,
         std::wstring const& token,
         std::function<void(std::wstring const&)> const& onProgress,
         std::wstring& outError);

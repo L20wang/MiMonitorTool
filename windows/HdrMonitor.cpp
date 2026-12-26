@@ -195,21 +195,21 @@ std::optional<bool> HdrMonitor::QueryWindowsHdrEnabled(std::wstring const& targe
     return anyOutput ? std::optional<bool>(anyHdr) : std::nullopt;
 }
 
-bool HdrMonitor::SetWindowsHdrEnabled(bool enable, std::wstring const& targetDeviceName)
+HdrMonitor::HdrToggleResult HdrMonitor::SetWindowsHdrEnabled(bool enable, std::wstring const& targetDeviceName)
 {
     // Strictly require a resolved target display — never toggle HDR on all connected monitors
     if (targetDeviceName.empty())
-        return false;
+        return HdrToggleResult::Failed;
 
     UINT32 pathCount = 0;
     UINT32 modeCount = 0;
     if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &pathCount, &modeCount) != ERROR_SUCCESS || pathCount == 0)
-        return false;
+        return HdrToggleResult::Failed;
 
     std::vector<DISPLAYCONFIG_PATH_INFO> paths(pathCount);
     std::vector<DISPLAYCONFIG_MODE_INFO> modes(modeCount);
     if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &pathCount, paths.data(), &modeCount, modes.data(), nullptr) != ERROR_SUCCESS)
-        return false;
+        return HdrToggleResult::Failed;
 
     for (UINT32 i = 0; i < pathCount; ++i)
     {
@@ -230,12 +230,12 @@ bool HdrMonitor::SetWindowsHdrEnabled(bool enable, std::wstring const& targetDev
         getInfo.header.adapterId = path.targetInfo.adapterId;
         getInfo.header.id = path.targetInfo.id;
         if (DisplayConfigGetDeviceInfo(&getInfo.header) != ERROR_SUCCESS)
-            return false;
+            return HdrToggleResult::Failed;
         if (!getInfo.advancedColorSupported)
-            return false;
+            return HdrToggleResult::Failed;
 
         if (static_cast<bool>(getInfo.advancedColorEnabled) == enable)
-            return true;
+            return HdrToggleResult::AlreadyMatched;
 
         DISPLAYCONFIG_SET_ADVANCED_COLOR_STATE setState{};
         setState.header.type = DISPLAYCONFIG_DEVICE_INFO_SET_ADVANCED_COLOR_STATE;
@@ -243,7 +243,9 @@ bool HdrMonitor::SetWindowsHdrEnabled(bool enable, std::wstring const& targetDev
         setState.header.adapterId = path.targetInfo.adapterId;
         setState.header.id = path.targetInfo.id;
         setState.enableAdvancedColor = enable ? 1u : 0u;
-        return DisplayConfigSetDeviceInfo(&setState.header) == ERROR_SUCCESS;
+        return DisplayConfigSetDeviceInfo(&setState.header) == ERROR_SUCCESS
+            ? HdrToggleResult::Changed
+            : HdrToggleResult::Failed;
     }
-    return false;
+    return HdrToggleResult::Failed;
 }
