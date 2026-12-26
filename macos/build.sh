@@ -45,6 +45,11 @@ if [[ -f "android/build/GProControlBLE.apk" ]]; then
   cp "android/build/GProControlBLE.apk" "$APP/Contents/Resources/GProControlBLE.apk"
 fi
 
+if [[ -n "${BUNDLED_ADB_PATH:-}" && -f "${BUNDLED_ADB_PATH}" ]]; then
+  cp "${BUNDLED_ADB_PATH}" "$APP/Contents/Resources/adb"
+  chmod +x "$APP/Contents/Resources/adb"
+fi
+
 SIGN_IDENTITY="${CODESIGN_IDENTITY:--}"
 SIGN_ARGS=(--force --deep --sign "$SIGN_IDENTITY")
 if [[ -n "${CODESIGN_KEYCHAIN:-}" ]]; then

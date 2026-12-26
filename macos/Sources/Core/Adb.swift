@@ -23,11 +23,15 @@ final class Adb {
 
     static func binary() -> String? {
         if let cached = cachedBinary, FileManager.default.isExecutableFile(atPath: cached) { return cached }
-        let candidates = [
+        var candidates: [String] = []
+        if let bundled = Bundle.main.resourceURL?.appendingPathComponent("adb").path {
+            candidates.append(bundled)
+        }
+        candidates.append(contentsOf: [
             "/opt/homebrew/bin/adb",
             "/usr/local/bin/adb",
             NSHomeDirectory() + "/Library/Android/sdk/platform-tools/adb",
-        ]
+        ])
         for path in candidates where FileManager.default.isExecutableFile(atPath: path) {
             cachedBinary = path
             return path

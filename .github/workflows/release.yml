@@ -103,6 +103,20 @@ jobs:
           New-Item -ItemType Directory -Path 'windows/build/Release/Assets' -Force | Out-Null
           Copy-Item -LiteralPath $apk.FullName -Destination 'windows/build/Release/Assets/GProControlBLE.apk' -Force
 
+      - name: Bundle official Android ADB into Windows Assets
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'platform-tools-windows.zip'
+          $dir = Join-Path $env:RUNNER_TEMP 'platform-tools-win'
+          Invoke-WebRequest -Uri 'https://dl.google.com/android/repository/platform-tools-latest-windows.zip' -OutFile $zip -UseBasicParsing
+          Expand-Archive -LiteralPath $zip -DestinationPath $dir -Force
+          $pt = Join-Path $dir 'platform-tools'
+          foreach ($f in @('adb.exe', 'AdbWinApi.dll', 'AdbWinUsbApi.dll')) {
+            $src = Join-Path $pt $f
+            if (-not (Test-Path -LiteralPath $src)) { throw "Missing $f in platform-tools" }
+            Copy-Item -LiteralPath $src -Destination (Join-Path 'windows/build/Release/Assets' $f) -Force
+          }
+
       - name: Package portable ZIP and Inno Setup installer
         shell: pwsh
         env:
@@ -210,6 +224,15 @@ jobs:
         run: |
           APK=$(ls android/build/GProControlBLE-*.apk | head -n 1)
           cp "$APK" android/build/GProControlBLE.apk
+
+      - name: Download official Android ADB for macOS bundle
+        run: |
+          ZIP="$RUNNER_TEMP/platform-tools-darwin.zip"
+          DIR="$RUNNER_TEMP/platform-tools-darwin"
+          curl -fsSL "https://dl.google.com/android/repository/platform-tools-latest-darwin.zip" -o "$ZIP"
+          unzip -q -o "$ZIP" "platform-tools/adb" -d "$DIR"
+          chmod +x "$DIR/platform-tools/adb"
+          echo "BUNDLED_ADB_PATH=$DIR/platform-tools/adb" >> "$GITHUB_ENV"
 
       - name: Import persistent macOS signing certificate (if configured)
         if: env.HAS_MACOS_CERT == 'true'
