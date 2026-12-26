@@ -5,8 +5,7 @@
 #>
 
 $ErrorActionPreference = 'Continue'
-[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-$OutputEncoding = [System.Text.Encoding]::UTF8
+$ProgressPreference = 'SilentlyContinue'
 
 function Write-Step([string]$msg) {
     Write-Host ""
@@ -60,7 +59,9 @@ function Get-LocalSubnets {
         $ips = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction Stop | Where-Object {
             $_.IPAddress -notlike '127.*' -and
             $_.IPAddress -notlike '169.254.*' -and
-            $_.InterfaceAlias -notmatch 'vEthernet|WSL|Docker|VMware|VirtualBox|Loopback|Tailscale|ZeroTier'
+            $_.IPAddress -notlike '198.18.*' -and
+            $_.IPAddress -notlike '198.19.*' -and
+            $_.InterfaceAlias -notmatch 'vEthernet|WSL|Docker|VMware|VirtualBox|Loopback|Tailscale|ZeroTier|Clash|Mihomo|Meta|Wintun|WireGuard|TUN|TAP'
         }
         foreach ($ip in $ips) {
             $parts = $ip.IPAddress.Split('.')
