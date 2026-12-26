@@ -254,7 +254,6 @@ jobs:
           ### 说明与校验
 
           ${BADGE_NOTE}
-          - 若未在仓库 Secrets 配置固定 Android 签名证书，CI 会使用临时调试签名；后续更换签名覆盖安装时需先卸载旧版 APK。
 
           \`\`\`text
           ${SHA_BLOCK}
