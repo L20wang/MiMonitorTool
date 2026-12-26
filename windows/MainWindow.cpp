@@ -1249,8 +1249,18 @@ void MainWindow::UpdateLightControls()
     for (auto const& b : m_lightModeButtons) { b.button.IsChecked(b.value == m.lightMode); b.button.IsEnabled(online); }
     for (auto const& b : m_lightTempButtons) { b.button.IsChecked(b.value == m.lightTemp); b.button.IsEnabled(online); }
     for (auto const& b : m_lightColorButtons) { b.button.IsChecked(b.value == m.lightColor); b.button.IsEnabled(online); }
-    for (auto const& b : m_sourceButtons) { b.button.IsChecked(b.value == m.source); b.button.IsEnabled(online); }
-    for (auto const& b : m_soundOutputButtons) { b.button.IsChecked(b.value == m.soundOutput); b.button.IsEnabled(online); }
+    for (auto const& b : m_sourceButtons)
+    {
+        b.button.Visibility((b.value == 30 && !m_state.hasUsbC) ? Visibility::Collapsed : Visibility::Visible);
+        b.button.IsChecked(b.value == m.source);
+        b.button.IsEnabled(online);
+    }
+    for (auto const& b : m_soundOutputButtons)
+    {
+        b.button.Visibility((b.value == 8 && !m_state.hasEarc) ? Visibility::Collapsed : Visibility::Visible);
+        b.button.IsChecked(b.value == m.soundOutput);
+        b.button.IsEnabled(online);
+    }
     m_lightBrightSlider.Value(m.lightBrightness + 1);
     m_lightBrightSlider.IsEnabled(online);
     m_lightBrightValue.Text(std::to_wstring(m.lightBrightness + 1));

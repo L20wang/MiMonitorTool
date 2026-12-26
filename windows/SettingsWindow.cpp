@@ -850,6 +850,33 @@ StackPanel SettingsWindow::BuildSystemTab()
     StackPanel tab;
     tab.Spacing(14);
 
+    m_monitorModelCombo = ComboBox();
+    m_monitorModelCombo.Header(box_value(L"显示器型号（支持自动识别或手动指定）"));
+    m_monitorModelCombo.HorizontalAlignment(HorizontalAlignment::Stretch);
+    m_monitorModelCombo.Items().Append(box_value(L"自动识别（推荐）"));
+    m_monitorModelCombo.Items().Append(box_value(L"Redmi G Pro 27U (2025 款 · 无 Type-C / eARC)"));
+    m_monitorModelCombo.Items().Append(box_value(L"Redmi G Pro 27U (2026 款)"));
+    m_monitorModelCombo.Items().Append(box_value(L"Redmi G Pro 32U (2026 款)"));
+    m_monitorModelCombo.SelectionChanged([this](auto const&, auto const&) {
+        if (m_syncingSystem) return;
+        static constexpr char const* kModelKeys[] = { "auto", "27u_2025", "27u_2026", "32u_2026" };
+        int idx = m_monitorModelCombo.SelectedIndex();
+        if (idx >= 0 && idx < 4)
+        {
+            Config::SetMonitorModelOverride(kModelKeys[idx]);
+            if (OnReloadSettings) OnReloadSettings();
+        }
+    });
+    tab.Children().Append(m_monitorModelCombo);
+
+    m_detectedModelText = TextBlock();
+    m_detectedModelText.Text(L"当前自动识别：检测中...");
+    m_detectedModelText.FontSize(12);
+    m_detectedModelText.Opacity(0.72);
+    m_detectedModelText.TextWrapping(TextWrapping::Wrap);
+    m_detectedModelText.Margin({ 0, -8, 0, 2 });
+    tab.Children().Append(m_detectedModelText);
+
     m_hdrDisplayCombo = ComboBox();
     m_hdrDisplayCombo.Header(box_value(L"HDR 检测目标显示器"));
     m_hdrDisplayCombo.HorizontalAlignment(HorizontalAlignment::Stretch);
@@ -1000,6 +1027,12 @@ void SettingsWindow::ApplyState(
     std::string const& scanResultsJson)
 {
     m_lastSnapshot = state;
+    if (m_detectedModelText)
+    {
+        std::wstring detail(state.detectedModelDetail);
+        if (detail.empty()) detail = L"检测中...";
+        m_detectedModelText.Text(hstring(L"当前自动识别：" + detail));
+    }
     if (m_bleDetail)
     {
         if (state.lan)
@@ -1414,6 +1447,19 @@ void SettingsWindow::RefreshDisplaysList()
 void SettingsWindow::SyncSystemSwitches()
 {
     m_syncingSystem = true;
+    if (m_monitorModelCombo)
+    {
+        auto model = GPro::ParseMonitorModel(Config::MonitorModelOverride());
+        int idx = 0;
+        if (model == GPro::MonitorModel::RedmiGPro27U_2025) idx = 1;
+        else if (model == GPro::MonitorModel::RedmiGPro27U_2026) idx = 2;
+        else if (model == GPro::MonitorModel::RedmiGPro32U_2026) idx = 3;
+        m_monitorModelCombo.SelectedIndex(idx);
+    }
+    if (m_detectedModelText && m_lastSnapshot.detectedModelDetail[0] != L'\0')
+    {
+        m_detectedModelText.Text(hstring(L"当前自动识别：" + std::wstring(m_lastSnapshot.detectedModelDetail)));
+    }
     m_hdrAutoPresetSwitch.IsOn(Config::HdrAutoFollowPreset());
     m_hdrLdMemSwitch.IsOn(Config::HdrLocalDimmingMemoryEnabled());
     m_crosshairLinkSwitch.IsOn(Config::CrosshairGameModeOnly());

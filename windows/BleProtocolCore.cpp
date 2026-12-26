@@ -313,6 +313,10 @@ std::optional<Ble::Response> Ble::Decode(std::string_view json)
 
     reply.soundOutput = ParseJsonInt(json, "soundOutput", 0, 16);
     reply.appliedCount = ParseJsonInt(json, "applied", 0, 100);
+    reply.productModel = ParseJsonString(json, "productModel");
+    reply.deviceCode = ParseJsonString(json, "deviceCode");
+    reply.marketName = ParseJsonString(json, "marketName");
+    reply.modelId = ParseJsonString(json, "modelId");
     return reply;
 }
 

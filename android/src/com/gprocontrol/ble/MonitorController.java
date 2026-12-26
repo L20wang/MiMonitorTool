@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.media.AudioManager;
+import android.os.Build;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.Log;
@@ -1229,6 +1230,60 @@ final class MonitorController {
         int pOff = setting("power_picture_off", 1);
         body.put("screenOff", pOff == 0);
         body.put("isHdr", isHdrMode(scenario >= 0 ? scenario : pm));
+        addDeviceIdentity(body);
+    }
+
+    private static String getSystemProp(String key) {
+        try {
+            Class<?> sp = Class.forName("android.os.SystemProperties");
+            Object v = sp.getMethod("get", String.class, String.class).invoke(null, key, "");
+            return v != null ? v.toString().trim() : "";
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+
+    private String readMarketName() {
+        String name = getSystemProp("ro.product.marketname");
+        if (name.isEmpty()) name = getSystemProp("ro.product.odm.marketname");
+        if (name.isEmpty()) {
+            try {
+                String dn = Settings.Global.getString(context.getContentResolver(), Settings.Global.DEVICE_NAME);
+                if (dn != null) name = dn.trim();
+            } catch (RuntimeException ignored) {}
+        }
+        return name;
+    }
+
+    private String detectModelId(String productModel, String deviceCode, String marketName) {
+        String pm = productModel == null ? "" : productModel.toLowerCase(java.util.Locale.ROOT);
+        String dc = deviceCode == null ? "" : deviceCode.toLowerCase(java.util.Locale.ROOT);
+        String mn = marketName == null ? "" : marketName.toLowerCase(java.util.Locale.ROOT);
+
+        if ("mitv-mffu1".equals(pm) || "beekeeper".equals(dc) || mn.contains("p27uda")) {
+            return "27u_2025";
+        }
+        if (mn.contains("p27uea")) {
+            return "27u_2026";
+        }
+        if (mn.contains("p32uea") || mn.contains("32u")) {
+            return "32u_2026";
+        }
+        if (mn.contains("27u")) {
+            return mn.contains("2025") ? "27u_2025" : "27u_2026";
+        }
+        return "";
+    }
+
+    private void addDeviceIdentity(JSONObject body) throws JSONException {
+        String pm = Build.MODEL != null ? Build.MODEL.trim() : "";
+        String dc = Build.DEVICE != null ? Build.DEVICE.trim() : "";
+        String mn = readMarketName();
+        String mid = detectModelId(pm, dc, mn);
+        if (!pm.isEmpty()) body.put("productModel", pm);
+        if (!dc.isEmpty()) body.put("deviceCode", dc);
+        if (!mn.isEmpty()) body.put("marketName", mn);
+        if (!mid.isEmpty()) body.put("modelId", mid);
     }
 
     void addFullState(JSONObject body) throws JSONException {

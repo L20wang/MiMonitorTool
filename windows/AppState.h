@@ -114,6 +114,7 @@ private:
     void EnqueueVolume(int target, std::chrono::milliseconds debounce);
     void ApplyPresetPayload(std::map<std::string, int> const& payload, std::string const& presetName, bool isHdr, bool showHud);
     void HandlePictureModeCrosshairLinkage(int previousMode, int newMode);
+    bool UpdateResolvedModel();
 
     Dispatch m_dispatch;
     std::vector<std::function<void()>> m_handlers;
@@ -142,6 +143,16 @@ private:
     std::wstring m_hudTitle;
     std::wstring m_hudSubtitle;
     std::wstring m_monitorName{ L"小米显示器" };
+    std::wstring m_detectedModelDetail{ L"自动识别中..." };
+    GPro::MonitorModel m_detectedModel{ GPro::MonitorModel::Auto };
+    GPro::MonitorModel m_effectiveModel{ GPro::MonitorModel::Auto };
+    GPro::MonitorCapabilities m_capabilities{};
+    std::string m_androidModelId;
+    std::string m_androidProductModel;
+    std::string m_androidDeviceCode;
+    std::string m_androidMarketName;
+    std::string m_edidProductCode;
+    std::string m_edidFriendlyName;
     bool m_hudIsVolume{ true };
 
     std::optional<bool> m_lastWindowsHdr;

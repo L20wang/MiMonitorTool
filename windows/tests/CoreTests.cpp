@@ -274,12 +274,44 @@ static int TestVolumeAndPlacement()
     return 0;
 }
 
+static int TestMonitorModelDetection()
+{
+    CHECK(DetectMonitorModel("", "MiTV-MFFU1", "beekeeper", "", "", "") == MonitorModel::RedmiGPro27U_2025);
+    CHECK(DetectMonitorModel("", "", "", "", "XMI27B3", "Redmi G Pro 27U") == MonitorModel::RedmiGPro27U_2025);
+    CHECK(DetectMonitorModel("", "", "", "", "XMI3009", "Redmi G Pro 27U") == MonitorModel::RedmiGPro27U_2026);
+    CHECK(DetectMonitorModel("", "", "", "REDMI显示器G Pro 32U", "", "") == MonitorModel::RedmiGPro32U_2026);
+    CHECK(DetectMonitorModel("", "", "", "", "XMI3200", "Redmi G Pro 32U") == MonitorModel::RedmiGPro32U_2026);
+    CHECK(DetectMonitorModel("27u_2025", "", "", "", "XMI3009", "Redmi G Pro 32U") == MonitorModel::RedmiGPro27U_2025);
+    CHECK(DetectMonitorModel("", "", "", "", "", "") == MonitorModel::Auto);
+
+    auto cap25 = CapabilitiesFor(MonitorModel::RedmiGPro27U_2025);
+    CHECK(!cap25.hasUsbC && !cap25.hasEarc);
+    auto cap26 = CapabilitiesFor(MonitorModel::RedmiGPro27U_2026);
+    CHECK(cap26.hasUsbC && cap26.hasEarc);
+    auto cap32 = CapabilitiesFor(MonitorModel::RedmiGPro32U_2026);
+    CHECK(cap32.hasUsbC && cap32.hasEarc);
+
+    CHECK(ParseMonitorModel(MonitorModelKey(MonitorModel::RedmiGPro27U_2025)) == MonitorModel::RedmiGPro27U_2025);
+    CHECK(ParseMonitorModel(MonitorModelKey(MonitorModel::RedmiGPro27U_2026)) == MonitorModel::RedmiGPro27U_2026);
+    CHECK(ParseMonitorModel(MonitorModelKey(MonitorModel::RedmiGPro32U_2026)) == MonitorModel::RedmiGPro32U_2026);
+
+    auto decoded = Ble::Decode(
+        "{\"ok\":true,\"cmd\":\"STATE\",\"productModel\":\"MiTV-MFFU1\",\"deviceCode\":\"beekeeper\","
+        "\"marketName\":\"REDMI G Pro 27U\",\"modelId\":\"27u_2025\"}");
+    CHECK(decoded.has_value());
+    CHECK(decoded->productModel && *decoded->productModel == "MiTV-MFFU1");
+    CHECK(decoded->deviceCode && *decoded->deviceCode == "beekeeper");
+    CHECK(decoded->modelId && *decoded->modelId == "27u_2025");
+    return 0;
+}
+
 int main()
 {
     if (TestMonitorMappings() != 0) return 1;
     if (TestPresetEngine() != 0) return 1;
     if (TestBleProtocol() != 0) return 1;
     if (TestVolumeAndPlacement() != 0) return 1;
+    if (TestMonitorModelDetection() != 0) return 1;
     std::cout << "ALL CORE TESTS PASSED (" << g_passed << " assertions)\n";
     return 0;
 }

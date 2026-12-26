@@ -211,6 +211,20 @@ bool Config::SetHdrTargetDisplayId(std::wstring const& deviceId)
     return WriteString(L"HdrTargetDisplayId", deviceId);
 }
 
+std::string Config::MonitorModelOverride()
+{
+    auto raw = ReadString(L"MonitorModelOverride");
+    if (!raw || raw->empty()) return "auto";
+    return WideToUtf8(*raw);
+}
+
+bool Config::SetMonitorModelOverride(std::string const& modelKey)
+{
+    if (modelKey.empty() || modelKey == "auto")
+        return WriteString(L"MonitorModelOverride", std::nullopt);
+    return WriteString(L"MonitorModelOverride", Utf8ToWide(modelKey));
+}
+
 std::optional<std::wstring> Config::Normalize(std::wstring const& raw)
 {
     auto address = Util::Trim(raw);

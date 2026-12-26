@@ -90,6 +90,11 @@ namespace TrayProtocol
         wchar_t hudSubtitle[128]{};
         wchar_t installStatus[128]{};
         wchar_t monitorName[64]{};
+        wchar_t detectedModelDetail[128]{};
+        GPro::MonitorModel effectiveModel{ GPro::MonitorModel::Auto };
+        GPro::MonitorModel detectedModel{ GPro::MonitorModel::Auto };
+        bool hasUsbC{ true };
+        bool hasEarc{ true };
         bool hudIsVolume{ true };
     };
 }

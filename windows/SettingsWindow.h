@@ -199,6 +199,8 @@ private:
 
     // System Tab
     std::vector<HdrMonitor::DisplayInfo> m_displays;
+    winrt::Microsoft::UI::Xaml::Controls::ComboBox m_monitorModelCombo{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::TextBlock m_detectedModelText{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ComboBox m_hdrDisplayCombo{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_hdrAutoPresetSwitch{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_hdrLdMemSwitch{ nullptr };

@@ -47,6 +47,9 @@ namespace Config
     std::wstring HdrTargetDisplayId();
     bool SetHdrTargetDisplayId(std::wstring const& deviceId);
 
+    std::string MonitorModelOverride();
+    bool SetMonitorModelOverride(std::string const& modelKey);
+
     // Paths under %LOCALAPPDATA%\GProControl
     std::wstring AppDataDirectory();
     std::string PresetsFilePathUtf8();

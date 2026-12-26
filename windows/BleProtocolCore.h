@@ -55,6 +55,7 @@ namespace Ble
         std::optional<int> lightMode, lightBrightness, lightTemp, lightColor;
         std::optional<int> soundOutput;
         std::optional<int> appliedCount;
+        std::optional<std::string> productModel, deviceCode, marketName, modelId;
     };
 
     std::optional<Response> Decode(std::string_view json);

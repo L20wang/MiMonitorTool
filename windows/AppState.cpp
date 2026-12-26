@@ -62,6 +62,11 @@ TrayProtocol::Snapshot AppState::Snapshot() const
     wcsncpy_s(snap.hudSubtitle, m_hudSubtitle.c_str(), _TRUNCATE);
     wcsncpy_s(snap.installStatus, m_installStatus.c_str(), _TRUNCATE);
     wcsncpy_s(snap.monitorName, m_monitorName.c_str(), _TRUNCATE);
+    wcsncpy_s(snap.detectedModelDetail, m_detectedModelDetail.c_str(), _TRUNCATE);
+    snap.effectiveModel = m_effectiveModel;
+    snap.detectedModel = m_detectedModel;
+    snap.hasUsbC = m_capabilities.hasUsbC;
+    snap.hasEarc = m_capabilities.hasEarc;
     snap.hudIsVolume = m_hudIsVolume;
     return snap;
 }
@@ -118,8 +123,70 @@ void AppState::CancelDrags()
     m_draggingVolume = m_draggingBacklight = false;
 }
 
+bool AppState::UpdateResolvedModel()
+{
+    auto detected = GPro::DetectMonitorModel(
+        m_androidModelId,
+        m_androidProductModel,
+        m_androidDeviceCode,
+        m_androidMarketName,
+        m_edidProductCode,
+        m_edidFriendlyName);
+    auto overrideModel = GPro::ParseMonitorModel(Config::MonitorModelOverride());
+    auto effective = (overrideModel != GPro::MonitorModel::Auto) ? overrideModel : detected;
+    auto caps = GPro::CapabilitiesFor(effective);
+
+    std::wstring displayName = L"小米显示器";
+    if (overrideModel != GPro::MonitorModel::Auto)
+    {
+        displayName = GPro::MonitorModelDisplayNameW(overrideModel);
+    }
+    else if (detected != GPro::MonitorModel::Auto)
+    {
+        displayName = GPro::MonitorModelDisplayNameW(detected);
+    }
+    else if (!m_edidFriendlyName.empty())
+    {
+        displayName = Config::Utf8ToWide(m_edidFriendlyName);
+    }
+    else if (!m_edidProductCode.empty())
+    {
+        displayName = Config::Utf8ToWide(m_edidProductCode);
+    }
+
+    std::wstring detail;
+    if (detected != GPro::MonitorModel::Auto)
+        detail = GPro::MonitorModelDisplayNameW(detected);
+    else
+        detail = L"未识别到已知机型（默认全功能）";
+
+    std::wstring tags;
+    if (!m_edidProductCode.empty())
+        tags += L"EDID: " + Config::Utf8ToWide(m_edidProductCode);
+    if (!m_androidProductModel.empty())
+    {
+        if (!tags.empty()) tags += L" · ";
+        tags += L"设备: " + Config::Utf8ToWide(m_androidProductModel);
+    }
+    if (!tags.empty()) detail += L"（" + tags + L"）";
+
+    bool changed = (m_detectedModel != detected) ||
+                   (m_effectiveModel != effective) ||
+                   (m_capabilities.hasUsbC != caps.hasUsbC) ||
+                   (m_capabilities.hasEarc != caps.hasEarc) ||
+                   (m_monitorName != displayName) ||
+                   (m_detectedModelDetail != detail);
+    m_detectedModel = detected;
+    m_effectiveModel = effective;
+    m_capabilities = caps;
+    m_monitorName = std::move(displayName);
+    m_detectedModelDetail = std::move(detail);
+    return changed;
+}
+
 void AppState::ReloadSettings()
 {
+    UpdateResolvedModel();
     PollWindowsHdr();
     Notify();
 }
@@ -129,21 +196,16 @@ void AppState::PollWindowsHdr()
     auto displays = HdrMonitor::EnumerateDisplays();
     auto target = HdrMonitor::ResolveTargetDisplay(displays, Config::HdrTargetDisplayId());
 
-    std::wstring detectedName = L"小米显示器";
-    if (target)
-    {
-        if (!target->friendlyName.empty()) detectedName = target->friendlyName;
-        else if (!target->productCode.empty()) detectedName = target->productCode;
-    }
-    bool nameChanged = (m_monitorName != detectedName);
-    if (nameChanged) m_monitorName = std::move(detectedName);
+    m_edidProductCode = target ? Config::WideToUtf8(target->productCode) : std::string{};
+    m_edidFriendlyName = target ? Config::WideToUtf8(target->friendlyName) : std::string{};
+    bool modelChanged = UpdateResolvedModel();
 
     auto hdr = HdrMonitor::QueryWindowsHdrEnabled(target ? target->deviceName : L"");
     if (!target || !hdr)
     {
         // Monitor turned off or disconnected: reset baseline so power-on is not treated as an HDR toggle
         m_lastWindowsHdr.reset();
-        if (nameChanged) Notify();
+        if (modelChanged) Notify();
         return;
     }
 
@@ -1266,6 +1328,11 @@ void AppState::ApplyBluetoothState(Ble::Response const& response)
     GPro::MonitorState prev = m_monitor;
 
     Ble::ApplyResponseToState(response, m_monitor);
+    if (response.productModel && !response.productModel->empty()) m_androidProductModel = *response.productModel;
+    if (response.deviceCode && !response.deviceCode->empty()) m_androidDeviceCode = *response.deviceCode;
+    if (response.marketName && !response.marketName->empty()) m_androidMarketName = *response.marketName;
+    if (response.modelId && !response.modelId->empty()) m_androidModelId = *response.modelId;
+    UpdateResolvedModel();
     m_monitor.windowsHdr = prev.windowsHdr;
     RestoreHeldParams(prev, now);
 

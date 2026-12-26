@@ -303,4 +303,117 @@ namespace GPro
             return windowsHdr || monitorHdr || IsHdrPictureMode(pictureScenario >= 0 ? pictureScenario : pictureMode);
         }
     };
+
+    enum class MonitorModel : uint8_t
+    {
+        Auto = 0,
+        RedmiGPro27U_2025 = 1,
+        RedmiGPro27U_2026 = 2,
+        RedmiGPro32U_2026 = 3,
+    };
+
+    struct MonitorCapabilities
+    {
+        bool hasUsbC{ true };
+        bool hasEarc{ true };
+    };
+
+    inline MonitorCapabilities CapabilitiesFor(MonitorModel model)
+    {
+        switch (model)
+        {
+        case MonitorModel::RedmiGPro27U_2025:
+            return { false, false }; // 2025 27U has DP + 2xHDMI (no USB-C 90W, no HDMI eARC)
+        case MonitorModel::RedmiGPro27U_2026:
+        case MonitorModel::RedmiGPro32U_2026:
+        case MonitorModel::Auto:
+        default:
+            return { true, true };
+        }
+    }
+
+    inline char const* MonitorModelKey(MonitorModel model)
+    {
+        switch (model)
+        {
+        case MonitorModel::RedmiGPro27U_2025: return "27u_2025";
+        case MonitorModel::RedmiGPro27U_2026: return "27u_2026";
+        case MonitorModel::RedmiGPro32U_2026: return "32u_2026";
+        case MonitorModel::Auto:
+        default: return "auto";
+        }
+    }
+
+    inline MonitorModel ParseMonitorModel(std::string_view key)
+    {
+        if (key == "27u_2025") return MonitorModel::RedmiGPro27U_2025;
+        if (key == "27u_2026") return MonitorModel::RedmiGPro27U_2026;
+        if (key == "32u_2026") return MonitorModel::RedmiGPro32U_2026;
+        return MonitorModel::Auto;
+    }
+
+    inline wchar_t const* MonitorModelDisplayNameW(MonitorModel model)
+    {
+        switch (model)
+        {
+        case MonitorModel::RedmiGPro27U_2025: return L"Redmi G Pro 27U (2025)";
+        case MonitorModel::RedmiGPro27U_2026: return L"Redmi G Pro 27U (2026)";
+        case MonitorModel::RedmiGPro32U_2026: return L"Redmi G Pro 32U (2026)";
+        case MonitorModel::Auto:
+        default: return L"自动识别";
+        }
+    }
+
+    inline std::string ToLowerAscii(std::string_view s)
+    {
+        std::string out;
+        out.reserve(s.size());
+        for (char c : s)
+            out.push_back((c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c);
+        return out;
+    }
+
+    // Multi-signal monitor model detection combining Android companion properties and host EDID.
+    inline MonitorModel DetectMonitorModel(
+        std::string_view reportedModelId,
+        std::string_view androidProductModel,
+        std::string_view androidDeviceCode,
+        std::string_view androidMarketName,
+        std::string_view edidProductCode,
+        std::string_view edidFriendlyName)
+    {
+        if (auto explicitId = ParseMonitorModel(reportedModelId); explicitId != MonitorModel::Auto)
+            return explicitId;
+
+        auto pm = ToLowerAscii(androidProductModel);
+        auto dc = ToLowerAscii(androidDeviceCode);
+        auto mn = ToLowerAscii(androidMarketName);
+        auto ep = ToLowerAscii(edidProductCode);
+        auto ef = ToLowerAscii(edidFriendlyName);
+
+        // 1. Exact hardware IDs (highest confidence)
+        // Redmi G Pro 27U 2025: EDID XMI27B3, Android MiTV-MFFU1 / beekeeper, P27UDA
+        if (ep == "xmi27b3" || pm == "mitv-mffu1" || dc == "beekeeper" ||
+            mn.find("p27uda") != std::string::npos || ef.find("p27uda") != std::string::npos)
+            return MonitorModel::RedmiGPro27U_2025;
+
+        // Redmi G Pro 27U 2026: EDID XMI3009, P27UEA
+        if (ep == "xmi3009" || mn.find("p27uea") != std::string::npos || ef.find("p27uea") != std::string::npos)
+            return MonitorModel::RedmiGPro27U_2026;
+
+        // Redmi G Pro 32U 2026: P32UEA or any 32U name (32U only exists in 2026 lineup)
+        if (mn.find("p32uea") != std::string::npos || ef.find("p32uea") != std::string::npos ||
+            mn.find("32u") != std::string::npos || ef.find("32u") != std::string::npos)
+            return MonitorModel::RedmiGPro32U_2026;
+
+        // 2. Friendly name / market name fallbacks for 27U
+        if (mn.find("27u") != std::string::npos || ef.find("27u") != std::string::npos)
+        {
+            if (mn.find("2025") != std::string::npos || ef.find("2025") != std::string::npos)
+                return MonitorModel::RedmiGPro27U_2025;
+            return MonitorModel::RedmiGPro27U_2026;
+        }
+
+        return MonitorModel::Auto;
+    }
 }
