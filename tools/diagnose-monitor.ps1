@@ -6,6 +6,10 @@
 
 $ErrorActionPreference = 'Continue'
 $ProgressPreference = 'SilentlyContinue'
+cmd /c "chcp 65001 >nul" 2>$null
+[Console]::InputEncoding = [System.Text.Encoding]::UTF8
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$OutputEncoding = [System.Text.Encoding]::UTF8
 
 function Write-Step([string]$msg) {
     Write-Host ""
@@ -185,20 +189,29 @@ if ($target -notmatch ':\d+$') { $target = "$target`:5555" }
 
 Write-Step "正在连接显示器：$target ..."
 & $adb connect $target | Out-Host
-$state = (& $adb -s $target get-state 2>&1) -join ' '
-if ($state -notmatch 'device') {
-    Write-Host "当前连接状态：$state" -ForegroundColor Yellow
-    Write-Host "如果显示器屏幕弹出了【允许 USB/网络调试】授权框，请用遥控器勾选【始终允许】并点确认。" -ForegroundColor Yellow
-    Read-Host "授权完成后按回车重试连接"
-    & $adb connect $target | Out-Host
-    $state = (& $adb -s $target get-state 2>&1) -join ' '
-    if ($state -notmatch 'device') {
-        Write-Host "仍无法连接（$state），请确认 IP 与网络 ADB 调试开关。" -ForegroundColor Red
-        Read-Host "按回车退出"
+
+while ($true) {
+    $state = ((& $adb -s $target get-state 2>&1) -join ' ').Trim()
+    if ($state -eq 'device') {
+        $probe = ((& $adb -s $target shell "echo GPRO_OK" 2>&1) -join ' ').Trim()
+        if ($probe -match 'GPRO_OK') {
+            break
+        }
+    }
+    Write-Host ""
+    Write-Host "【需要显示器端确认 ADB 调试授权】" -ForegroundColor Yellow
+    Write-Host "  当前状态：$state" -ForegroundColor Yellow
+    Write-Host "  1. 请看显示器屏幕，如弹出【允许 USB/网络调试】授权框，请用遥控器勾选【始终允许】并点击【确定】。" -ForegroundColor Yellow
+    Write-Host "  2. 如未弹窗，请确认显示器已开启【网络 ADB 调试】且与电脑在同一局域网。" -ForegroundColor Yellow
+    $ans = (Read-Host "确认已授权后请按回车重试（输入 q 退出）").Trim()
+    if ($ans -eq 'q' -or $ans -eq 'Q') {
         exit 1
     }
+    & $adb connect $target | Out-Host
 }
-Write-Host "已成功连接显示器：$target" -ForegroundColor Green
+
+Write-Host "已成功连接并完成 ADB 调试授权：$target" -ForegroundColor Green
+Read-Host "确认已连上目标显示器后，按回车开始只读诊断采集"
 
 $report = New-Object System.Text.StringBuilder
 function Add-Section([string]$title, [string]$body) {
