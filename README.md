@@ -2,9 +2,9 @@
 
 专为 **Redmi G Pro 智能显示器系列**（32U / 27U）打造的原生桌面控制台：**Windows 11 托盘面板 + macOS 菜单栏应用 + 显示器端伴侣 App**。不用摸显示器背后的摇杆或找遥控器，直接在电脑上调节亮度、音量、信号源、分区控光、320Hz / FreeSync、游戏准星、底部屏幕灯，并支持 **一键切换画质预设组 + 系统 HDR 联动**。
 
-<p align="center">
-  <img src="docs/images/windows-main.png" alt="GProControl Windows 主界面" width="380" />
-</p>
+| 快捷与预设 | 画面调节 | 游戏辅助 | 灯效与遥控 |
+| :---: | :---: | :---: | :---: |
+| <img src="docs/images/windows-main.png" alt="快捷页" width="210" /> | <img src="docs/images/windows-picture.png" alt="画面页" width="210" /> | <img src="docs/images/windows-game.png" alt="游戏页" width="210" /> | <img src="docs/images/windows-light-remote.png" alt="灯效与遥控页" width="210" /> |
 
 ---
 
