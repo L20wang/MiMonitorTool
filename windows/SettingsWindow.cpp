@@ -312,7 +312,7 @@ StackPanel SettingsWindow::BuildConnectionTab()
     installBox.Children().Append(installTitle);
 
     TextBlock installDesc;
-    installDesc.Text(L"在显示器开启「网络 ADB 调试」后，填入显示器 IP 并点击一键安装，将自动推送安装伴侣 App、授权权限、生成随机安全 Token 并同步到本机。");
+    installDesc.Text(L"在显示器「设置 → 关于 → 连续点击产品型号」开启开发者模式并打开「网络 ADB 调试」后，填入显示器 IP 点击一键安装，将自动推送安装伴侣 App、授权权限、生成随机安全 Token 并同步到本机。");
     installDesc.FontSize(12);
     installDesc.TextWrapping(TextWrapping::Wrap);
     installDesc.Foreground(secondaryBrush);
