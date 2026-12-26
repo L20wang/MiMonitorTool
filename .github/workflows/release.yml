@@ -211,23 +211,72 @@ jobs:
           APK=$(ls android/build/GProControlBLE-*.apk | head -n 1)
           cp "$APK" android/build/GProControlBLE.apk
 
+      - name: Import persistent macOS signing certificate (if configured)
+        if: env.HAS_MACOS_CERT == 'true'
+        env:
+          HAS_MACOS_CERT: ${{ secrets.MACOS_CERTIFICATE_BASE64 != '' }}
+          MACOS_CERTIFICATE_BASE64: ${{ secrets.MACOS_CERTIFICATE_BASE64 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        run: |
+          umask 077
+          CERT_PATH="$RUNNER_TEMP/macos_cert.p12"
+          KEYCHAIN_PATH="$RUNNER_TEMP/gpro_signing.keychain-db"
+          KEYCHAIN_PASS="$(openssl rand -hex 16)"
+
+          printf '%s' "$MACOS_CERTIFICATE_BASE64" | base64 --decode > "$CERT_PATH"
+          security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security list-keychains -d user -s "$KEYCHAIN_PATH" $(security list-keychains -d user | tr -d '"')
+          security import "$CERT_PATH" -P "$MACOS_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+
+          IDENTITY="$(security find-identity -p codesigning "$KEYCHAIN_PATH" | awk '/1\)/ {print $2; exit}')"
+          if [[ -z "$IDENTITY" ]]; then
+            echo "::error::No code-signing identity found inside MACOS_CERTIFICATE_BASE64."
+            exit 1
+          fi
+          echo "CODESIGN_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+          echo "CODESIGN_KEYCHAIN=$KEYCHAIN_PATH" >> "$GITHUB_ENV"
+
       - name: Build GProControl.app (macOS arm64)
         env:
           RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
         run: ./macos/build.sh
 
-      - name: Package macOS ZIP
+      - name: Clean temporary macOS signing keychain
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/macos_cert.p12"
+          if [[ -f "$RUNNER_TEMP/gpro_signing.keychain-db" ]]; then
+            security delete-keychain "$RUNNER_TEMP/gpro_signing.keychain-db" || true
+          fi
+
+      - name: Package macOS DMG and ZIP
         env:
           RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           mkdir -p macos/dist
           ditto -c -k --sequesterRsrc --keepParent macos/build/GProControl.app "macos/dist/GProControl-${RELEASE_VERSION}-macOS-arm64.zip"
 
-      - name: Upload macOS release binary
+          DMG_STAGE="$RUNNER_TEMP/dmg-stage"
+          rm -rf "$DMG_STAGE"
+          mkdir -p "$DMG_STAGE"
+          cp -R macos/build/GProControl.app "$DMG_STAGE/GProControl.app"
+          ln -s /Applications "$DMG_STAGE/Applications"
+          hdiutil create -volname "GProControl ${RELEASE_VERSION}" \
+            -srcfolder "$DMG_STAGE" \
+            -ov -format UDZO \
+            "macos/dist/GProControl-${RELEASE_VERSION}-macOS-arm64.dmg"
+          rm -rf "$DMG_STAGE"
+
+      - name: Upload macOS release binaries
         uses: actions/upload-artifact@v4
         with:
           name: release-macos
-          path: macos/dist/GProControl-*-macOS-arm64.zip
+          path: |
+            macos/dist/GProControl-*-macOS-arm64.dmg
+            macos/dist/GProControl-*-macOS-arm64.zip
           if-no-files-found: error
           retention-days: 7
 
@@ -247,7 +296,7 @@ jobs:
       - name: Generate unified SHA256SUMS.txt
         run: |
           cd dist
-          LC_ALL=C sha256sum GProControl-*.exe GProControl-*.zip GProControlBLE-*.apk > SHA256SUMS.txt
+          LC_ALL=C sha256sum GProControl-*.exe GProControl-*.dmg GProControl-*.zip GProControlBLE-*.apk > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Create or update GitHub Release
@@ -261,6 +310,7 @@ jobs:
         run: |
           SETUP_EXE="GProControl-${VERSION}-Windows-x64-Setup.exe"
           PORTABLE_ZIP="GProControl-${VERSION}-Windows-x64.zip"
+          MACOS_DMG="GProControl-${VERSION}-macOS-arm64.dmg"
           MACOS_ZIP="GProControl-${VERSION}-macOS-arm64.zip"
           APK_FILE="GProControlBLE-${VERSION}.apk"
           SHA_BLOCK="$(cat dist/SHA256SUMS.txt)"
@@ -284,13 +334,14 @@ jobs:
           | --- | --- | --- |
           | \`${SETUP_EXE}\` | Windows 10/11 (x64) | **推荐**：标准安装版（已内置同版本显示器伴侣 APK，支持一键安装部署与开机自启） |
           | \`${PORTABLE_ZIP}\` | Windows 10/11 (x64) | 便携免安装版（同样内置伴侣 APK），解压后运行 \`GProControl.exe\` |
-          | \`${MACOS_ZIP}\` | macOS 13+ (Apple Silicon) | 原生 SwiftUI 菜单栏客户端（已内置伴侣 APK，解压后拖入「应用程序」） |
+          | \`${MACOS_DMG}\` | macOS 13+ (Apple Silicon) | **推荐**：标准磁盘镜像，双击打开将 \`GProControl.app\` 拖入 \`Applications\`（已内置伴侣 APK） |
+          | \`${MACOS_ZIP}\` | macOS 13+ (Apple Silicon) | 便携压缩包（同样内置伴侣 APK），解压后拖入「应用程序」 |
           | \`${APK_FILE}\` | Redmi 显示器（Android 侧） | 独立显示器端伴侣 APK（仅手动 U 盘/命令行安装时需要，横屏双栏 TV 排版 + 遥控器高对比度焦点） |
           | \`SHA256SUMS.txt\` | 通用 | 所有发布文件的 SHA-256 校验值 |
 
           ### 首次快速安装（推荐）
 
-          1. **电脑端**：Windows 安装 \`${SETUP_EXE}\`，或 macOS 解压 \`${MACOS_ZIP}\` 拖入「应用程序」并启动。
+          1. **电脑端**：Windows 安装 \`${SETUP_EXE}\`，或 macOS 打开 \`${MACOS_DMG}\` 将 \`GProControl.app\` 拖入「应用程序」并启动。
           2. **显示器端**：用遥控器进入显示器设置 → **关于** → 连续点击 **「产品型号」** 开启开发者模式 → 打开 **网络 ADB 调试**。
           3. **一键部署**：打开面板 →「设置与预设...」→ 保持 **局域网直连** → 填入显示器 IP（或点「扫描 ADB / 自动发现」）→ 点击 **「一键安装 App」**，等待自动安装、授权、同步随机 Token 并连接完成即可。
 
@@ -320,6 +371,7 @@ jobs:
             gh release upload "$TAG" \
               "dist/${SETUP_EXE}" \
               "dist/${PORTABLE_ZIP}" \
+              "dist/${MACOS_DMG}" \
               "dist/${MACOS_ZIP}" \
               "dist/${APK_FILE}" \
               dist/SHA256SUMS.txt \
@@ -338,6 +390,7 @@ jobs:
             gh release create "$TAG" \
               "dist/${SETUP_EXE}" \
               "dist/${PORTABLE_ZIP}" \
+              "dist/${MACOS_DMG}" \
               "dist/${MACOS_ZIP}" \
               "dist/${APK_FILE}" \
               dist/SHA256SUMS.txt \

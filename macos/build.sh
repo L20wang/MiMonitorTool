@@ -46,5 +46,9 @@ if [[ -f "android/build/GProControlBLE.apk" ]]; then
 fi
 
 SIGN_IDENTITY="${CODESIGN_IDENTITY:--}"
-codesign --force --deep --sign "$SIGN_IDENTITY" "$APP"
+SIGN_ARGS=(--force --deep --sign "$SIGN_IDENTITY")
+if [[ -n "${CODESIGN_KEYCHAIN:-}" ]]; then
+  SIGN_ARGS+=(--keychain "$CODESIGN_KEYCHAIN")
+fi
+codesign "${SIGN_ARGS[@]}" "$APP"
 echo "Build succeeded: $PWD/$APP (version=$VERSION, sign=$SIGN_IDENTITY)"
