@@ -31,7 +31,6 @@ final class LanControlServer {
     static final int TCP_PORT = 27892;
     static final int UDP_DISCOVERY_PORT = 27893;
     private static final String DISCOVERY_REQUEST = "GPRO_DISCOVER_V1";
-    private static final String MODEL_NAME = "Redmi G Pro 32U";
     private static final int MAX_LINE_BYTES = 2048;
     private static final int MAX_CLIENTS = 8;
     private static final int CLIENT_SO_TIMEOUT_MS = 60_000;
@@ -49,6 +48,7 @@ final class LanControlServer {
 
     private final Handler worker;
     private final CommandExecutor executor;
+    private final String modelName;
     private final String versionName;
     private final Set<Socket> activeClients = ConcurrentHashMap.newKeySet();
     private final ConcurrentHashMap<String, AuthRateState> authFailures = new ConcurrentHashMap<>();
@@ -61,9 +61,10 @@ final class LanControlServer {
 
     volatile String status = "未运行";
 
-    LanControlServer(Handler worker, CommandExecutor executor, String versionName) {
+    LanControlServer(Handler worker, CommandExecutor executor, String modelName, String versionName) {
         this.worker = worker;
         this.executor = executor;
+        this.modelName = (modelName != null && !modelName.isEmpty()) ? modelName : "小米显示器";
         this.versionName = versionName != null ? versionName : "1.0";
     }
 
@@ -265,7 +266,7 @@ final class LanControlServer {
             Log.i(TAG, "UDP discovery listening on port " + UDP_DISCOVERY_PORT);
 
             byte[] buf = new byte[256];
-            byte[] responsePayload = ("GPRO_MONITOR_V1|" + TCP_PORT + "|" + MODEL_NAME + "|" + versionName)
+            byte[] responsePayload = ("GPRO_MONITOR_V1|" + TCP_PORT + "|" + modelName + "|" + versionName)
                     .getBytes(StandardCharsets.UTF_8);
 
             while (running) {

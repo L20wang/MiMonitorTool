@@ -141,6 +141,7 @@ private:
 
     std::wstring m_hudTitle;
     std::wstring m_hudSubtitle;
+    std::wstring m_monitorName{ L"小米显示器" };
     bool m_hudIsVolume{ true };
 
     std::optional<bool> m_lastWindowsHdr;

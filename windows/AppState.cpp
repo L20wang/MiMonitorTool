@@ -61,6 +61,7 @@ TrayProtocol::Snapshot AppState::Snapshot() const
     wcsncpy_s(snap.hudTitle, m_hudTitle.c_str(), _TRUNCATE);
     wcsncpy_s(snap.hudSubtitle, m_hudSubtitle.c_str(), _TRUNCATE);
     wcsncpy_s(snap.installStatus, m_installStatus.c_str(), _TRUNCATE);
+    wcsncpy_s(snap.monitorName, m_monitorName.c_str(), _TRUNCATE);
     snap.hudIsVolume = m_hudIsVolume;
     return snap;
 }
@@ -104,7 +105,7 @@ void AppState::ShowActionHud(std::wstring const& title, std::wstring const& subt
 void AppState::ShowVolumeHud()
 {
     m_hudIsVolume = true;
-    m_hudTitle = L"G Pro 32U · 显示器音量";
+    m_hudTitle = m_monitorName + L" · 显示器音量";
     m_hudSubtitle.clear();
     Notify();
     if (OnHudRequested) OnHudRequested();
@@ -127,13 +128,27 @@ void AppState::PollWindowsHdr()
 {
     auto displays = HdrMonitor::EnumerateDisplays();
     auto target = HdrMonitor::ResolveTargetDisplay(displays, Config::HdrTargetDisplayId());
+
+    std::wstring detectedName = L"小米显示器";
+    if (target)
+    {
+        if (!target->friendlyName.empty()) detectedName = target->friendlyName;
+        else if (!target->productCode.empty()) detectedName = target->productCode;
+    }
+    bool nameChanged = (m_monitorName != detectedName);
+    if (nameChanged) m_monitorName = std::move(detectedName);
+
     auto hdr = HdrMonitor::QueryWindowsHdrEnabled(target ? target->deviceName : L"");
-    if (!hdr) return;
+    if (!hdr)
+    {
+        if (nameChanged) Notify();
+        return;
+    }
 
     bool prevKnown = m_lastWindowsHdr.has_value();
     bool changed = prevKnown && (*m_lastWindowsHdr != *hdr);
     m_lastWindowsHdr = *hdr;
-    bool stateChanged = (m_monitor.windowsHdr != *hdr);
+    bool stateChanged = nameChanged || (m_monitor.windowsHdr != *hdr);
     m_monitor.windowsHdr = *hdr;
 
     if (changed && m_online && !m_monitor.screenOff &&

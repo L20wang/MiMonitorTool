@@ -42,7 +42,7 @@ OverlayHud::OverlayHud()
     root.Spacing(4);
 
     m_title = TextBlock();
-    m_title.Text(L"G Pro 32U");
+    m_title.Text(L"小米显示器");
     m_title.FontSize(13);
     m_title.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
     root.Children().Append(m_title);
@@ -190,9 +190,9 @@ void OverlayHud::PositionAndReveal(int widthDip, int heightDip)
     m_hideTimer.Start();
 }
 
-void OverlayHud::UpdateVolume(int volume, int maximum, bool muted)
+void OverlayHud::UpdateVolume(int volume, int maximum, bool muted, std::wstring const& title)
 {
-    m_title.Text(L"G Pro 32U · 显示器音量");
+    m_title.Text(hstring(title.empty() ? L"显示器音量" : title));
     m_volumeRow.Visibility(Visibility::Visible);
     m_subtitle.Visibility(Visibility::Collapsed);
     double ratio = static_cast<double>(volume) / std::max(1, maximum);
@@ -202,9 +202,9 @@ void OverlayHud::UpdateVolume(int volume, int maximum, bool muted)
     m_slider.Value(muted ? 0 : volume);
 }
 
-void OverlayHud::ShowVolume(int volume, int maximum, bool muted)
+void OverlayHud::ShowVolume(int volume, int maximum, bool muted, std::wstring const& title)
 {
-    UpdateVolume(volume, maximum, muted);
+    UpdateVolume(volume, maximum, muted, title);
     PositionAndReveal(308, 78);
 }
 

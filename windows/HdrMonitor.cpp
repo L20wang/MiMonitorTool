@@ -26,10 +26,53 @@ namespace
         }
         return true;
     }
+    std::wstring TrimWide(std::wstring s)
+    {
+        while (!s.empty() && iswspace(s.front())) s.erase(s.begin());
+        while (!s.empty() && iswspace(s.back())) s.pop_back();
+        return s;
+    }
+
+    std::map<std::wstring, std::wstring> QueryFriendlyNamesByDevice()
+    {
+        std::map<std::wstring, std::wstring> out;
+        UINT32 pathCount = 0;
+        UINT32 modeCount = 0;
+        if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &pathCount, &modeCount) != ERROR_SUCCESS || pathCount == 0)
+            return out;
+
+        std::vector<DISPLAYCONFIG_PATH_INFO> paths(pathCount);
+        std::vector<DISPLAYCONFIG_MODE_INFO> modes(modeCount);
+        if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &pathCount, paths.data(), &modeCount, modes.data(), nullptr) != ERROR_SUCCESS)
+            return out;
+
+        for (UINT32 i = 0; i < pathCount; ++i)
+        {
+            DISPLAYCONFIG_SOURCE_DEVICE_NAME src{};
+            src.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+            src.header.size = sizeof(src);
+            src.header.adapterId = paths[i].sourceInfo.adapterId;
+            src.header.id = paths[i].sourceInfo.id;
+            if (DisplayConfigGetDeviceInfo(&src.header) != ERROR_SUCCESS) continue;
+
+            DISPLAYCONFIG_TARGET_DEVICE_NAME tgt{};
+            tgt.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME;
+            tgt.header.size = sizeof(tgt);
+            tgt.header.adapterId = paths[i].targetInfo.adapterId;
+            tgt.header.id = paths[i].targetInfo.id;
+            if (DisplayConfigGetDeviceInfo(&tgt.header) != ERROR_SUCCESS) continue;
+
+            std::wstring friendly = TrimWide(tgt.monitorFriendlyDeviceName);
+            if (!friendly.empty())
+                out[src.viewGdiDeviceName] = std::move(friendly);
+        }
+        return out;
+    }
 }
 
 std::vector<HdrMonitor::DisplayInfo> HdrMonitor::EnumerateDisplays()
 {
+    auto friendlyMap = QueryFriendlyNamesByDevice();
     std::vector<DisplayInfo> result;
     for (DWORD adapterIdx = 0;; ++adapterIdx)
     {
@@ -50,12 +93,15 @@ std::vector<HdrMonitor::DisplayInfo> HdrMonitor::EnumerateDisplays()
             info.deviceName = adapter.DeviceName;
             info.deviceId = monitor.DeviceID;
             info.productCode = ExtractProductCode(info.deviceId);
+            if (auto it = friendlyMap.find(info.deviceName); it != friendlyMap.end())
+                info.friendlyName = it->second;
 
             std::wstring slot = info.deviceName;
             auto slash = slot.rfind(L'\\');
             if (slash != std::wstring::npos) slot = slot.substr(slash + 1);
 
-            info.label = info.productCode.empty() ? slot : (info.productCode + L" · " + slot);
+            std::wstring namePart = !info.friendlyName.empty() ? info.friendlyName : info.productCode;
+            info.label = namePart.empty() ? slot : (namePart + L" · " + slot);
             result.push_back(std::move(info));
         }
     }
@@ -73,7 +119,7 @@ std::optional<HdrMonitor::DisplayInfo> HdrMonitor::ResolveTargetDisplay(
         return std::nullopt;
     }
 
-    // Auto-match Xiaomi EDID vendor prefix "XMI" (covers XMI27B3 2025 & XMI3009 2026)
+    // Auto-match Xiaomi EDID vendor prefix "XMI" (covers XMI27B3 / XMI3009 / future Redmi/Mi models)
     std::vector<DisplayInfo> matches;
     for (auto const& d : displays)
     {
@@ -83,6 +129,18 @@ std::optional<HdrMonitor::DisplayInfo> HdrMonitor::ResolveTargetDisplay(
     if (matches.size() == 1) return matches.front();
     if (displays.size() == 1) return displays.front();
     return std::nullopt;
+}
+
+std::wstring HdrMonitor::ResolveMonitorDisplayName(std::wstring const& configuredDeviceId)
+{
+    auto displays = EnumerateDisplays();
+    auto target = ResolveTargetDisplay(displays, configuredDeviceId);
+    if (target)
+    {
+        if (!target->friendlyName.empty()) return target->friendlyName;
+        if (!target->productCode.empty()) return target->productCode;
+    }
+    return L"小米显示器";
 }
 
 std::optional<bool> HdrMonitor::QueryWindowsHdrEnabled(std::wstring const& targetDeviceName)

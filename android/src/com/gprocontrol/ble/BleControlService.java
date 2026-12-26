@@ -170,7 +170,7 @@ public final class BleControlService extends Service {
             Notification notification = new Notification.Builder(this, CHANNEL)
                     .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
                     .setContentTitle("GProControl 伴侣服务")
-                    .setContentText("Redmi G Pro 32U 局域网 / 蓝牙控制服务")
+                    .setContentText(deviceModelName() + " 局域网 / 蓝牙控制服务")
                     .setOngoing(true)
                     .build();
             int fgsType = btPerm
@@ -250,6 +250,16 @@ public final class BleControlService extends Service {
         monitor.ensureStandbyProtection();
     }
 
+    private String deviceModelName() {
+        try {
+            String name = android.provider.Settings.Global.getString(getContentResolver(), "device_name");
+            if (name != null && !name.trim().isEmpty()) return name.trim().replace('|', ' ');
+        } catch (RuntimeException ignored) {}
+        String model = android.os.Build.MODEL;
+        if (model != null && !model.trim().isEmpty()) return model.trim().replace('|', ' ');
+        return "小米显示器";
+    }
+
     private String appVersionName() {
         try {
             return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
@@ -272,7 +282,7 @@ public final class BleControlService extends Service {
         boolean lanEnabled = MainActivity.isLanEnabled(this);
         if (lanEnabled) {
             if (lanServer == null) {
-                lanServer = new LanControlServer(worker, this::executeLine, appVersionName());
+                lanServer = new LanControlServer(worker, this::executeLine, deviceModelName(), appVersionName());
                 lanServer.start();
             }
             lanStatus = lanServer.status;

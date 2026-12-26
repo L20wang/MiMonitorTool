@@ -124,7 +124,7 @@ LRESULT CALLBACK App::MessageProc(HWND hwnd, UINT message, WPARAM w, LPARAM l)
             if (self->m_settings && self->m_settings->IsVisible())
                 self->m_settings->ApplyState(self->m_state, self->m_presetsJson, self->m_scanResultsJson);
             if (self->m_hud && self->m_hud->IsVisible() && self->m_state.hudIsVolume)
-                self->m_hud->UpdateVolume(self->m_state.monitor.volume, self->m_state.monitor.volumeMax, self->m_state.monitor.muted);
+                self->m_hud->UpdateVolume(self->m_state.monitor.volume, self->m_state.monitor.volumeMax, self->m_state.monitor.muted, self->m_state.hudTitle);
             return 0;
         }
     }
@@ -217,7 +217,7 @@ void App::Show(View view)
         if (view == View::PreviewHud)
             m_hud->ShowAction(L"预设组 · FPS 竞技", L"HDR 槽位 · 共 12 项参数");
         else if (m_state.hudIsVolume)
-            m_hud->ShowVolume(m_state.monitor.volume, m_state.monitor.volumeMax, m_state.monitor.muted);
+            m_hud->ShowVolume(m_state.monitor.volume, m_state.monitor.volumeMax, m_state.monitor.muted, m_state.hudTitle);
         else
             m_hud->ShowAction(m_state.hudTitle, m_state.hudSubtitle);
         break;

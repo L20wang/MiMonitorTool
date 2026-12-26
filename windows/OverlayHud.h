@@ -18,8 +18,8 @@ public:
     OverlayHud(OverlayHud const&) = delete;
     OverlayHud& operator=(OverlayHud const&) = delete;
 
-    void ShowVolume(int volume, int maximum, bool muted);
-    void UpdateVolume(int volume, int maximum, bool muted);
+    void ShowVolume(int volume, int maximum, bool muted, std::wstring const& title = {});
+    void UpdateVolume(int volume, int maximum, bool muted, std::wstring const& title = {});
     void ShowAction(std::wstring const& title, std::wstring const& subtitle);
     bool IsVisible() const { return m_appWindow && m_appWindow.IsVisible(); }
 

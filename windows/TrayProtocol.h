@@ -89,6 +89,7 @@ namespace TrayProtocol
         wchar_t hudTitle[96]{};
         wchar_t hudSubtitle[128]{};
         wchar_t installStatus[128]{};
+        wchar_t monitorName[64]{};
         bool hudIsVolume{ true };
     };
 }
