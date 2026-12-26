@@ -12,9 +12,6 @@ if not exist "%PS_SCRIPT%" (
     )
 )
 powershell -NoProfile -ExecutionPolicy Bypass -File "%PS_SCRIPT%"
-if errorlevel 1 (
-    echo.
-    echo Script exited with error code %ERRORLEVEL%.
-    pause
-)
+echo.
+pause
 endlocal
