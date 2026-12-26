@@ -53,9 +53,16 @@ enum MonitorModel: String, CaseIterable, Identifiable, Equatable {
     var capabilities: MonitorCapabilities {
         switch self {
         case .redmiGPro27U_2025:
-            return MonitorCapabilities(hasUsbC: false, hasEarc: false)
+            return MonitorCapabilities(
+                hasUsbC: false,
+                hasEarc: false,
+                hasGameTimer: false,
+                hasStopwatch: false,
+                fpsBinaryOnly: true,
+                hasBackRgbLight: true
+            )
         case .redmiGPro27U_2026, .redmiGPro32U_2026, .auto:
-            return MonitorCapabilities(hasUsbC: true, hasEarc: true)
+            return MonitorCapabilities()
         }
     }
 
@@ -102,6 +109,10 @@ enum MonitorModel: String, CaseIterable, Identifiable, Equatable {
 struct MonitorCapabilities: Equatable {
     var hasUsbC: Bool = true
     var hasEarc: Bool = true
+    var hasGameTimer: Bool = true
+    var hasStopwatch: Bool = true
+    var fpsBinaryOnly: Bool = false
+    var hasBackRgbLight: Bool = false
 }
 
 enum MonitorMappings {
@@ -194,6 +205,7 @@ struct MonitorState: Equatable {
     var sniperScope: Int = 0
     var sniperNight: Int = 0
     var fpsCounter: Int = 0
+    var fpsCounterLegacy: Int = 0
     var stopwatch: Int = 0
     var gameTimer: Int = 0
 
@@ -202,6 +214,10 @@ struct MonitorState: Equatable {
     var lightBrightness: Int = 9
     var lightTemp: Int = 1
     var lightColor: Int = 0
+
+    // Back RGB Atmosphere Light (25款 27U)
+    var backLightMode: Int = 0
+    var backLightColor: Int = 0
 
     // Audio & System
     var soundOutput: Int = 0

@@ -286,23 +286,41 @@ static int TestMonitorModelDetection()
     CHECK(DetectMonitorModel("", "", "", "", "", "") == MonitorModel::Auto);
 
     auto cap25 = CapabilitiesFor(MonitorModel::RedmiGPro27U_2025);
-    CHECK(!cap25.hasUsbC && !cap25.hasEarc);
+    CHECK(!cap25.hasUsbC && !cap25.hasEarc && !cap25.hasGameTimer && !cap25.hasStopwatch);
+    CHECK(cap25.fpsBinaryOnly && cap25.hasBackRgbLight);
     auto cap26 = CapabilitiesFor(MonitorModel::RedmiGPro27U_2026);
-    CHECK(cap26.hasUsbC && cap26.hasEarc);
+    CHECK(cap26.hasUsbC && cap26.hasEarc && cap26.hasGameTimer && cap26.hasStopwatch);
+    CHECK(!cap26.fpsBinaryOnly && !cap26.hasBackRgbLight);
     auto cap32 = CapabilitiesFor(MonitorModel::RedmiGPro32U_2026);
-    CHECK(cap32.hasUsbC && cap32.hasEarc);
+    CHECK(cap32.hasUsbC && cap32.hasEarc && cap32.hasGameTimer && cap32.hasStopwatch);
+    CHECK(!cap32.fpsBinaryOnly && !cap32.hasBackRgbLight);
 
     CHECK(ParseMonitorModel(MonitorModelKey(MonitorModel::RedmiGPro27U_2025)) == MonitorModel::RedmiGPro27U_2025);
     CHECK(ParseMonitorModel(MonitorModelKey(MonitorModel::RedmiGPro27U_2026)) == MonitorModel::RedmiGPro27U_2026);
     CHECK(ParseMonitorModel(MonitorModelKey(MonitorModel::RedmiGPro32U_2026)) == MonitorModel::RedmiGPro32U_2026);
 
+    auto atmosLine = Ble::BackLightLine(1, 11);
+    CHECK(atmosLine && *atmosLine == "ATMOS 1 11\n");
+    CHECK(!Ble::BackLightLine(6, 0).has_value());
+    CHECK(!Ble::BackLightLine(1, 12).has_value());
+
+    auto atmosAck = Ble::Decode("{\"ok\":true,\"cmd\":\"ATMOS\"}");
+    CHECK(atmosAck.has_value() && atmosAck->ok && atmosAck->command == Ble::Command::Atmos);
+
     auto decoded = Ble::Decode(
-        "{\"ok\":true,\"cmd\":\"STATE\",\"productModel\":\"MiTV-MFFU1\",\"deviceCode\":\"beekeeper\","
-        "\"marketName\":\"REDMI G Pro 27U\",\"modelId\":\"27u_2025\"}");
+        "{\"ok\":true,\"cmd\":\"FULLSTATE\",\"productModel\":\"MiTV-MFFU1\",\"deviceCode\":\"beekeeper\","
+        "\"marketName\":\"REDMI G Pro 27U\",\"modelId\":\"27u_2025\","
+        "\"fpsCounterLegacy\":1,\"backLightMode\":5,\"backLightColor\":11}");
     CHECK(decoded.has_value());
     CHECK(decoded->productModel && *decoded->productModel == "MiTV-MFFU1");
     CHECK(decoded->deviceCode && *decoded->deviceCode == "beekeeper");
     CHECK(decoded->modelId && *decoded->modelId == "27u_2025");
+    CHECK(decoded->fpsCounterLegacy && *decoded->fpsCounterLegacy == 1);
+    CHECK(decoded->backLightMode && *decoded->backLightMode == 5);
+    CHECK(decoded->backLightColor && *decoded->backLightColor == 11);
+    MonitorState st{};
+    Ble::ApplyResponseToState(*decoded, st);
+    CHECK(st.fpsCounterLegacy == 1 && st.backLightMode == 5 && st.backLightColor == 11);
     return 0;
 }
 

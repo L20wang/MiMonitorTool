@@ -240,6 +240,46 @@ bool Mtk::SetScreenLight(int mode, int illumination, int colorTemp, int colorVal
     return Adb::TvServiceRun(args).has_value();
 }
 
+bool Mtk::SetBackLight(int mode, int color)
+{
+    if (mode < 0 || mode > 5 || color < 0 || color > 11)
+        return false;
+    if (mode == 0)
+    {
+        PutGlobal(L"atmosphere_light_switcher", 0);
+        PutGlobal(L"atmosphere_light_same_color", 0);
+        PutGlobal(L"picture_pixel_report_en", 0);
+        return Adb::TvServiceRun({
+            std::wstring(L"CLASSPATH=") + kLedJarPath,
+            kProcessPath, kCacheDir,
+            L"ColorfulLedTool", L"raw", L"0", L"1"
+        }).has_value();
+    }
+    if (mode == 5)
+    {
+        PutGlobal(L"atmosphere_light_switcher", 1);
+        PutGlobal(L"atmosphere_light_same_color", 1);
+        PutGlobal(L"picture_pixel_report_en", 1);
+        return Adb::TvServiceRun({
+            std::wstring(L"CLASSPATH=") + kLedJarPath,
+            kProcessPath, kCacheDir,
+            L"ColorfulLedTool", L"raw", L"5", L"1"
+        }).has_value();
+    }
+    PutGlobal(L"atmosphere_light_switcher", 1);
+    PutGlobal(L"atmosphere_light_same_color", 0);
+    PutGlobal(L"picture_pixel_report_en", 0);
+    PutGlobal(L"atmosphere_light_effect", mode - 1);
+    if (mode == 1 || mode == 2)
+        PutGlobal(L"atmosphere_light_preset_color", color);
+    int hwColor = (mode == 1 || mode == 2) ? (color + 1) : 1;
+    return Adb::TvServiceRun({
+        std::wstring(L"CLASSPATH=") + kLedJarPath,
+        kProcessPath, kCacheDir,
+        L"ColorfulLedTool", L"raw", std::to_wstring(mode), std::to_wstring(hwColor)
+    }).has_value();
+}
+
 void Mtk::RefreshPQ()
 {
     Adb::Shell(L"am broadcast -a com.xiaomi.mitv.action.PIC_MODE_CHANGED --ei picmode 7");
@@ -404,6 +444,7 @@ bool Device::SetParamAdb(std::string const& key, int value, GPro::MonitorState c
     if (key == "sniper_scope") return putGameUi(L"mt_game_scope", value);
     if (key == "sniper_night") return putGameUi(L"mt_game_scope_night", value == 1 ? 1 : 0);
     if (key == "fps_counter") return putGameUi(L"monitor_menu_fps_counter", std::clamp(value, 0, 2));
+    if (key == "fps_counter_legacy") return putGameUi(L"key_free_sync_frame_enable", value == 1 ? 1 : 0);
     if (key == "stopwatch") return putGameUi(L"monitor_menu_stopwatch", value == 1 ? 1 : 0);
     if (key == "game_timer") return putGameUi(L"monitor_menu_timer", value);
     if (key == "sound_output") return Mtk::SetSoundOutput(value);
@@ -475,9 +516,11 @@ bool Device::QueryFullStateAdb(GPro::MonitorState& s)
         "picture_hdr_tone_mapping", "settings_display_hdr_color_tone", "picture_dynamic_definition",
         "tv_picture_advance_video_mjc_effect", "picture_response_time", "tv_picture_advanced_video_color_space",
         "front_sight_index", "mt_game_dynamic_ft", "mt_game_scope", "mt_game_scope_night",
-        "monitor_menu_fps_counter", "monitor_menu_stopwatch", "monitor_menu_timer",
+        "monitor_menu_fps_counter", "key_free_sync_frame_enable", "monitor_menu_stopwatch", "monitor_menu_timer",
         "atmosphere_light_switcher_pm2", "atmosphere_light_illumination",
         "atmosphere_light_color_temp", "atmosphere_light_color_value",
+        "atmosphere_light_switcher", "atmosphere_light_effect",
+        "atmosphere_light_preset_color", "atmosphere_light_same_color",
         "mitv.settings.db.sound.device.output_device",
     });
 
@@ -550,6 +593,7 @@ bool Device::QueryFullStateAdb(GPro::MonitorState& s)
     setIf("mt_game_scope", s.sniperScope);
     setIf("mt_game_scope_night", s.sniperNight);
     setIf("monitor_menu_fps_counter", s.fpsCounter);
+    setIf("key_free_sync_frame_enable", s.fpsCounterLegacy);
     setIf("monitor_menu_stopwatch", s.stopwatch);
     setIf("monitor_menu_timer", s.gameTimer);
 
@@ -557,6 +601,17 @@ bool Device::QueryFullStateAdb(GPro::MonitorState& s)
     setIf("atmosphere_light_illumination", s.lightBrightness);
     setIf("atmosphere_light_color_temp", s.lightTemp);
     setIf("atmosphere_light_color_value", s.lightColor);
+    if (vals.count("atmosphere_light_switcher"))
+    {
+        if (vals["atmosphere_light_switcher"] == 0)
+            s.backLightMode = 0;
+        else if (vals.count("atmosphere_light_same_color") && vals["atmosphere_light_same_color"] == 1)
+            s.backLightMode = 5;
+        else
+            s.backLightMode = std::clamp((vals.count("atmosphere_light_effect") ? vals["atmosphere_light_effect"] : 0) + 1, 1, 4);
+    }
+    if (vals.count("atmosphere_light_preset_color"))
+        s.backLightColor = std::clamp(vals["atmosphere_light_preset_color"], 0, 11);
     if (vals.count("mitv.settings.db.sound.device.output_device"))
     {
         int so = vals["mitv.settings.db.sound.device.output_device"];
@@ -646,6 +701,7 @@ Device::PresetApplySummary Device::ApplyPresetAdb(
         if (key == "sniper_scope") return working.sniperScope;
         if (key == "sniper_night") return working.sniperNight;
         if (key == "fps_counter") return working.fpsCounter;
+        if (key == "fps_counter_legacy") return working.fpsCounterLegacy;
         if (key == "stopwatch") return working.stopwatch;
         if (key == "game_timer") return working.gameTimer;
         if (key == "sound_output") return working.soundOutput;
@@ -712,7 +768,7 @@ Device::PresetApplySummary Device::ApplyPresetAdb(
     // 5. Game tools
     for (char const* key : {
             "crosshair", "dynamic_crosshair", "sniper_scope", "sniper_night",
-            "fps_counter", "stopwatch", "game_timer" })
+            "fps_counter", "fps_counter_legacy", "stopwatch", "game_timer" })
     {
         if (auto it = payload.find(key); it != payload.end())
         {
@@ -726,8 +782,16 @@ Device::PresetApplySummary Device::ApplyPresetAdb(
         }
     }
 
-    // 6. Screen light (atomic 4-param)
-    if (payload.count("light_mode"))
+    // 6. Screen light / 25-model back RGB light
+    if (payload.count("back_light_mode"))
+    {
+        int blm = payload.at("back_light_mode");
+        int blc = payload.count("back_light_color") ? payload.at("back_light_color") : 0;
+        bool needBackLight = !hasFull || blm != working.backLightMode || blc != working.backLightColor;
+        if (needBackLight)
+            record(Mtk::SetBackLight(blm, blc));
+    }
+    else if (payload.count("light_mode"))
     {
         int lm = payload.at("light_mode");
         int li = payload.count("light_brightness") ? payload.at("light_brightness") : 9;

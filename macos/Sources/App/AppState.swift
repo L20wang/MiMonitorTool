@@ -407,6 +407,7 @@ final class AppState: ObservableObject {
         case "sniper_scope": monitor.sniperScope = value
         case "sniper_night": monitor.sniperNight = value
         case "fps_counter": monitor.fpsCounter = value
+        case "fps_counter_legacy": monitor.fpsCounterLegacy = value
         case "stopwatch": monitor.stopwatch = value
         case "game_timer": monitor.gameTimer = value
         case "sound_output": monitor.soundOutput = value
@@ -437,6 +438,18 @@ final class AppState: ObservableObject {
         monitor.lightColor = color
         if mode != .adb {
             sendCompanion(.light(lm, brightness, temp, color))
+        }
+    }
+
+    func setBackLight(mode blm: Int, color: Int) {
+        let m = max(0, min(5, blm))
+        let c = max(0, min(11, color))
+        monitor.backLightMode = m
+        monitor.backLightColor = c
+        if mode == .adb {
+            DispatchQueue.global(qos: .userInitiated).async { _ = Device.setBackLightAdb(mode: m, color: c) }
+        } else {
+            sendCompanion(.atmos(m, c))
         }
     }
 

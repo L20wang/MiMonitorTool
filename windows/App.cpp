@@ -168,6 +168,10 @@ void App::Show(View view)
                 ScreenLightPayload p{ m, br, ct, cv };
                 SendCopyData(SetScreenLightId, &p, sizeof(p));
             };
+            m_panel->OnSetBackLight = [this](int m, int c) {
+                BackLightPayload p{ m, c };
+                SendCopyData(SetBackLightId, &p, sizeof(p));
+            };
             m_panel->OnSendKey = [this](std::string const& key) {
                 SendCopyData(SendKeyId, key.data(), key.size());
             };

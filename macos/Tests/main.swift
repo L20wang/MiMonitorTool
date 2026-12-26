@@ -19,7 +19,12 @@ check(MonitorModel.detect() == .auto, "empty -> auto")
 
 check(!MonitorModel.redmiGPro27U_2025.capabilities.hasUsbC, "27U 2025 has no USB-C")
 check(!MonitorModel.redmiGPro27U_2025.capabilities.hasEarc, "27U 2025 has no eARC")
+check(!MonitorModel.redmiGPro27U_2025.capabilities.hasGameTimer, "27U 2025 has no game timer")
+check(!MonitorModel.redmiGPro27U_2025.capabilities.hasStopwatch, "27U 2025 has no stopwatch")
+check(MonitorModel.redmiGPro27U_2025.capabilities.fpsBinaryOnly, "27U 2025 uses binary FPS")
+check(MonitorModel.redmiGPro27U_2025.capabilities.hasBackRgbLight, "27U 2025 uses back RGB light")
 check(MonitorModel.redmiGPro27U_2026.capabilities.hasUsbC, "27U 2026 has USB-C")
+check(!MonitorModel.redmiGPro27U_2026.capabilities.hasBackRgbLight, "27U 2026 uses bottom screen light")
 check(MonitorModel.redmiGPro32U_2026.capabilities.hasEarc, "32U 2026 has eARC")
 
 // 2. Endpoint normalization
@@ -33,18 +38,23 @@ check(CompanionProtocol.Command.auth("ABC1234567").encodeLine() == "AUTH ABC1234
 check(CompanionProtocol.Command.auth("bad\ntoken").encodeLine() == nil, "auth rejects newline")
 check(CompanionProtocol.Command.source(29).encodeLine() == "SOURCE 29\n", "source encode")
 check(CompanionProtocol.Command.source(99).encodeLine() == nil, "invalid source rejected")
+check(CompanionProtocol.Command.atmos(1, 11).encodeLine() == "ATMOS 1 11\n", "atmos encode")
+check(CompanionProtocol.Command.atmos(6, 0).encodeLine() == nil, "invalid atmos mode rejected")
+check(CompanionProtocol.Command.atmos(1, 12).encodeLine() == nil, "invalid atmos color rejected")
 
 var buf = CompanionProtocol.LineBuffer()
-let sample = "{\"ok\":true,\"cmd\":\"FULLSTATE\",\"source\":29,\"backlight\":78,\"volume\":34,\"soundOutput\":8,\"productModel\":\"MiTV-MFFU1\"}\n"
+let sample = "{\"ok\":true,\"cmd\":\"FULLSTATE\",\"source\":29,\"backlight\":78,\"volume\":34,\"soundOutput\":8,\"productModel\":\"MiTV-MFFU1\",\"fpsCounterLegacy\":1,\"backLightMode\":5,\"backLightColor\":11}\n"
 let lines = buf.append(Data(sample.utf8))
 check(lines.count == 1, "line buffer splits newline")
 if let resp = CompanionProtocol.Response.decode(lines[0]) {
     check(resp.ok && resp.cmd == .fullState, "decoded ok & cmd")
     check(resp.source == 29 && resp.backlight == 78 && resp.soundOutput == 8, "decoded fields")
     check(resp.productModel == "MiTV-MFFU1", "decoded productModel")
+    check(resp.fpsCounterLegacy == 1 && resp.backLightMode == 5 && resp.backLightColor == 11, "decoded 25-model fields")
     var state = MonitorState()
     resp.apply(to: &state)
     check(state.fullStateLoaded && state.backlight == 78 && state.soundOutput == 8, "apply to state")
+    check(state.fpsCounterLegacy == 1 && state.backLightMode == 5 && state.backLightColor == 11, "apply 25-model fields")
 } else {
     check(false, "failed to decode FULLSTATE")
 }

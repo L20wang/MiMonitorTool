@@ -284,14 +284,19 @@ namespace GPro
         int sniperScope{ 0 }; // 0,1,3,5,7,10
         int sniperNight{ 0 };
         int fpsCounter{ 0 }; // 0=关 1=刷新率 2=柱状图
+        int fpsCounterLegacy{ 0 }; // 25款: key_free_sync_frame_enable (0=关 1=开)
         int stopwatch{ 0 };
         int gameTimer{ 0 }; // 0,60,300,1800,3600
 
-        // Screen Light
+        // Screen Light (26/32U bottom screen light)
         int lightMode{ 4 }; // 0=照明 1=氛围 2=纯色 3=循环 4=关
         int lightBrightness{ 9 }; // 0..14 (UI 1..15)
         int lightTemp{ 1 }; // 0=冷 1=标准 2=暖
         int lightColor{ 0 }; // 0..4
+
+        // Back RGB Atmosphere Light (25款 27U back RGB light)
+        int backLightMode{ 0 }; // 0=关 1=常亮 2=呼吸 3=七彩梦境 4=七彩跑马灯 5=屏幕同色
+        int backLightColor{ 0 }; // 0..11
 
         // Audio & System
         int soundOutput{ 0 }; // 0=扬声器 8=eARC 5=耳机孔
@@ -316,6 +321,10 @@ namespace GPro
     {
         bool hasUsbC{ true };
         bool hasEarc{ true };
+        bool hasGameTimer{ true };
+        bool hasStopwatch{ true };
+        bool fpsBinaryOnly{ false };
+        bool hasBackRgbLight{ false };
     };
 
     inline MonitorCapabilities CapabilitiesFor(MonitorModel model)
@@ -323,12 +332,13 @@ namespace GPro
         switch (model)
         {
         case MonitorModel::RedmiGPro27U_2025:
-            return { false, false }; // 2025 27U has DP + 2xHDMI (no USB-C 90W, no HDMI eARC)
+            // 2025 27U: no USB-C 90W, no eARC, no timer/stopwatch, binary FPS (key_free_sync_frame_enable), back RGB light
+            return { false, false, false, false, true, true };
         case MonitorModel::RedmiGPro27U_2026:
         case MonitorModel::RedmiGPro32U_2026:
         case MonitorModel::Auto:
         default:
-            return { true, true };
+            return { true, true, true, true, false, false };
         }
     }
 

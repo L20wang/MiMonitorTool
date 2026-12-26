@@ -19,6 +19,7 @@ namespace Mtk
     bool SetHdrToneMapping(int mtkValue);
     bool SetSoundOutput(int deviceId);
     bool SetScreenLight(int mode, int illumination, int colorTemp, int colorValue);
+    bool SetBackLight(int mode, int color);
     void RefreshPQ();
     void RefreshGameUi();
 }

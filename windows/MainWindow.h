@@ -42,6 +42,7 @@ public:
     std::function<void(std::string const&)> OnCapturePreset;
     std::function<void(int, int, int)> OnSetColorGains;
     std::function<void(int, int, int, int)> OnSetScreenLight;
+    std::function<void(int, int)> OnSetBackLight;
     std::function<void(std::string const&)> OnSendKey;
     std::function<void(bool)> OnOpenSettings;
     std::function<void()> OnOpenRemote;
@@ -189,15 +190,21 @@ private:
     winrt::Microsoft::UI::Xaml::Controls::ComboBox m_sniperCombo{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_sniperNightSwitch{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ComboBox m_fpsCombo{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_fpsBinarySwitch{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_stopwatchSwitch{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ComboBox m_timerCombo{ nullptr };
 
     // Light & Remote Tab
+    winrt::Microsoft::UI::Xaml::Controls::StackPanel m_screenLightPanel{ nullptr };
     std::vector<OptionButton> m_lightModeButtons;
     winrt::Microsoft::UI::Xaml::Controls::Slider m_lightBrightSlider{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::TextBlock m_lightBrightValue{ nullptr };
     std::vector<OptionButton> m_lightTempButtons;
     std::vector<OptionButton> m_lightColorButtons;
+    winrt::Microsoft::UI::Xaml::Controls::StackPanel m_backLightPanel{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::StackPanel m_backLightColorPanel{ nullptr };
+    std::vector<OptionButton> m_backLightModeButtons;
+    std::vector<OptionButton> m_backLightColorButtons;
     std::vector<OptionButton> m_sourceButtons;
     std::vector<OptionButton> m_soundOutputButtons;
 

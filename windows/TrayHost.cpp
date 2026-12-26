@@ -260,6 +260,14 @@ namespace
                     return TRUE;
                 }
                 return FALSE;
+            case SetBackLightId:
+                if (cds->cbData == sizeof(BackLightPayload))
+                {
+                    auto const* p = reinterpret_cast<BackLightPayload const*>(cds->lpData);
+                    state->SetBackLight(p->mode, p->color);
+                    return TRUE;
+                }
+                return FALSE;
             case SendKeyId:
             {
                 std::string key(reinterpret_cast<char const*>(cds->lpData), cds->cbData);

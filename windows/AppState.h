@@ -70,6 +70,7 @@ public:
     void SetParam(std::string const& key, int value);
     void SetColorGains(int r, int g, int b);
     void SetScreenLight(int mode, int brightness, int colorTemp, int colorValue);
+    void SetBackLight(int mode, int color);
     void SendRemoteKey(std::string const& keycode);
     void ResetPictureMode();
 

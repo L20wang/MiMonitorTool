@@ -21,7 +21,7 @@ namespace Ble
     enum class Command : uint8_t
     {
         Auth, State, FullState, Source, Volume, Mute, Backlight,
-        Set, ColorGains, Light, Key, ResetPic, Preset, Ping
+        Set, ColorGains, Light, Atmos, Key, ResetPic, Preset, Ping
     };
 
     wchar_t const* StatusText(Status status, bool isLan = false);
@@ -32,6 +32,7 @@ namespace Ble
     std::optional<std::string> SetParamLine(std::string_view key, int value);
     std::optional<std::string> ColorGainsLine(int r, int g, int b);
     std::optional<std::string> LightLine(int mode, int illumination, int colorTemp, int colorValue);
+    std::optional<std::string> BackLightLine(int mode, int color);
     std::optional<std::string> KeyLine(std::string_view keycode);
     std::optional<std::string> PresetLine(std::string_view jsonPayload);
 
@@ -51,8 +52,9 @@ namespace Ble
         std::optional<int> hdrToneMapping, dynamicDefinition, memc, responseTime, gamut;
         std::optional<int> freesync, mode320;
         std::optional<int> crosshair, dynamicCrosshair, sniperScope, sniperNight;
-        std::optional<int> fpsCounter, stopwatch, gameTimer;
+        std::optional<int> fpsCounter, fpsCounterLegacy, stopwatch, gameTimer;
         std::optional<int> lightMode, lightBrightness, lightTemp, lightColor;
+        std::optional<int> backLightMode, backLightColor;
         std::optional<int> soundOutput;
         std::optional<int> appliedCount;
         std::optional<std::string> productModel, deviceCode, marketName, modelId;

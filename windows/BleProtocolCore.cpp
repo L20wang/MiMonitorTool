@@ -10,7 +10,7 @@ namespace
 {
     constexpr std::string_view kCommandNames[] = {
         "AUTH", "STATE", "FULLSTATE", "SOURCE", "VOLUME", "MUTE", "BACKLIGHT",
-        "SET", "COLORGAINS", "LIGHT", "KEY", "RESETPIC", "PRESET", "PING"
+        "SET", "COLORGAINS", "LIGHT", "ATMOS", "KEY", "RESETPIC", "PRESET", "PING"
     };
 
     bool IsSafeAsciiToken(std::string_view s)
@@ -228,6 +228,13 @@ std::optional<std::string> Ble::LightLine(int mode, int illumination, int colorT
            std::to_string(colorTemp) + " " + std::to_string(colorValue) + '\n';
 }
 
+std::optional<std::string> Ble::BackLightLine(int mode, int color)
+{
+    if (mode < 0 || mode > 5 || color < 0 || color > 11)
+        return std::nullopt;
+    return "ATMOS " + std::to_string(mode) + " " + std::to_string(color) + '\n';
+}
+
 std::optional<std::string> Ble::KeyLine(std::string_view keycode)
 {
     if (!IsSafeAsciiToken(keycode)) return std::nullopt;
@@ -303,6 +310,7 @@ std::optional<Ble::Response> Ble::Decode(std::string_view json)
     reply.sniperScope = ParseJsonInt(json, "sniperScope", 0, 10);
     reply.sniperNight = ParseJsonInt(json, "sniperNight", 0, 1);
     reply.fpsCounter = ParseJsonInt(json, "fpsCounter", 0, 2);
+    reply.fpsCounterLegacy = ParseJsonInt(json, "fpsCounterLegacy", 0, 1);
     reply.stopwatch = ParseJsonInt(json, "stopwatch", 0, 1);
     reply.gameTimer = ParseJsonInt(json, "gameTimer", 0, 3600);
 
@@ -310,6 +318,8 @@ std::optional<Ble::Response> Ble::Decode(std::string_view json)
     reply.lightBrightness = ParseJsonInt(json, "lightBrightness", 0, 14);
     reply.lightTemp = ParseJsonInt(json, "lightTemp", 0, 2);
     reply.lightColor = ParseJsonInt(json, "lightColor", 0, 4);
+    reply.backLightMode = ParseJsonInt(json, "backLightMode", 0, 5);
+    reply.backLightColor = ParseJsonInt(json, "backLightColor", 0, 11);
 
     reply.soundOutput = ParseJsonInt(json, "soundOutput", 0, 16);
     reply.appliedCount = ParseJsonInt(json, "applied", 0, 100);
@@ -356,6 +366,7 @@ void Ble::ApplyResponseToState(Response const& r, GPro::MonitorState& s)
     if (r.sniperScope) s.sniperScope = *r.sniperScope;
     if (r.sniperNight) s.sniperNight = *r.sniperNight;
     if (r.fpsCounter) s.fpsCounter = *r.fpsCounter;
+    if (r.fpsCounterLegacy) s.fpsCounterLegacy = *r.fpsCounterLegacy;
     if (r.stopwatch) s.stopwatch = *r.stopwatch;
     if (r.gameTimer) s.gameTimer = *r.gameTimer;
 
@@ -363,6 +374,8 @@ void Ble::ApplyResponseToState(Response const& r, GPro::MonitorState& s)
     if (r.lightBrightness) s.lightBrightness = *r.lightBrightness;
     if (r.lightTemp) s.lightTemp = *r.lightTemp;
     if (r.lightColor) s.lightColor = *r.lightColor;
+    if (r.backLightMode) s.backLightMode = *r.backLightMode;
+    if (r.backLightColor) s.backLightColor = *r.backLightColor;
 
     if (r.soundOutput) s.soundOutput = *r.soundOutput;
     if (r.command == Command::FullState && r.ok) s.fullStateLoaded = true;

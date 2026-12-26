@@ -813,6 +813,9 @@ final class MonitorController {
             case "fps_counter":
                 return (value >= 0 && value <= 2) ? putGameUi("monitor_menu_fps_counter", value) : "invalid_argument";
 
+            case "fps_counter_legacy":
+                return (value == 0 || value == 1) ? putGameUi("key_free_sync_frame_enable", value) : "invalid_argument";
+
             case "stopwatch":
                 return (value == 0 || value == 1) ? putGameUi("monitor_menu_stopwatch", value) : "invalid_argument";
 
@@ -970,6 +973,52 @@ final class MonitorController {
         return ok ? null : "unavailable";
     }
 
+    /**
+     * 2025 Redmi G Pro 27U back RGB atmosphere light:
+     * mode: 0=off, 1=solid, 2=breath, 3=rainbow dream, 4=marquee, 5=screen sync
+     * color: 0..11 (12 preset colors; hardware value = color + 1 for modes 1/2)
+     */
+    String setBackLight(int mode, int color) {
+        if (mode < 0 || mode > 5 || color < 0 || color > 11) {
+            return "invalid_argument";
+        }
+        if (!ensureLedJar()) return "unavailable";
+        if (mode == 0) {
+            putGlobal("atmosphere_light_switcher", 0);
+            putGlobal("atmosphere_light_same_color", 0);
+            putGlobal("picture_pixel_report_en", 0);
+            boolean ok = TvServiceBridge.runArgs("CLASSPATH=" + LED_JAR, "/system/bin/app_process", CACHE_DIR,
+                    "ColorfulLedTool", "raw", "0", "1");
+            return ok ? null : "unavailable";
+        }
+        if (mode == 5) {
+            putGlobal("atmosphere_light_switcher", 1);
+            putGlobal("atmosphere_light_same_color", 1);
+            putGlobal("picture_pixel_report_en", 1);
+            boolean ok = TvServiceBridge.runArgs("CLASSPATH=" + LED_JAR, "/system/bin/app_process", CACHE_DIR,
+                    "ColorfulLedTool", "raw", "5", "1");
+            return ok ? null : "unavailable";
+        }
+        putGlobal("atmosphere_light_switcher", 1);
+        putGlobal("atmosphere_light_same_color", 0);
+        putGlobal("picture_pixel_report_en", 0);
+        putGlobal("atmosphere_light_effect", mode - 1);
+        if (mode == 1 || mode == 2) {
+            putGlobal("atmosphere_light_preset_color", color);
+        }
+        int hwColor = (mode == 1 || mode == 2) ? (color + 1) : 1;
+        boolean ok = TvServiceBridge.runArgs("CLASSPATH=" + LED_JAR, "/system/bin/app_process", CACHE_DIR,
+                "ColorfulLedTool", "raw", Integer.toString(mode), Integer.toString(hwColor));
+        return ok ? null : "unavailable";
+    }
+
+    private int readBackLightMode() {
+        if (setting("atmosphere_light_switcher", 0) == 0) return 0;
+        if (setting("atmosphere_light_same_color", 0) == 1) return 5;
+        int eff = setting("atmosphere_light_effect", 0);
+        return Math.max(1, Math.min(4, eff + 1));
+    }
+
     String sendKey(String keycode) {
         if (keycode == null || !ALLOWED_KEYS.contains(keycode)) return "invalid_argument";
         return TvServiceBridge.runArgs("input", "keyevent", keycode) ? null : "unavailable";
@@ -1018,6 +1067,7 @@ final class MonitorController {
             case "sniper_scope":       return "sniperScope";
             case "sniper_night":       return "sniperNight";
             case "fps_counter":        return "fpsCounter";
+            case "fps_counter_legacy": return "fpsCounterLegacy";
             case "stopwatch":          return "stopwatch";
             case "game_timer":         return "gameTimer";
             case "sound_output":       return "soundOutput";
@@ -1136,7 +1186,7 @@ final class MonitorController {
 
         String[] gameOrder = {
                 "crosshair", "dynamic_crosshair", "sniper_scope", "sniper_night",
-                "fps_counter", "stopwatch", "game_timer"
+                "fps_counter", "fps_counter_legacy", "stopwatch", "game_timer"
         };
         for (String key : gameOrder) {
             if (!payload.has(key)) continue;
@@ -1154,7 +1204,16 @@ final class MonitorController {
             if (err == null) applied++; else failed.put(key + ":" + err);
         }
 
-        if (payload.has("light_mode")) {
+        if (payload.has("back_light_mode")) {
+            int blm = payload.getInt("back_light_mode");
+            int blc = payload.optInt("back_light_color", 0);
+            if (sameInt(cur, "backLightMode", blm) && sameInt(cur, "backLightColor", blc)) {
+                applied++;
+            } else {
+                String err = setBackLight(blm, blc);
+                if (err == null) applied++; else failed.put("back_light:" + err);
+            }
+        } else if (payload.has("light_mode")) {
             int lm = payload.getInt("light_mode");
             int li = payload.optInt("light_brightness", 9);
             int lt = payload.optInt("light_temp", 1);
@@ -1374,6 +1433,7 @@ final class MonitorController {
         body.put("sniperScope", setting("mt_game_scope", 0));
         body.put("sniperNight", setting("mt_game_scope_night", 0));
         body.put("fpsCounter", setting("monitor_menu_fps_counter", 0));
+        body.put("fpsCounterLegacy", setting("key_free_sync_frame_enable", 0));
         body.put("stopwatch", setting("monitor_menu_stopwatch", 0));
         body.put("gameTimer", setting("monitor_menu_timer", 0));
 
@@ -1381,6 +1441,8 @@ final class MonitorController {
         body.put("lightBrightness", setting("atmosphere_light_illumination", 9));
         body.put("lightTemp", setting("atmosphere_light_color_temp", 1));
         body.put("lightColor", setting("atmosphere_light_color_value", 0));
+        body.put("backLightMode", readBackLightMode());
+        body.put("backLightColor", Math.max(0, Math.min(11, setting("atmosphere_light_preset_color", 0))));
 
         int soundOut = setting(SOUND_OUTPUT_KEY, 0);
         if (soundOut == 3) soundOut = 8;

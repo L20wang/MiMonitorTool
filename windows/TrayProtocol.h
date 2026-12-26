@@ -26,6 +26,7 @@ namespace TrayProtocol
     constexpr ULONG_PTR SendKeyId          = 10;
     constexpr ULONG_PTR ScanResultsJsonId  = 11;
     constexpr ULONG_PTR InstallCompanionId = 12;
+    constexpr ULONG_PTR SetBackLightId     = 13;
 
     enum class View { TogglePanel, Panel, Settings, SettingsPresets, Remote, Hud, PreviewHud };
 
@@ -72,6 +73,12 @@ namespace TrayProtocol
         int colorValue{ 0 };
     };
 
+    struct BackLightPayload
+    {
+        int mode{ 0 };
+        int color{ 0 };
+    };
+
     struct Snapshot
     {
         GPro::MonitorState monitor{};
@@ -95,6 +102,10 @@ namespace TrayProtocol
         GPro::MonitorModel detectedModel{ GPro::MonitorModel::Auto };
         bool hasUsbC{ true };
         bool hasEarc{ true };
+        bool hasGameTimer{ true };
+        bool hasStopwatch{ true };
+        bool fpsBinaryOnly{ false };
+        bool hasBackRgbLight{ false };
         bool hudIsVolume{ true };
     };
 }

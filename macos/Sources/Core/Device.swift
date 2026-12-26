@@ -108,12 +108,33 @@ enum Device {
         case "crosshair":
             return Adb.shell("settings put global front_sight_index \(value) && am broadcast -a mitv.picture.change.picmode") != nil
         case "fps_counter":
-            return Adb.shell("settings put global monitor_menu_fps_counter \(value)") != nil
+            return Adb.shell("settings put global monitor_menu_fps_counter \(value) && am broadcast -a mitv.picture.change.picmode --user all") != nil
+        case "fps_counter_legacy":
+            return Adb.shell("settings put global key_free_sync_frame_enable \(value == 1 ? 1 : 0) && am broadcast -a mitv.picture.change.picmode --user all") != nil
         case "sound_output":
             return Adb.shell("settings put global mitv.settings.db.sound.device.output_device \(value)") != nil
         default:
             return false
         }
+    }
+
+    static func setBackLightAdb(mode: Int, color: Int) -> Bool {
+        guard (0...5).contains(mode), (0...11).contains(color) else { return false }
+        if mode == 0 {
+            _ = Adb.shell("settings put global atmosphere_light_switcher 0; settings put global atmosphere_light_same_color 0; settings put global picture_pixel_report_en 0")
+            return Adb.tvServiceRun(["CLASSPATH=\(ledJar)", "/system/bin/app_process", cacheDir, "ColorfulLedTool", "raw", "0", "1"]) != nil
+        }
+        if mode == 5 {
+            _ = Adb.shell("settings put global atmosphere_light_switcher 1; settings put global atmosphere_light_same_color 1; settings put global picture_pixel_report_en 1")
+            return Adb.tvServiceRun(["CLASSPATH=\(ledJar)", "/system/bin/app_process", cacheDir, "ColorfulLedTool", "raw", "5", "1"]) != nil
+        }
+        var cmd = "settings put global atmosphere_light_switcher 1; settings put global atmosphere_light_same_color 0; settings put global picture_pixel_report_en 0; settings put global atmosphere_light_effect \(mode - 1)"
+        if mode == 1 || mode == 2 {
+            cmd += "; settings put global atmosphere_light_preset_color \(color)"
+        }
+        _ = Adb.shell(cmd)
+        let hwColor = (mode == 1 || mode == 2) ? (color + 1) : 1
+        return Adb.tvServiceRun(["CLASSPATH=\(ledJar)", "/system/bin/app_process", cacheDir, "ColorfulLedTool", "raw", "\(mode)", "\(hwColor)"]) != nil
     }
 
     static func quickQueryAdb() -> (state: MonitorState, marketName: String)? {

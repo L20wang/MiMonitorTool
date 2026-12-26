@@ -67,6 +67,10 @@ TrayProtocol::Snapshot AppState::Snapshot() const
     snap.detectedModel = m_detectedModel;
     snap.hasUsbC = m_capabilities.hasUsbC;
     snap.hasEarc = m_capabilities.hasEarc;
+    snap.hasGameTimer = m_capabilities.hasGameTimer;
+    snap.hasStopwatch = m_capabilities.hasStopwatch;
+    snap.fpsBinaryOnly = m_capabilities.fpsBinaryOnly;
+    snap.hasBackRgbLight = m_capabilities.hasBackRgbLight;
     snap.hudIsVolume = m_hudIsVolume;
     return snap;
 }
@@ -285,6 +289,7 @@ void AppState::RestoreHeldParams(GPro::MonitorState const& prev, std::chrono::st
     if (IsParamHeld("sniper_scope", now))       m_monitor.sniperScope = prev.sniperScope;
     if (IsParamHeld("sniper_night", now))       m_monitor.sniperNight = prev.sniperNight;
     if (IsParamHeld("fps_counter", now))        m_monitor.fpsCounter = prev.fpsCounter;
+    if (IsParamHeld("fps_counter_legacy", now)) m_monitor.fpsCounterLegacy = prev.fpsCounterLegacy;
     if (IsParamHeld("stopwatch", now))          m_monitor.stopwatch = prev.stopwatch;
     if (IsParamHeld("game_timer", now))         m_monitor.gameTimer = prev.gameTimer;
     if (IsParamHeld("screen_light", now))
@@ -293,6 +298,11 @@ void AppState::RestoreHeldParams(GPro::MonitorState const& prev, std::chrono::st
         m_monitor.lightBrightness = prev.lightBrightness;
         m_monitor.lightTemp = prev.lightTemp;
         m_monitor.lightColor = prev.lightColor;
+    }
+    if (IsParamHeld("back_light", now))
+    {
+        m_monitor.backLightMode = prev.backLightMode;
+        m_monitor.backLightColor = prev.backLightColor;
     }
     if (IsParamHeld("sound_output", now))       m_monitor.soundOutput = prev.soundOutput;
     if (IsParamHeld("ui_4k", now))              m_monitor.ui4k = prev.ui4k;
@@ -743,6 +753,7 @@ void AppState::SetParam(std::string const& key, int value)
     else if (key == "sniper_scope") m_monitor.sniperScope = value;
     else if (key == "sniper_night") m_monitor.sniperNight = value ? 1 : 0;
     else if (key == "fps_counter") m_monitor.fpsCounter = std::clamp(value, 0, 2);
+    else if (key == "fps_counter_legacy") m_monitor.fpsCounterLegacy = value ? 1 : 0;
     else if (key == "stopwatch") m_monitor.stopwatch = value ? 1 : 0;
     else if (key == "game_timer") m_monitor.gameTimer = value;
     else if (key == "sound_output") m_monitor.soundOutput = value;
@@ -833,6 +844,31 @@ void AppState::SetScreenLight(int mode, int brightness, int colorTemp, int color
         std::thread([self, m, br, ct, cv, connection] {
             if (connection != self->m_connection) return;
             Mtk::SetScreenLight(m, br, ct, cv);
+        }).detach();
+    }
+}
+
+void AppState::SetBackLight(int mode, int color)
+{
+    if (!m_online) return;
+    m_monitor.backLightMode = std::clamp(mode, 0, 5);
+    m_monitor.backLightColor = std::clamp(color, 0, 11);
+    HoldParam("back_light");
+    Notify();
+
+    if (IsCompanion())
+    {
+        if (auto line = Ble::BackLightLine(m_monitor.backLightMode, m_monitor.backLightColor))
+            SendBluetoothRaw(Ble::Command::Atmos, std::move(*line), {});
+    }
+    else
+    {
+        auto self = shared_from_this();
+        auto connection = m_connection.load();
+        int m = m_monitor.backLightMode, c = m_monitor.backLightColor;
+        std::thread([self, m, c, connection] {
+            if (connection != self->m_connection) return;
+            Mtk::SetBackLight(m, c);
         }).detach();
     }
 }

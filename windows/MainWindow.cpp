@@ -791,6 +791,16 @@ StackPanel MainWindow::BuildGameTab()
     });
     toolsRow.Children().Append(m_fpsCombo);
 
+    m_fpsBinarySwitch = ToggleSwitch();
+    m_fpsBinarySwitch.Header(box_value(L"FPS 帧率显示"));
+    m_fpsBinarySwitch.OnContent(box_value(L"开"));
+    m_fpsBinarySwitch.OffContent(box_value(L"关"));
+    m_fpsBinarySwitch.Visibility(Visibility::Collapsed);
+    m_fpsBinarySwitch.Toggled([this](auto const&, auto const&) {
+        if (!m_syncingControls) m_sendParam("fps_counter_legacy", m_fpsBinarySwitch.IsOn() ? 1 : 0);
+    });
+    toolsRow.Children().Append(m_fpsBinarySwitch);
+
     m_timerCombo = makeCombo(L"游戏定时器", { L"关", L"1 分钟", L"5 分钟", L"30 分钟", L"60 分钟" });
     m_timerCombo.SelectionChanged([this](auto const&, auto const&) {
         int idx = m_timerCombo.SelectedIndex();
@@ -825,8 +835,12 @@ StackPanel MainWindow::BuildLightRemoteTab()
         if (OnSetScreenLight) OnSetScreenLight(mode, bright, temp, color);
     };
 
-    tab.Children().Append(label(L"屏幕炫彩灯模式"));
-    tab.Children().Append(BuildOptionRow(
+    // 26/32U bottom screen light panel
+    m_screenLightPanel = StackPanel();
+    m_screenLightPanel.Spacing(10);
+
+    m_screenLightPanel.Children().Append(label(L"屏幕炫彩灯模式"));
+    m_screenLightPanel.Children().Append(BuildOptionRow(
         { { 0, L"照明" }, { 1, L"氛围" }, { 2, L"纯色" }, { 3, L"循环" }, { 4, L"关" } },
         m_lightModeButtons,
         [this, applyLight](int m) {
@@ -857,23 +871,99 @@ StackPanel MainWindow::BuildLightRemoteTab()
     m_lightBrightValue.VerticalAlignment(VerticalAlignment::Center);
     Grid::SetColumn(m_lightBrightValue, 2);
     brightRow.Children().Append(m_lightBrightValue);
-    tab.Children().Append(brightRow);
+    m_screenLightPanel.Children().Append(brightRow);
 
-    tab.Children().Append(label(L"照明色温"));
-    tab.Children().Append(BuildOptionRow(
+    m_screenLightPanel.Children().Append(label(L"照明色温"));
+    m_screenLightPanel.Children().Append(BuildOptionRow(
         { { 0, L"冷白" }, { 1, L"标准" }, { 2, L"暖光" } },
         m_lightTempButtons,
         [this, applyLight](int t) {
             applyLight(0, m_state.monitor.lightBrightness, t, m_state.monitor.lightColor);
         }));
 
-    tab.Children().Append(label(L"纯色预设"));
-    tab.Children().Append(BuildOptionRow(
+    m_screenLightPanel.Children().Append(label(L"纯色预设"));
+    m_screenLightPanel.Children().Append(BuildOptionRow(
         { { 0, L"青" }, { 1, L"红" }, { 2, L"蓝" }, { 3, L"绿" }, { 4, L"紫" } },
         m_lightColorButtons,
         [this, applyLight](int c) {
             applyLight(2, m_state.monitor.lightBrightness, m_state.monitor.lightTemp, c);
         }));
+    tab.Children().Append(m_screenLightPanel);
+
+    // 25-model 27U back RGB atmosphere light panel
+    auto applyBackLight = [this](int mode, int color) {
+        if (OnSetBackLight) OnSetBackLight(mode, color);
+    };
+    m_backLightPanel = StackPanel();
+    m_backLightPanel.Spacing(8);
+    m_backLightPanel.Visibility(Visibility::Collapsed);
+
+    m_backLightPanel.Children().Append(label(L"背部氛围灯模式"));
+    m_backLightPanel.Children().Append(BuildOptionRow(
+        { { 0, L"关" }, { 1, L"常亮" }, { 2, L"呼吸" } },
+        m_backLightModeButtons,
+        [this, applyBackLight](int m) {
+            applyBackLight(m, m_state.monitor.backLightColor);
+        }));
+    m_backLightPanel.Children().Append(BuildOptionRow(
+        { { 3, L"七彩梦境" }, { 4, L"七彩跑马灯" }, { 5, L"屏幕同色" } },
+        m_backLightModeButtons,
+        [this, applyBackLight](int m) {
+            applyBackLight(m, m_state.monitor.backLightColor);
+        }));
+
+    m_backLightColorPanel = StackPanel();
+    m_backLightColorPanel.Spacing(6);
+    m_backLightColorPanel.Children().Append(label(L"预设颜色（12 色）"));
+    static constexpr struct { int idx; uint8_t r; uint8_t g; uint8_t b; wchar_t const* tip; } kBackColors[12] = {
+        {  0, 0x1E, 0x64, 0xFF, L"深蓝" },
+        {  1, 0x20, 0x96, 0xFF, L"天蓝" },
+        {  2, 0x00, 0xE5, 0xD0, L"青色" },
+        {  3, 0x14, 0xE0, 0x50, L"绿色" },
+        {  4, 0xFF, 0xF2, 0x75, L"浅黄" },
+        {  5, 0xFF, 0xE0, 0x1B, L"黄色" },
+        {  6, 0xFF, 0xA5, 0x1F, L"橙黄" },
+        {  7, 0xFF, 0x5A, 0x1F, L"橙红" },
+        {  8, 0xFF, 0x20, 0x20, L"红色" },
+        {  9, 0xFF, 0x2A, 0x85, L"玫红" },
+        { 10, 0xD9, 0x46, 0xEF, L"粉紫" },
+        { 11, 0x8B, 0x3D, 0xFF, L"紫色" },
+    };
+    for (int row = 0; row < 2; ++row)
+    {
+        Grid colorRow;
+        colorRow.ColumnSpacing(6);
+        for (int col = 0; col < 6; ++col)
+        {
+            AddColumn(colorRow, GridUnitType::Star, 1);
+            auto const& c = kBackColors[row * 6 + col];
+            ToggleButton btn;
+            btn.HorizontalAlignment(HorizontalAlignment::Stretch);
+            btn.MinHeight(30);
+            btn.Padding(Thickness{ 4, 4, 4, 4 });
+            btn.CornerRadius(CornerRadius{ 6, 6, 6, 6 });
+            ToolTipService::SetToolTip(btn, box_value(c.tip));
+            Border swatch;
+            swatch.Width(16);
+            swatch.Height(16);
+            swatch.CornerRadius(CornerRadius{ 8, 8, 8, 8 });
+            swatch.Background(SolidColorBrush(winrt::Windows::UI::Color{ 0xFF, c.r, c.g, c.b }));
+            btn.Content(swatch);
+            int colorIdx = c.idx;
+            btn.Click([this, applyBackLight, colorIdx](auto const&, auto const&) {
+                if (m_syncingControls) return;
+                int curMode = m_state.monitor.backLightMode;
+                int targetMode = (curMode == 1 || curMode == 2) ? curMode : 1;
+                applyBackLight(targetMode, colorIdx);
+            });
+            Grid::SetColumn(btn, col);
+            colorRow.Children().Append(btn);
+            m_backLightColorButtons.push_back({ colorIdx, btn });
+        }
+        m_backLightColorPanel.Children().Append(colorRow);
+    }
+    m_backLightPanel.Children().Append(m_backLightColorPanel);
+    tab.Children().Append(m_backLightPanel);
 
     tab.Children().Append(label(L"信号源"));
     tab.Children().Append(BuildOptionRow(
@@ -1237,8 +1327,23 @@ void MainWindow::UpdateGameControls()
     m_dynCrosshairSwitch.IsOn(m.dynamicCrosshair == 1); m_dynCrosshairSwitch.IsEnabled(online);
     m_sniperCombo.SelectedIndex(IndexOfValue(kSniperValues, m.sniperScope));     m_sniperCombo.IsEnabled(online);
     m_sniperNightSwitch.IsOn(m.sniperNight == 1);  m_sniperNightSwitch.IsEnabled(online);
-    m_fpsCombo.SelectedIndex(IndexOfValue(kFpsValues, m.fpsCounter));            m_fpsCombo.IsEnabled(online);
+    if (m_state.fpsBinaryOnly)
+    {
+        m_fpsCombo.Visibility(Visibility::Collapsed);
+        m_fpsBinarySwitch.Visibility(Visibility::Visible);
+        m_fpsBinarySwitch.IsOn(m.fpsCounterLegacy == 1);
+        m_fpsBinarySwitch.IsEnabled(online);
+    }
+    else
+    {
+        m_fpsCombo.Visibility(Visibility::Visible);
+        m_fpsBinarySwitch.Visibility(Visibility::Collapsed);
+        m_fpsCombo.SelectedIndex(IndexOfValue(kFpsValues, m.fpsCounter));
+        m_fpsCombo.IsEnabled(online);
+    }
+    m_stopwatchSwitch.Visibility(m_state.hasStopwatch ? Visibility::Visible : Visibility::Collapsed);
     m_stopwatchSwitch.IsOn(m.stopwatch == 1);      m_stopwatchSwitch.IsEnabled(online);
+    m_timerCombo.Visibility(m_state.hasGameTimer ? Visibility::Visible : Visibility::Collapsed);
     m_timerCombo.SelectedIndex(IndexOfValue(kTimerValues, m.gameTimer));         m_timerCombo.IsEnabled(online);
 }
 
@@ -1246,9 +1351,18 @@ void MainWindow::UpdateLightControls()
 {
     auto const& m = m_state.monitor;
     bool online = m_state.online;
+    if (m_screenLightPanel)
+        m_screenLightPanel.Visibility(m_state.hasBackRgbLight ? Visibility::Collapsed : Visibility::Visible);
+    if (m_backLightPanel)
+        m_backLightPanel.Visibility(m_state.hasBackRgbLight ? Visibility::Visible : Visibility::Collapsed);
+    if (m_backLightColorPanel)
+        m_backLightColorPanel.Visibility((m.backLightMode == 1 || m.backLightMode == 2) ? Visibility::Visible : Visibility::Collapsed);
+
     for (auto const& b : m_lightModeButtons) { b.button.IsChecked(b.value == m.lightMode); b.button.IsEnabled(online); }
     for (auto const& b : m_lightTempButtons) { b.button.IsChecked(b.value == m.lightTemp); b.button.IsEnabled(online); }
     for (auto const& b : m_lightColorButtons) { b.button.IsChecked(b.value == m.lightColor); b.button.IsEnabled(online); }
+    for (auto const& b : m_backLightModeButtons) { b.button.IsChecked(b.value == m.backLightMode); b.button.IsEnabled(online); }
+    for (auto const& b : m_backLightColorButtons) { b.button.IsChecked(b.value == m.backLightColor); b.button.IsEnabled(online); }
     for (auto const& b : m_sourceButtons)
     {
         b.button.Visibility((b.value == 30 && !m_state.hasUsbC) ? Visibility::Collapsed : Visibility::Visible);

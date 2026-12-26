@@ -762,6 +762,17 @@ public final class BleControlService extends Service {
                     }
                     break;
                 }
+                case "ATMOS": {
+                    String[] parts = argStr.split(" ");
+                    if (parts.length != 2) {
+                        error = "invalid_argument";
+                    } else {
+                        error = monitor.setBackLight(
+                                parseIntStrict(parts[0]),
+                                parseIntStrict(parts[1]));
+                    }
+                    break;
+                }
                 case "KEY":
                     error = monitor.sendKey(argStr);
                     break;
