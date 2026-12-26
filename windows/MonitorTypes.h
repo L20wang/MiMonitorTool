@@ -373,7 +373,7 @@ namespace GPro
         return out;
     }
 
-    // Multi-signal monitor model detection combining Android companion properties and host EDID.
+    // Multi-signal monitor model detection combining host EDID (highest confidence) and Android properties.
     inline MonitorModel DetectMonitorModel(
         std::string_view reportedModelId,
         std::string_view androidProductModel,
@@ -382,34 +382,37 @@ namespace GPro
         std::string_view edidProductCode,
         std::string_view edidFriendlyName)
     {
-        if (auto explicitId = ParseMonitorModel(reportedModelId); explicitId != MonitorModel::Auto)
-            return explicitId;
-
-        auto pm = ToLowerAscii(androidProductModel);
-        auto dc = ToLowerAscii(androidDeviceCode);
+        (void)androidProductModel;
+        (void)androidDeviceCode;
         auto mn = ToLowerAscii(androidMarketName);
         auto ep = ToLowerAscii(edidProductCode);
         auto ef = ToLowerAscii(edidFriendlyName);
 
-        // 1. Exact hardware IDs (highest confidence)
-        // Redmi G Pro 27U 2025: EDID XMI27B3, Android MiTV-MFFU1 / beekeeper, P27UDA
-        if (ep == "xmi27b3" || pm == "mitv-mffu1" || dc == "beekeeper" ||
-            mn.find("p27uda") != std::string::npos || ef.find("p27uda") != std::string::npos)
-            return MonitorModel::RedmiGPro27U_2025;
+        // 1. Exact panel EDID product codes (highest confidence — uniquely identifies panel/generation,
+        //    whereas Android Build.MODEL "MiTV-MFFU1" / "beekeeper" is shared across 27U and 32U boards)
+        if (ep == "xmi300a") return MonitorModel::RedmiGPro32U_2026;
+        if (ep == "xmi3009") return MonitorModel::RedmiGPro27U_2026;
+        if (ep == "xmi27b3") return MonitorModel::RedmiGPro27U_2025;
 
-        // Redmi G Pro 27U 2026: EDID XMI3009, P27UEA
-        if (ep == "xmi3009" || mn.find("p27uea") != std::string::npos || ef.find("p27uea") != std::string::npos)
-            return MonitorModel::RedmiGPro27U_2026;
-
-        // Redmi G Pro 32U 2026: P32UEA or any 32U name (32U only exists in 2026 lineup)
-        if (mn.find("p32uea") != std::string::npos || ef.find("p32uea") != std::string::npos ||
-            mn.find("32u") != std::string::npos || ef.find("32u") != std::string::npos)
+        // 2. Explicit model codes / names in EDID friendly name or Android marketName
+        if (ef.find("p32uea") != std::string::npos || mn.find("p32uea") != std::string::npos ||
+            ef.find("32u") != std::string::npos || mn.find("32u") != std::string::npos)
             return MonitorModel::RedmiGPro32U_2026;
 
-        // 2. Friendly name / market name fallbacks for 27U
-        if (mn.find("27u") != std::string::npos || ef.find("27u") != std::string::npos)
+        if (ef.find("p27uea") != std::string::npos || mn.find("p27uea") != std::string::npos)
+            return MonitorModel::RedmiGPro27U_2026;
+
+        if (ef.find("p27uda") != std::string::npos || mn.find("p27uda") != std::string::npos)
+            return MonitorModel::RedmiGPro27U_2025;
+
+        // 3. Companion-reported modelId (fallback when EDID is unavailable, e.g. monitor on another input)
+        if (auto explicitId = ParseMonitorModel(reportedModelId); explicitId != MonitorModel::Auto)
+            return explicitId;
+
+        // 4. Generic 27U friendly/market name fallback
+        if (ef.find("27u") != std::string::npos || mn.find("27u") != std::string::npos)
         {
-            if (mn.find("2025") != std::string::npos || ef.find("2025") != std::string::npos)
+            if (ef.find("2025") != std::string::npos || mn.find("2025") != std::string::npos)
                 return MonitorModel::RedmiGPro27U_2025;
             return MonitorModel::RedmiGPro27U_2026;
         }

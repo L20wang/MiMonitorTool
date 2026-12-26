@@ -1256,18 +1256,15 @@ final class MonitorController {
     }
 
     private String detectModelId(String productModel, String deviceCode, String marketName) {
-        String pm = productModel == null ? "" : productModel.toLowerCase(java.util.Locale.ROOT);
-        String dc = deviceCode == null ? "" : deviceCode.toLowerCase(java.util.Locale.ROOT);
         String mn = marketName == null ? "" : marketName.toLowerCase(java.util.Locale.ROOT);
-
-        if ("mitv-mffu1".equals(pm) || "beekeeper".equals(dc) || mn.contains("p27uda")) {
-            return "27u_2025";
+        if (mn.contains("p32uea") || mn.contains("32u")) {
+            return "32u_2026";
         }
         if (mn.contains("p27uea")) {
             return "27u_2026";
         }
-        if (mn.contains("p32uea") || mn.contains("32u")) {
-            return "32u_2026";
+        if (mn.contains("p27uda")) {
+            return "27u_2025";
         }
         if (mn.contains("27u")) {
             return mn.contains("2025") ? "27u_2025" : "27u_2026";

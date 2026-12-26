@@ -276,12 +276,13 @@ static int TestVolumeAndPlacement()
 
 static int TestMonitorModelDetection()
 {
-    CHECK(DetectMonitorModel("", "MiTV-MFFU1", "beekeeper", "", "", "") == MonitorModel::RedmiGPro27U_2025);
-    CHECK(DetectMonitorModel("", "", "", "", "XMI27B3", "Redmi G Pro 27U") == MonitorModel::RedmiGPro27U_2025);
-    CHECK(DetectMonitorModel("", "", "", "", "XMI3009", "Redmi G Pro 27U") == MonitorModel::RedmiGPro27U_2026);
+    CHECK(DetectMonitorModel("", "MiTV-MFFU1", "beekeeper", "", "XMI300A", "") == MonitorModel::RedmiGPro32U_2026);
+    CHECK(DetectMonitorModel("27u_2025", "MiTV-MFFU1", "beekeeper", "", "XMI300A", "") == MonitorModel::RedmiGPro32U_2026);
+    CHECK(DetectMonitorModel("", "MiTV-MFFU1", "beekeeper", "", "XMI27B3", "Redmi G Pro 27U") == MonitorModel::RedmiGPro27U_2025);
+    CHECK(DetectMonitorModel("", "MiTV-MFFU1", "beekeeper", "", "XMI3009", "Redmi G Pro 27U") == MonitorModel::RedmiGPro27U_2026);
+    CHECK(DetectMonitorModel("", "MiTV-MFFU1", "beekeeper", "", "", "") == MonitorModel::Auto);
     CHECK(DetectMonitorModel("", "", "", "REDMI显示器G Pro 32U", "", "") == MonitorModel::RedmiGPro32U_2026);
-    CHECK(DetectMonitorModel("", "", "", "", "XMI3200", "Redmi G Pro 32U") == MonitorModel::RedmiGPro32U_2026);
-    CHECK(DetectMonitorModel("27u_2025", "", "", "", "XMI3009", "Redmi G Pro 32U") == MonitorModel::RedmiGPro27U_2025);
+    CHECK(DetectMonitorModel("27u_2025", "", "", "", "", "") == MonitorModel::RedmiGPro27U_2025);
     CHECK(DetectMonitorModel("", "", "", "", "", "") == MonitorModel::Auto);
 
     auto cap25 = CapabilitiesFor(MonitorModel::RedmiGPro27U_2025);
