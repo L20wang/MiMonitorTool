@@ -857,27 +857,55 @@ final class MonitorController {
     String setSyncMode(Boolean want320, Boolean wantFreesync) {
         int src = setting(LAST_SOURCE, 23);
         if (isDpSource(src)) {
+            Map<String, Integer> cur = batchGetJni(
+                    "g_fusion_picture__dp_edid_version",
+                    "g_video__dp_adaptive_sync",
+                    "g_video__freesync_switch");
+            boolean needFs = false;
+            int targetFs = 0;
             if (wantFreesync != null) {
-                int v = wantFreesync ? 1 : 0;
-                boolean refresh = (want320 == null);
-                boolean okA = jniSet("g_video__dp_adaptive_sync", v, 3, false);
-                boolean okB = jniSet("g_video__freesync_switch", v, 3, refresh);
+                targetFs = wantFreesync ? 1 : 0;
+                Integer curA = cur.get("g_video__dp_adaptive_sync");
+                Integer curB = cur.get("g_video__freesync_switch");
+                needFs = (curA == null || curA != targetFs || curB == null || curB != targetFs);
+            }
+            boolean need320 = false;
+            int targetEdid = 2;
+            if (want320 != null) {
+                targetEdid = want320 ? 3 : 2;
+                Integer curEdid = cur.get("g_fusion_picture__dp_edid_version");
+                need320 = (curEdid == null || curEdid != targetEdid);
+            }
+            if (!needFs && !need320) return null;
+            if (needFs) {
+                boolean refresh = !need320;
+                boolean okA = jniSet("g_video__dp_adaptive_sync", targetFs, 3, false);
+                boolean okB = jniSet("g_video__freesync_switch", targetFs, 3, refresh);
                 if (!okA && !okB) return "unavailable";
             }
-            if (want320 != null) {
-                if (!jniSet("g_fusion_picture__dp_edid_version", want320 ? 3 : 2, 3, true)) return "unavailable";
+            if (need320) {
+                if (!jniSet("g_fusion_picture__dp_edid_version", targetEdid, 3, true)) return "unavailable";
             }
             return null;
         }
         Map<String, Integer> cur = batchGetJni("g_fusion_picture__hdmi_edid_version", "g_video__freesync_switch");
-        int curEdid = cur.getOrDefault("g_fusion_picture__hdmi_edid_version", 1);
-        int curFs = cur.getOrDefault("g_video__freesync_switch", 0);
+        int curEdid = cur.getOrDefault("g_fusion_picture__hdmi_edid_version", -1);
+        int curFs = cur.getOrDefault("g_video__freesync_switch", -1);
         boolean knownEdid = (curEdid == 1 || curEdid == 3 || curEdid == 5 || curEdid == 6);
         boolean is320 = want320 != null ? want320 : (curEdid == 5 || curEdid == 6);
         boolean isFs = wantFreesync != null ? wantFreesync
-                : (knownEdid ? (curEdid == 3 || curEdid == 5) : (curFs != 0));
-        if (!jniSet("g_video__freesync_switch", isFs ? 3 : 0, 3, false)) return "unavailable";
-        if (!jniSet("g_fusion_picture__hdmi_edid_version", hdmiEdidFor(is320, isFs), 3, true)) return "unavailable";
+                : (knownEdid ? (curEdid == 3 || curEdid == 5) : (curFs > 0));
+        int targetFs = isFs ? 3 : 0;
+        int targetEdid = hdmiEdidFor(is320, isFs);
+        if (curEdid == targetEdid && curFs == targetFs) {
+            return null; // Already at target EDID/FreeSync state — do not trigger HPD black screen
+        }
+        if (curFs != targetFs) {
+            if (!jniSet("g_video__freesync_switch", targetFs, 3, false)) return "unavailable";
+        }
+        if (curEdid != targetEdid) {
+            if (!jniSet("g_fusion_picture__hdmi_edid_version", targetEdid, 3, true)) return "unavailable";
+        }
         return null;
     }
 
@@ -972,8 +1000,13 @@ final class MonitorController {
         JSONArray failed = new JSONArray();
 
         if (payload.has("source")) {
-            String err = switchSource(payload.getInt("source"));
-            if (err == null) applied++; else failed.put("source:" + err);
+            int targetSrc = payload.getInt("source");
+            if (setting(LAST_SOURCE, -1) != targetSrc) {
+                String err = switchSource(targetSrc);
+                if (err == null) applied++; else failed.put("source:" + err);
+            } else {
+                applied++;
+            }
         }
 
         Boolean want320 = payload.has("mode_320") ? payload.getInt("mode_320") == 1 : null;

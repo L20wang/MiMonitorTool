@@ -592,24 +592,29 @@ Device::PresetApplySummary Device::ApplyPresetAdb(
         }
     }
 
-    // 2. Display sync (FreeSync & 320Hz MUST precede picture_mode!)
+    // 2. Display sync (FreeSync & 320Hz MUST precede picture_mode! Skip if already at target to avoid HPD black screen)
     bool hasFs = payload.count("freesync") > 0;
     bool has320 = payload.count("mode_320") > 0;
     if (hasFs || has320)
     {
         if (GPro::IsDpSource(working.source))
         {
-            if (hasFs) record(SetParamAdb("freesync", payload.at("freesync"), working));
-            if (has320) record(SetParamAdb("mode_320", payload.at("mode_320"), working));
+            if (hasFs && payload.at("freesync") != working.freesync)
+                record(SetParamAdb("freesync", payload.at("freesync"), working));
+            if (has320 && payload.at("mode_320") != working.mode320)
+                record(SetParamAdb("mode_320", payload.at("mode_320"), working));
         }
         else
         {
             bool want320 = has320 ? (payload.at("mode_320") == 1) : (working.mode320 == 1);
             bool wantFs = hasFs ? (payload.at("freesync") == 1) : (working.freesync == 1);
-            bool ok = Mtk::JniSet(L"g_video__freesync_switch", wantFs ? 3 : 0) &&
-                      Mtk::JniSet(L"g_fusion_picture__hdmi_edid_version", GPro::HdmiEdidFor(want320, wantFs));
-            Mtk::RefreshPQ();
-            record(ok);
+            if (want320 != (working.mode320 == 1) || wantFs != (working.freesync == 1))
+            {
+                bool ok = Mtk::JniSet(L"g_video__freesync_switch", wantFs ? 3 : 0) &&
+                          Mtk::JniSet(L"g_fusion_picture__hdmi_edid_version", GPro::HdmiEdidFor(want320, wantFs));
+                Mtk::RefreshPQ();
+                record(ok);
+            }
         }
     }
 

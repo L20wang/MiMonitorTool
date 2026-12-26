@@ -139,8 +139,10 @@ void AppState::PollWindowsHdr()
     if (nameChanged) m_monitorName = std::move(detectedName);
 
     auto hdr = HdrMonitor::QueryWindowsHdrEnabled(target ? target->deviceName : L"");
-    if (!hdr)
+    if (!target || !hdr)
     {
+        // Monitor turned off or disconnected: reset baseline so power-on is not treated as an HDR toggle
+        m_lastWindowsHdr.reset();
         if (nameChanged) Notify();
         return;
     }
@@ -151,13 +153,20 @@ void AppState::PollWindowsHdr()
     bool stateChanged = nameChanged || (m_monitor.windowsHdr != *hdr);
     m_monitor.windowsHdr = *hdr;
 
-    if (changed && m_online && !m_monitor.screenOff &&
-        std::chrono::steady_clock::now() >= m_hdrAutoFollowSuppressUntil)
+    auto now = std::chrono::steady_clock::now();
+    if (changed && m_online && !m_monitor.screenOff && now >= m_hdrAutoFollowSuppressUntil)
     {
+        m_hdrAutoFollowSuppressUntil = now + std::chrono::seconds(3);
         Log::Line(std::wstring(L"Windows HDR state changed -> ") + (*hdr ? L"HDR" : L"SDR"));
         if (Config::HdrAutoFollowPreset() && !m_presets.ActivePresetId().empty())
         {
-            ApplyPresetById(m_presets.ActivePresetId(), true);
+            // Only apply the SDR/HDR picture slot; never re-apply EDID (320Hz/FreeSync), source, or systemHdr!
+            if (auto const* preset = m_presets.FindById(m_presets.ActivePresetId()))
+            {
+                auto picPayload = GPro::ComposePictureSlotPayload(*preset, *hdr);
+                if (!picPayload.empty())
+                    ApplyPresetPayload(picPayload, preset->name, *hdr, true);
+            }
         }
         else if (Config::HdrLocalDimmingMemoryEnabled())
         {

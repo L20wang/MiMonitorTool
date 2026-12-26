@@ -242,6 +242,12 @@ static int TestBleProtocol()
     auto* cinema2 = reloaded.FindById("cinema");
     CHECK(cinema2 != nullptr);
     CHECK(cinema2->systemHdr == SystemHdrAction::ForceSdr);
+
+    auto picOnly = ComposePictureSlotPayload(*cinema2, true);
+    CHECK(picOnly.count("picture_mode") == 1);
+    CHECK(picOnly.count("mode_320") == 0);
+    CHECK(picOnly.count("freesync") == 0);
+    CHECK(picOnly.count("source") == 0);
     return 0;
 }
 

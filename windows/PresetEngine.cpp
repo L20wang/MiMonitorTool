@@ -584,6 +584,17 @@ namespace GPro
         return out;
     }
 
+    std::map<std::string, int> ComposePictureSlotPayload(PresetGroup const& preset, bool isHdr)
+    {
+        PresetGroup picOnly = preset;
+        picOnly.options.displaySync = false;
+        picOnly.options.gameTools = false;
+        picOnly.options.screenLight = false;
+        picOnly.options.audio = false;
+        picOnly.options.inputSource = false;
+        return ComposePresetPayload(picOnly, isHdr);
+    }
+
     std::string SerializePayloadJson(std::map<std::string, int> const& payload)
     {
         std::ostringstream os;

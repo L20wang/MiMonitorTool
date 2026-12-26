@@ -82,6 +82,9 @@ namespace GPro
     // Resolves the exact flat key->int map to send to hardware for a given SDR/HDR signal state
     std::map<std::string, int> ComposePresetPayload(PresetGroup const& preset, bool isHdr);
 
+    // Resolves ONLY the SDR/HDR picture slot keys (never touching source, EDID/320Hz, FreeSync, or system HDR)
+    std::map<std::string, int> ComposePictureSlotPayload(PresetGroup const& preset, bool isHdr);
+
     // Serializes resolved flat payload into compact BLE "PRESET {...}\n" JSON object (without trailing newline)
     std::string SerializePayloadJson(std::map<std::string, int> const& payload);
 
