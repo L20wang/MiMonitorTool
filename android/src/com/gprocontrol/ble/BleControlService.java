@@ -123,6 +123,9 @@ public final class BleControlService extends Service {
         if (!lanOn && (!bleOn || !hasBluetoothPermissions(context))) {
             status = bleOn ? "缺少蓝牙权限" : "已关闭";
             lanStatus = "已关闭";
+            try {
+                context.stopService(new Intent(context, BleControlService.class));
+            } catch (RuntimeException ignored) {}
             return;
         }
         try {
@@ -394,10 +397,19 @@ public final class BleControlService extends Service {
         gattEvents = null;
         response = null;
         serviceReady = false;
+        BluetoothDevice[] connectedDevices = sessions.keySet().toArray(new BluetoothDevice[0]);
         sessions.clear();
         replies.clear();
         notifying = false;
         if (previous != null) {
+            for (BluetoothDevice dev : connectedDevices) {
+                try {
+                    previous.cancelConnection(dev);
+                } catch (IllegalStateException | SecurityException ignored) {}
+            }
+            try {
+                previous.clearServices();
+            } catch (IllegalStateException | SecurityException ignored) {}
             try {
                 previous.close();
             } catch (IllegalStateException | SecurityException ignored) {}

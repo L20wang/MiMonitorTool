@@ -21,4 +21,7 @@ namespace HdrMonitor
 
     // Queries Windows DXGI IDXGIOutput6 ColorSpace for HDR (RGB_FULL_G2084_NONE_P2020)
     std::optional<bool> QueryWindowsHdrEnabled(std::wstring const& targetDeviceName = {});
+
+    // Toggles Windows HDR (Advanced Color) for the target display (or primary/all HDR-capable displays if empty)
+    bool SetWindowsHdrEnabled(bool enable, std::wstring const& targetDeviceName = {});
 }

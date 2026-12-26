@@ -129,3 +129,63 @@ std::optional<bool> HdrMonitor::QueryWindowsHdrEnabled(std::wstring const& targe
     if (!targetDeviceName.empty()) return std::nullopt;
     return anyOutput ? std::optional<bool>(anyHdr) : std::nullopt;
 }
+
+bool HdrMonitor::SetWindowsHdrEnabled(bool enable, std::wstring const& targetDeviceName)
+{
+    UINT32 pathCount = 0;
+    UINT32 modeCount = 0;
+    if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &pathCount, &modeCount) != ERROR_SUCCESS || pathCount == 0)
+        return false;
+
+    std::vector<DISPLAYCONFIG_PATH_INFO> paths(pathCount);
+    std::vector<DISPLAYCONFIG_MODE_INFO> modes(modeCount);
+    if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &pathCount, paths.data(), &modeCount, modes.data(), nullptr) != ERROR_SUCCESS)
+        return false;
+
+    bool anyApplied = false;
+    for (UINT32 i = 0; i < pathCount; ++i)
+    {
+        auto const& path = paths[i];
+        if (!targetDeviceName.empty())
+        {
+            DISPLAYCONFIG_SOURCE_DEVICE_NAME sourceName{};
+            sourceName.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+            sourceName.header.size = sizeof(sourceName);
+            sourceName.header.adapterId = path.sourceInfo.adapterId;
+            sourceName.header.id = path.sourceInfo.id;
+            if (DisplayConfigGetDeviceInfo(&sourceName.header) != ERROR_SUCCESS)
+                continue;
+            if (targetDeviceName != sourceName.viewGdiDeviceName)
+                continue;
+        }
+
+        DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO getInfo{};
+        getInfo.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO;
+        getInfo.header.size = sizeof(getInfo);
+        getInfo.header.adapterId = path.targetInfo.adapterId;
+        getInfo.header.id = path.targetInfo.id;
+        if (DisplayConfigGetDeviceInfo(&getInfo.header) != ERROR_SUCCESS)
+            continue;
+        if (!getInfo.advancedColorSupported)
+            continue;
+
+        if (static_cast<bool>(getInfo.advancedColorEnabled) == enable)
+        {
+            anyApplied = true;
+            if (!targetDeviceName.empty()) break;
+            continue;
+        }
+
+        DISPLAYCONFIG_SET_ADVANCED_COLOR_STATE setState{};
+        setState.header.type = DISPLAYCONFIG_DEVICE_INFO_SET_ADVANCED_COLOR_STATE;
+        setState.header.size = sizeof(setState);
+        setState.header.adapterId = path.targetInfo.adapterId;
+        setState.header.id = path.targetInfo.id;
+        setState.enableAdvancedColor = enable ? 1u : 0u;
+        if (DisplayConfigSetDeviceInfo(&setState.header) == ERROR_SUCCESS)
+            anyApplied = true;
+
+        if (!targetDeviceName.empty()) break;
+    }
+    return anyApplied;
+}

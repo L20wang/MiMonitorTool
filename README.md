@@ -1,88 +1,152 @@
-# GProControl — Redmi G Pro 32U 原生 Windows 托盘控制台
+# GProControl — Redmi G Pro 32U 桌面控制中心
 
-融合 [Mimonitor_Toolbox](https://github.com/YiHoooong/Mimonitor_Toolbox) 的完整硬件参数控制与 [MonitorSwitch](https://github.com/HanHan666666/redmi-g-pro-27u-monitorswitch) 的 Windows 11 原生 WinUI 3 托盘弹出面板与离线蓝牙（BLE）架构，并原生内置 **SDR / HDR 双槽位预设组切换系统**。
+专为 **Redmi G Pro 32U** 显示器打造的 Windows 11 原生托盘控制台（后续将持续规划 macOS 等多端支持）。不用摸显示器背后的摇杆或找遥控器，直接在电脑右下角托盘即可调节亮度、音量、信号源、分区控光、320Hz / FreeSync、游戏准星、屏幕炫彩灯，并支持 **一键切换画质预设组 + 联动电脑系统 HDR 开关**。
 
-## 核心亮点
+<p align="center">
+  <img src="docs/images/windows-main.png" alt="GProControl Windows 主界面" width="380" />
+</p>
 
-- **Windows 11 原生 WinUI 3 托盘弹出面板**：参考 MonitorSwitch 的无边框 Desktop Acrylic 磨砂卡片设计，停靠任务栏右下角、点外自动收起、自动跟随系统深/浅色；采用「轻量 Win32 托盘常驻进程 + 按需启停 WinUI 3 渲染进程」双进程架构，后台常驻内存极低。
-- **蓝牙 BLE 离线控制 + 无线 ADB 双通道**：
-  - **蓝牙模式（推荐）**：搭配扩展版显示器端伴侣 APK（`GProControlBLE.apk`），无需 Wi-Fi 与 ADB 即可通过 BLE GATT 控制全部画质、游戏、灯效、音量、遥控及原子化预设切换。
-  - **无线 ADB 模式**：支持局域网自动扫描发现小米显示器、自动部署 `MtkDirectTool.jar` / `VolDirectTool.jar` / `ColorfulLedTool.jar`，以及一键安装 `AdbGuardian` 保活守护。
-- **预设组切换系统（Preset Groups）**：
-  - **首页一键切换**：托盘面板首页直接以 2 列 Fluent 卡片展示常用预设（内置 `日常办公`、`FPS 竞技`、`HDR 影院`、`夜间护眼`），右键托盘图标亦可快速切换。
-  - **一键快照与自定义编辑**：随时将当前显示器全部参数保存为新预设或覆盖现有槽位；支持增删改、克隆、上下排序、勾选包含的参数大项（画面 / 刷新同步 / 游戏工具 / 屏幕灯 / 音频 / 信号源）。
-  - **SDR / HDR 独立双槽位与自动跟随**：每个预设严格隔离 SDR 与 HDR 画面槽位（避免背光/控光串味）；通过 Windows DXGI 自动监测小米显示器（EDID `XMI*`，覆盖 2025 款 `XMI27B3` 与 2026 款 `XMI3009`）的 SDR/HDR 状态，支持切换时自动套用对应槽位或分区控光记忆。
-  - **全局快捷键 + 悬浮 HUD**：每个预设可自定义全局快捷键（如 `Ctrl+Alt+1..4`），内置 `Ctrl+Alt+P` 循环切换预设；切换时屏幕底部弹出无焦点 Acrylic HUD 提示，并自动保存「无预设还原快照」。
-  - **严格硬件写入顺序**：无论蓝牙 `PRESET` 原子批量下发还是 ADB 下发，均严格遵循真机验证顺序：`信号源 → FreeSync / 320Hz → 画面模式 → 画面细项 → 游戏辅助 → 屏幕灯 → 音频`。
-- **完整硬件功能覆盖**：
-  - **快捷页**：预设组卡片、2×2 信号源切换（DP / HDMI 1 / HDMI 2 / USB-C）、精密控光四档快选、背光滑杆、音量滑杆与静音。
-  - **画面页**：画面模式（标准/游戏/电影 + 真实底层场景编号）、精密控光、色温（含自定义 RGB 三色增益）、色域、灰阶响应时间、运动补偿（MEMC）、HDR 色调映射、自动光感、动态清晰度、黑色级别/对比度/饱和度/色调/锐度、恢复模式默认。
-  - **游戏页**：320Hz 竞技模式、FreeSync Pro、准星（含仅游戏模式联动记忆）、动态准星、狙击镜与夜视、FPS 计数器、秒表、游戏定时器。
-  - **灯效与遥控页**：屏幕炫彩灯（照明/氛围/纯色/循环/关 + 亮度 + 色温 + 纯色预设）、声音输出设备切换（扬声器 / HDMI eARC / 耳机孔）、虚拟遥控器。
-  - **系统能力**：接管键盘音量键（按住 Alt 临时调系统音量，支持连按/长按加速与音量 HUD）、开机自启、显示器 4K UI 模式开关、操作日志记录。
+---
 
-## 目录结构
+## 快速上手（小白 3 步搞定）
 
+> 推荐使用 **局域网直连模式**：响应最快（毫秒级）、无需电脑带蓝牙，也无需命令行操作。
+
+### 第 1 步：下载并打开 Windows 客户端
+前往 [GitHub Releases](https://github.com/lingjiameng/MiMonitorTool/releases) 下载最新版本：
+- **标准安装版**（推荐）：`GProControl-*-Windows-x64-Setup.exe`，双击安装即可（已内置显示器端伴侣 APK）。
+- **便携免安装版**：`GProControl-*-Windows-x64.zip`，解压后双击 `GProControl.exe` 即可运行。
+
+启动后，电脑右下角任务栏会出现显示器小图标（鼠标悬停会显示 `Redmi G Pro 32U · 当前连接状态`）。
+
+### 第 2 步：在显示器开启一次「网络 ADB 调试」
+使用显示器遥控器打开显示器设置 → 关于本机 → 连续点击系统版本开启开发者模式 → 在「账号与安全 / 开发者选项」中打开 **网络 ADB 调试**（仅首次一键安装伴侣 App 时需要，装完后可随时关闭 ADB）。
+
+### 第 3 步：一键安装伴侣 App 并自动连接
+1. 点击任务栏右下角图标 → 点击左下角 **「设置与预设...」**。
+2. 「连接方式」保持默认 **「局域网直连（推荐）」**。
+3. 在 **「首次使用：通过 ADB 一键安装显示器伴侣 App」** 区域点击 **「扫描 ADB」**（或手动输入显示器 IP，如 `192.168.31.94`），点击 **「一键安装 App」**。
+4. 桌面端会自动完成：安装伴侣 App → 部署底层组件 → 授予权限与保活白名单 → **自动生成随机安全 Token 并同步到显示器与本机** → 自动拉起服务并连接。
+
+安装完成后即可畅快使用！以后电脑和显示器开机都会自动重连。
+
+---
+
+## 三种连接模式（独立并列，按需选择）
+
+在「设置与预设 → 连接设置」中可随时切换三种完全独立的模式：
+
+| 连接模式 | 适合人群 | 特点 |
+| --- | --- | --- |
+| **局域网直连（推荐）** | 电脑和显示器在同一个路由器/Wi-Fi 下 | 速度最快、滑条跟手，**不需要电脑有蓝牙**，支持 UDP 一键自动发现显示器 |
+| **蓝牙直连（BLE）** | 显示器不连 Wi-Fi / 跨网段使用 | 低功耗蓝牙直连，显示器断网也能控制全部功能 |
+| **纯 ADB 模式** | 不想在显示器上安装任何 App | 直接走显示器 5555 端口控制，支持局域网扫描与一键部署 `AdbGuardian` 保活 |
+
+> **安全说明**：显示器端伴侣 App 首次启动会生成 **10 位随机安全 Token**（不再使用固定默认密码），且支持在显示器 App 首页随时重新生成 Token，或单独关闭不需要的蓝牙/局域网服务。
+
+---
+
+## 核心功能一览
+
+### 1. 画质预设组 + 电脑系统 HDR 联动
+- **一键切换场景**：主面板首页直接展示预设卡片（默认内置 `日常办公`、`FPS 竞技`、`HDR 影院`、`夜间护眼`），支持托盘右键快速切换与全局快捷键（如 `Ctrl+Alt+1..4`、`Ctrl+Alt+P` 循环切换）。
+- **联动开关电脑系统 HDR**：每个预设可单独设置「切换时联动电脑系统 HDR」（`保持不变` / `自动开启系统 HDR` / `自动关闭系统 HDR`），例如切到 `HDR 影院` 时自动打开电脑 HDR 并套用 HDR 画面槽位，切回办公时可自动退回 SDR。预设配置采用跨平台统一格式，为后续 macOS 端共用做好准备。
+- **SDR / HDR 双槽位隔离**：每个预设独立保存 SDR 与 HDR 两套画质参数（背光、分区控光、画面模式、色温、HDR 色调映射等），不会串味；系统手动切换 HDR 时也支持自动跟随对应槽位。
+- **一键快照与还原**：随时点「+ 保存当前」把当前显示器参数存为预设；点「还原」可一键回到套用预设前的状态。
+
+### 2. 完整硬件参数控制
+- **快捷页**：预设组卡片、亮度与音量滑条、一键静音、快速刷新。
+- **画面页**：画面模式（标准 / 游戏 / 电影）、精密控光（关 / 低 / 中 / 高）、色温（含自定义 RGB 三色增益）、色域、灰阶响应时间、运动补偿（MEMC）、HDR 色调映射、自动光感、动态清晰度、黑色级别 / 对比度 / 饱和度 / 色调 / 锐度、恢复模式默认。
+- **游戏页**：320Hz 竞技模式、FreeSync Pro、游戏准星（支持仅游戏模式自动联动）、动态准星、狙击镜与夜视、FPS 计数器、秒表、游戏定时器。
+- **灯效与遥控页**：屏幕炫彩灯（照明 / 氛围 / 纯色 / 循环 / 关 + 亮度 / 色温 / 颜色）、信号源切换（DP / HDMI 1 / HDMI 2 / USB-C）、声音输出（扬声器 / HDMI eARC / 耳机孔）、虚拟遥控器。
+- **系统增强**：接管键盘音量键直控显示器音量（按住 `Alt` 临时调系统音量）、开机自启、高分屏/双模切换分辨率自适应不位移、悬浮提示 HUD。
+
+---
+
+## 常见问题（FAQ）
+
+<details>
+<summary><b>Q1：一键安装伴侣 App 时提示无法连接 ADB？</b></summary>
+
+1. 请确认电脑与显示器连接在同一个局域网（同一路由器下）。
+2. 请确认显示器已开启「网络 ADB 调试」；首次连接时，显示器屏幕可能会弹出「允许 USB/网络调试」授权框，请用遥控器勾选「始终允许」并确认。
+</details>
+
+<details>
+<summary><b>Q2：只用局域网直连，可以关掉显示器的蓝牙广播吗？</b></summary>
+
+可以。在显示器上打开 **GProControl 伴侣服务**，直接点击 **「蓝牙控制：已开启（点击关闭）」** 即可关闭蓝牙广播，仅保留局域网控制服务。
+</details>
+
+<details>
+<summary><b>Q3：如何手动安装伴侣 App 或查看配对 Token？</b></summary>
+
+如果不想通过桌面端一键安装，也可以从 Releases 下载独立的 `GProControlBLE-*.apk` 用 U 盘安装到显示器。打开 App 后首页会直接显示当前局域网 IP 和 10 位随机 **配对 Token**，抄到 Windows 端设置页保存即可。
+</details>
+
+<details>
+<summary><b>Q4：切换预设联动电脑 HDR 没生效怎么办？</b></summary>
+
+请先在 Windows 设置页 →「联动与系统」中确认「HDR 检测目标显示器」选择了你的 Redmi G Pro 32U（默认自动识别小米显示器 EDID），且当前线材与刷新率支持开启 Windows HDR。
+</details>
+
+---
+
+## 开发者构建指南
+
+<details>
+<summary>点击展开目录结构与本地编译步骤</summary>
+
+### 目录结构
 ```text
-redmi-gpro-control/
+MiMonitorTool/
 ├─ Assets/                         # 设备端运行 JAR 与 AdbGuardian APK
-├─ android/                        # 显示器端扩展 BLE 伴侣 APK（纯 Java，零第三方依赖）
-│  ├─ src/com/gprocontrol/ble/     # BleControlService / MonitorController / TvServiceBridge / 保活服务
-│  ├─ build-apk.sh                 # 纯 Android SDK CLI 构建与签名脚本
-│  └─ install-apk.sh               # 可选 ADB 一键安装与权限/无障碍配置脚本
+├─ docs/images/                    # README 界面截图
+├─ android/                        # 显示器端伴侣 APK（纯 Java，零第三方依赖）
+│  ├─ src/com/gprocontrol/ble/     # BleControlService / LanControlServer / MonitorController / TvServiceBridge
+│  ├─ build-apk.sh                 # Android SDK CLI 构建与签名脚本
+│  └─ install-apk.sh               # 可选命令行 ADB 安装脚本
 ├─ windows/                        # Windows 原生 C++/WinRT + WinUI 3 应用
 │  ├─ GProControl.vcxproj          # Visual Studio 2022 / WinUI 3 自包含工程
-│  ├─ MonitorTypes.h               # 统一硬件状态与 MTK/Xiaomi 映射表（可移植 C++17）
-│  ├─ PresetEngine.h/.cpp          # 预设组引擎：SDR/HDR 双槽位、JSON 持久化、快照与排序
-│  ├─ BleProtocolCore.h/.cpp       # 扩展 BLE v2 帧编解码与状态合并
-│  ├─ BleClient.h/.cpp             # Windows BLE GATT 长连接客户端
-│  ├─ Adb.h/.cpp & Device.h/.cpp   # 无线 ADB 串行执行器与完整硬件驱动
-│  ├─ HdrMonitor.h/.cpp            # DXGI IDXGIOutput6 HDR 实时检测与 EDID XMI 识别
-│  ├─ NetworkScan.h/.cpp           # 局域网 5555 端口并发扫描
-│  ├─ Hotkeys.h/.cpp               # Win32 全局快捷键管理
-│  ├─ MainWindow.h/.cpp            # Win11 托盘弹出面板（4 标签页 + 预设组卡片）
-│  ├─ SettingsWindow.h/.cpp        # 3 标签页设置与预设组管理器
-│  ├─ OverlayHud.h/.cpp            # 音量与预设切换 Acrylic 悬浮提示
+│  ├─ PresetEngine.h/.cpp          # 跨平台预设组引擎（SDR/HDR 双槽位 + 系统 HDR 联动）
+│  ├─ BleProtocolCore.h/.cpp       # 统一指令协议编解码（局域网 & 蓝牙共用）
+│  ├─ LanClient.h/.cpp             # 局域网 TCP 客户端与 UDP 自动发现
+│  ├─ BleClient.h/.cpp             # Windows BLE GATT 客户端
+│  ├─ Adb.h/.cpp & Device.h/.cpp   # ADB 执行器、硬件控制与一键部署伴侣 App
+│  ├─ HdrMonitor.h/.cpp            # DXGI HDR 状态检测 + DisplayConfig 系统 HDR 切换
+│  ├─ MainWindow.h/.cpp            # Win11 托盘弹出面板（自适应分辨率/DPI 切换）
+│  ├─ SettingsWindow.h/.cpp        # 连接设置 / 预设组管理 / 系统联动窗口
+│  ├─ OverlayHud.h/.cpp            # Acrylic 悬浮提示
 │  ├─ TrayHost.cpp & App.cpp       # 双进程托盘宿主与 WinUI 渲染进程 IPC
-│  ├─ tests/CoreTests.cpp          # 核心映射、预设组、BLE 协议与音量策略单元测试
-│  ├─ build.ps1 & package.ps1      # 构建与便携 ZIP / Inno Setup 安装包脚本
-│  └─ installer/GProControl.iss    # Inno Setup 安装脚本
-└─ .github/workflows/              # Windows 与 Android 自动构建 CI
+│  └─ tests/CoreTests.cpp          # 核心映射、预设组、协议与音量队列单元测试
+└─ .github/workflows/              # Windows + Android 自动编译与一体打包 CI
 ```
 
-## 构建指南
-
-### 1. 构建显示器端蓝牙伴侣 APK（Linux / macOS）
-
+### 1. 构建显示器端伴侣 APK（Linux / macOS）
 依赖：JDK 21 + Android SDK（`platforms;android-34`、`build-tools;34.0.0`）
-
 ```bash
 ./android/build-apk.sh
 # 产物：android/build/GProControlBLE.apk
-
-# 可选：经 ADB 一键安装并配置权限与保活
-./android/install-apk.sh 192.168.1.100 GProControlBLE
 ```
 
 ### 2. 构建 Windows 客户端（Windows 10/11 x64）
-
-依赖：Visual Studio 2022（「使用 C++ 的桌面开发」工作负载）+ Windows 11 SDK `10.0.22621`
-
+依赖：Visual Studio 2022（「使用 C++ 的桌面开发」）+ Windows 11 SDK `10.0.22621`
 ```powershell
 cd windows
-.\build.ps1                # 构建 Release x64（windows\build\Release\GProControl.exe）
-.\package.ps1              # 打包便携 ZIP 与 Inno Setup 安装包（windows\dist\）
+.\build.ps1
+.\package.ps1
 ```
 
 ### 3. 运行核心单元测试
-
 ```bash
-# Linux / macOS
 g++ -std=c++17 -O2 -Wall -Wextra \
   windows/tests/CoreTests.cpp windows/PresetEngine.cpp \
   windows/BleProtocolCore.cpp windows/VolumeSyncQueue.cpp \
   -pthread -o /tmp/CoreTests && /tmp/CoreTests
 ```
+</details>
+
+---
 
 ## 致谢
 

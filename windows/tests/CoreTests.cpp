@@ -228,6 +228,20 @@ static int TestBleProtocol()
     CHECK(state.backlight == 78);
     CHECK(state.EffectiveHdr());
     CHECK(state.soundOutput == 8);
+    CHECK(std::wstring(Ble::StatusText(Ble::Status::Ready, true)) == L"局域网直连已连接");
+    CHECK(std::wstring(Ble::StatusText(Ble::Status::Ready, false)) == L"蓝牙已连接");
+
+    PresetStore hdrStore;
+    auto* cinema = hdrStore.FindById("cinema");
+    CHECK(cinema != nullptr);
+    CHECK(cinema->systemHdr == SystemHdrAction::ForceHdr);
+    cinema->systemHdr = SystemHdrAction::ForceSdr;
+    std::string serialized = hdrStore.SaveToJson();
+    PresetStore reloaded;
+    CHECK(reloaded.LoadFromJson(serialized));
+    auto* cinema2 = reloaded.FindById("cinema");
+    CHECK(cinema2 != nullptr);
+    CHECK(cinema2->systemHdr == SystemHdrAction::ForceSdr);
     return 0;
 }
 

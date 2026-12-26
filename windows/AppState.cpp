@@ -136,7 +136,8 @@ void AppState::PollWindowsHdr()
     bool stateChanged = (m_monitor.windowsHdr != *hdr);
     m_monitor.windowsHdr = *hdr;
 
-    if (changed && m_online && !m_monitor.screenOff)
+    if (changed && m_online && !m_monitor.screenOff &&
+        std::chrono::steady_clock::now() >= m_hdrAutoFollowSuppressUntil)
     {
         Log::Line(std::wstring(L"Windows HDR state changed -> ") + (*hdr ? L"HDR" : L"SDR"));
         if (Config::HdrAutoFollowPreset() && !m_presets.ActivePresetId().empty())
@@ -795,16 +796,59 @@ void AppState::ApplyPresetById(std::string const& id, bool showHud)
 {
     auto const* preset = m_presets.FindById(id);
     if (!preset) return;
-    bool isHdr = m_monitor.EffectiveHdr();
+
+    bool currentHdr = m_monitor.EffectiveHdr();
     if (m_presets.ActivePresetId().empty())
     {
-        m_presets.CaptureBaselineIfUnset(m_monitor, isHdr);
+        m_presets.CaptureBaselineIfUnset(m_monitor, currentHdr);
     }
     m_presets.SetActivePresetId(id);
-    auto payload = GPro::ComposePresetPayload(*preset, isHdr);
+
+    bool desiredHdr = currentHdr;
+    bool toggledSystemHdr = false;
+    if (preset->systemHdr == GPro::SystemHdrAction::ForceHdr ||
+        preset->systemHdr == GPro::SystemHdrAction::ForceSdr)
+    {
+        desiredHdr = (preset->systemHdr == GPro::SystemHdrAction::ForceHdr);
+        auto displays = HdrMonitor::EnumerateDisplays();
+        auto target = HdrMonitor::ResolveTargetDisplay(displays, Config::HdrTargetDisplayId());
+        std::wstring targetDev = target ? target->deviceName : L"";
+        auto actualWinHdr = HdrMonitor::QueryWindowsHdrEnabled(targetDev);
+        if (!actualWinHdr || *actualWinHdr != desiredHdr)
+        {
+            if (HdrMonitor::SetWindowsHdrEnabled(desiredHdr, targetDev))
+            {
+                toggledSystemHdr = true;
+                m_hdrAutoFollowSuppressUntil = std::chrono::steady_clock::now() + std::chrono::seconds(4);
+                m_lastWindowsHdr = desiredHdr;
+                m_monitor.windowsHdr = desiredHdr;
+                Log::Line(std::wstring(L"Preset toggled Windows HDR -> ") + (desiredHdr ? L"HDR" : L"SDR"));
+            }
+        }
+    }
+
+    auto payload = GPro::ComposePresetPayload(*preset, desiredHdr);
     std::string presetName = preset->name;
     PersistPresets();
-    ApplyPresetPayload(payload, presetName, isHdr, showHud);
+
+    if (toggledSystemHdr)
+    {
+        if (showHud)
+            ShowActionHud(L"预设组 · " + Config::Utf8ToWide(presetName),
+                desiredHdr ? L"已开启系统 HDR，正在应用 HDR 画面参数…" : L"已关闭系统 HDR，正在应用 SDR 画面参数…");
+        auto self = shared_from_this();
+        auto connection = m_connection.load();
+        std::thread([self, payload = std::move(payload), presetName = std::move(presetName), desiredHdr, showHud, connection] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(900));
+            self->Post([self, payload, presetName, desiredHdr, showHud, connection] {
+                if (connection != self->m_connection) return;
+                self->ApplyPresetPayload(payload, presetName, desiredHdr, showHud);
+            });
+        }).detach();
+        return;
+    }
+
+    ApplyPresetPayload(payload, presetName, desiredHdr, showHud);
 }
 
 void AppState::CyclePreset()

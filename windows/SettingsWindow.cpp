@@ -562,6 +562,15 @@ StackPanel SettingsWindow::BuildPresetsTab()
     hkRow.Children().Append(m_hkKeyCombo);
     ed.Children().Append(hkRow);
 
+    m_edSystemHdr = ComboBox();
+    m_edSystemHdr.Header(box_value(L"切换时联动电脑系统 HDR（跨平台预设项）"));
+    m_edSystemHdr.HorizontalAlignment(HorizontalAlignment::Stretch);
+    m_edSystemHdr.Items().Append(box_value(L"保持当前系统 HDR 状态不变"));
+    m_edSystemHdr.Items().Append(box_value(L"切换时自动关闭系统 HDR（进入 SDR）"));
+    m_edSystemHdr.Items().Append(box_value(L"切换时自动开启系统 HDR（进入 HDR）"));
+    m_edSystemHdr.SelectedIndex(0);
+    ed.Children().Append(m_edSystemHdr);
+
     // Included Parameter Groups
     TextBlock grpLbl;
     grpLbl.Text(L"切换该预设时包含的参数大项：");
@@ -994,9 +1003,9 @@ void SettingsWindow::ApplyState(
     if (m_bleDetail)
     {
         if (state.lan)
-            m_bleDetail.Text(hstring(L"局域网状态：" + Ble::Detail(state.bleStatus, state.bleError, state.bleCommand)));
+            m_bleDetail.Text(hstring(L"局域网状态：" + Ble::Detail(state.bleStatus, state.bleError, state.bleCommand, true)));
         else if (state.bluetooth)
-            m_bleDetail.Text(hstring(L"蓝牙状态：" + Ble::Detail(state.bleStatus, state.bleError, state.bleCommand)));
+            m_bleDetail.Text(hstring(L"蓝牙状态：" + Ble::Detail(state.bleStatus, state.bleError, state.bleCommand, false)));
         else
             m_bleDetail.Text(L"当前为纯 ADB 模式");
     }
@@ -1177,6 +1186,8 @@ void SettingsWindow::LoadPresetIntoEditor(std::string const& id)
     auto const& keys = KeyChoices();
     for (size_t i = 0; i < keys.size(); ++i) if (keys[i].vk == p->hotkey.vkCode) { keyIdx = static_cast<int>(i); break; }
     m_hkKeyCombo.SelectedIndex(keyIdx);
+    if (m_edSystemHdr)
+        m_edSystemHdr.SelectedIndex(std::clamp(static_cast<int>(p->systemHdr), 0, 2));
 
     auto sharedOr = [&](char const* k, int def) {
         auto it = p->sharedValues.find(k);
@@ -1347,6 +1358,8 @@ void SettingsWindow::SaveEditorToPreset()
     int keyIdx = std::clamp(m_hkKeyCombo.SelectedIndex(), 0, static_cast<int>(KeyChoices().size()) - 1);
     p->hotkey.modifiers = kModChoices[modIdx];
     p->hotkey.vkCode = (modIdx == 0) ? 0 : KeyChoices()[keyIdx].vk;
+    if (m_edSystemHdr)
+        p->systemHdr = static_cast<GPro::SystemHdrAction>(std::clamp(m_edSystemHdr.SelectedIndex(), 0, 2));
 
     // Display Sync
     p->sharedValues["mode_320"] = m_edMode320.IsOn() ? 1 : 0;

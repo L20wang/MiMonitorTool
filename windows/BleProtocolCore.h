@@ -24,8 +24,8 @@ namespace Ble
         Set, ColorGains, Light, Key, ResetPic, Preset, Ping
     };
 
-    wchar_t const* StatusText(Status status);
-    std::wstring Detail(Status status, Error error, Command command);
+    wchar_t const* StatusText(Status status, bool isLan = false);
+    std::wstring Detail(Status status, Error error, Command command, bool isLan = false);
 
     std::optional<std::string> AuthLineUtf8(std::string_view tokenUtf8);
     std::optional<std::string> CommandLine(Command command, int value = 0);

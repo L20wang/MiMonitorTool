@@ -129,8 +129,25 @@ namespace
     }
 }
 
-wchar_t const* Ble::StatusText(Status status)
+wchar_t const* Ble::StatusText(Status status, bool isLan)
 {
+    if (isLan)
+    {
+        switch (status)
+        {
+        case Status::Unavailable: return L"局域网不可用";
+        case Status::PoweredOff: return L"网络已断开";
+        case Status::PermissionDenied: return L"网络权限受限";
+        case Status::Scanning: return L"正在发现显示器";
+        case Status::Connecting: return L"正在连接局域网";
+        case Status::Authenticating: return L"正在验证 Token";
+        case Status::Ready: return L"局域网直连已连接";
+        case Status::Retrying: return L"等待局域网重连";
+        case Status::AuthFailed: return L"Token 验证失败";
+        case Status::InvalidToken: return L"Token 格式无效";
+        default: return L"等待局域网连接";
+        }
+    }
     switch (status)
     {
     case Status::Unavailable: return L"蓝牙不可用";
@@ -147,16 +164,16 @@ wchar_t const* Ble::StatusText(Status status)
     }
 }
 
-std::wstring Ble::Detail(Status status, Error error, Command command)
+std::wstring Ble::Detail(Status status, Error error, Command command, bool isLan)
 {
-    if (error == Error::Unsupported) return L"显示器不支持此蓝牙操作";
-    if (error == Error::Unfinished) return L"蓝牙指令未完成";
+    if (error == Error::Unsupported) return isLan ? L"显示器不支持此操作" : L"显示器不支持此蓝牙操作";
+    if (error == Error::Unfinished) return isLan ? L"指令未完成" : L"蓝牙指令未完成";
     auto idx = static_cast<size_t>(command);
     auto name = idx < std::size(kCommandNames) ? kCommandNames[idx] : std::string_view("CMD");
     std::wstring wide(name.begin(), name.end());
     if (error == Error::NotApplied) return L"显示器未应用 " + wide;
-    if (error == Error::Failed) return L"蓝牙指令失败（" + wide + L"）";
-    return StatusText(status);
+    if (error == Error::Failed) return (isLan ? L"指令失败（" : L"蓝牙指令失败（") + wide + L"）";
+    return StatusText(status, isLan);
 }
 
 std::optional<std::string> Ble::AuthLineUtf8(std::string_view tokenUtf8)

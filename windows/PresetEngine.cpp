@@ -343,6 +343,7 @@ namespace GPro
                << "\"name\":\"" << EscapeJson(p.name) << "\","
                << "\"icon\":\"" << EscapeJson(p.iconGlyph) << "\","
                << "\"showInQuickPanel\":" << (p.showInQuickPanel ? "true" : "false") << ","
+               << "\"systemHdr\":" << static_cast<int>(p.systemHdr) << ","
                << "\"options\":{"
                << "\"picture\":" << (p.options.picture ? "true" : "false") << ","
                << "\"displaySync\":" << (p.options.displaySync ? "true" : "false") << ","
@@ -378,6 +379,11 @@ namespace GPro
                 p.iconGlyph = icon->strVal;
             if (auto quick = node.Get("showInQuickPanel"); quick && quick->type == JsonVal::Type::Bool)
                 p.showInQuickPanel = quick->boolVal;
+            if (auto sh = node.Get("systemHdr"); sh && sh->type == JsonVal::Type::Int)
+            {
+                int v = static_cast<int>(sh->intVal);
+                if (v >= 0 && v <= 2) p.systemHdr = static_cast<SystemHdrAction>(v);
+            }
 
             if (auto opts = node.Get("options"); opts && opts->type == JsonVal::Type::Object)
             {
@@ -700,6 +706,7 @@ namespace GPro
             p.id = "cinema";
             p.name = "HDR 影院";
             p.iconGlyph = "E714";
+            p.systemHdr = SystemHdrAction::ForceHdr;
             p.options.picture = true;
             p.options.displaySync = true;
             p.options.gameTools = true;

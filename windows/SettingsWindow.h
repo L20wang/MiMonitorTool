@@ -123,6 +123,7 @@ private:
     winrt::Microsoft::UI::Xaml::Controls::CheckBox m_showQuickCheck{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ComboBox m_hkModCombo{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ComboBox m_hkKeyCombo{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::ComboBox m_edSystemHdr{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::CheckBox m_optPicture{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::CheckBox m_optSync{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::CheckBox m_optGame{ nullptr };

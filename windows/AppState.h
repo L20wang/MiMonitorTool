@@ -144,6 +144,7 @@ private:
     bool m_hudIsVolume{ true };
 
     std::optional<bool> m_lastWindowsHdr;
+    std::chrono::steady_clock::time_point m_hdrAutoFollowSuppressUntil{};
 
     VolumeStepAccelerator m_volumeAccelerator;
     std::unique_ptr<VolumeSyncQueue> m_volumeQueue;

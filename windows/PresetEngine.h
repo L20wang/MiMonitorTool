@@ -42,6 +42,14 @@ namespace GPro
         bool inputSource{ false };
     };
 
+    // Cross-platform OS HDR toggle action when applying a preset (Windows DisplayConfig / future macOS CoreDisplay)
+    enum class SystemHdrAction : int
+    {
+        Unchanged = 0,
+        ForceSdr  = 1,
+        ForceHdr  = 2,
+    };
+
     // Picture slot stored separately for SDR and HDR
     struct PictureSlot
     {
@@ -55,6 +63,7 @@ namespace GPro
         std::string name;
         std::string iconGlyph{ "\xEE\x9F\xB4" }; // Default Fluent glyph codepoint string or identifier
         PresetOptions options;
+        SystemHdrAction systemHdr{ SystemHdrAction::Unchanged };
         PictureSlot sdrPicture;
         PictureSlot hdrPicture;
         std::map<std::string, int> sharedValues; // displaySync, gameTools, screenLight, audio, source

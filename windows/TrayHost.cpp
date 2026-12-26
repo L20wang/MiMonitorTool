@@ -358,37 +358,37 @@ namespace
             keys.SetCapture(capture && state->CanCaptureVolumeKeys());
             SyncPresetsToSystem();
             TrayVisualState visual = TrayVisualState::NotConfigured;
-            std::wstring tooltip = L"GProControl · 未配置设备";
+            std::wstring tooltip = L"Redmi G Pro 32U · 未配置设备";
             auto snap = state->Snapshot();
             if (snap.lan)
             {
                 if (!snap.configured)
                 {
                     visual = TrayVisualState::NotConfigured;
-                    tooltip = L"GProControl · 局域网未配置";
+                    tooltip = L"Redmi G Pro 32U · 局域网未配置";
                 }
                 else
                 {
                     visual = snap.online ? TrayVisualState::Online : TrayVisualState::Offline;
-                    tooltip = std::wstring(L"GProControl · 局域网 ") + Ble::Detail(snap.bleStatus, snap.bleError, snap.bleCommand);
+                    tooltip = std::wstring(L"Redmi G Pro 32U · ") + Ble::Detail(snap.bleStatus, snap.bleError, snap.bleCommand, true);
                     if (snap.online) tooltip += L" · " + state->CurrentSourceName();
                 }
             }
             else if (snap.bluetooth)
             {
                 visual = snap.online ? TrayVisualState::Online : TrayVisualState::Offline;
-                tooltip = L"GProControl · " + Ble::Detail(snap.bleStatus, snap.bleError, snap.bleCommand);
+                tooltip = L"Redmi G Pro 32U · " + Ble::Detail(snap.bleStatus, snap.bleError, snap.bleCommand, false);
                 if (snap.online) tooltip += L" · " + state->CurrentSourceName();
             }
             else if (snap.adbMissing)
             {
                 visual = TrayVisualState::AdbMissing;
-                tooltip = L"GProControl · 未找到 adb";
+                tooltip = L"Redmi G Pro 32U · 未找到 adb";
             }
             else if (snap.configured)
             {
                 visual = snap.online ? TrayVisualState::Online : TrayVisualState::Offline;
-                tooltip = snap.online ? L"GProControl · 已连接 " : L"GProControl · 未连接 ";
+                tooltip = snap.online ? L"Redmi G Pro 32U · ADB 已连接 " : L"Redmi G Pro 32U · ADB 未连接 ";
                 tooltip += Config::DeviceAddress().value_or(L"");
                 if (snap.online) tooltip += L" · " + state->CurrentSourceName();
             }
