@@ -74,7 +74,7 @@ struct SettingsView: View {
 
             if mode == .lan {
                 HStack {
-                    TextField("显示器局域网 IP（如 192.168.31.94）", text: $lanAddress)
+                    TextField("显示器局域网 IP（如 192.168.1.100）", text: $lanAddress)
                         .textFieldStyle(.roundedBorder)
                     Button(state.scanningLan ? "搜索中..." : "自动发现") {
                         state.discoverLanDevices()
@@ -107,7 +107,7 @@ struct SettingsView: View {
                             .font(.system(size: 11))
                             .foregroundStyle(.secondary)
                         HStack {
-                            TextField("显示器 IP（如 192.168.31.94）", text: $installIp)
+                            TextField("显示器 IP（如 192.168.1.100）", text: $installIp)
                                 .textFieldStyle(.roundedBorder)
                             Button(state.installingCompanion ? "安装中..." : "一键安装 App") {
                                 state.installCompanionApp(adbAddress: installIp)
@@ -125,7 +125,7 @@ struct SettingsView: View {
             }
 
             if mode == .adb {
-                TextField("显示器无线 ADB 地址（如 192.168.31.94:5555）", text: $adbAddress)
+                TextField("显示器无线 ADB 地址（如 192.168.1.100:5555）", text: $adbAddress)
                     .textFieldStyle(.roundedBorder)
             }
         }

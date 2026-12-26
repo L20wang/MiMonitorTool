@@ -235,7 +235,7 @@ StackPanel SettingsWindow::BuildConnectionTab()
 
     m_lanAddressField = TextBox();
     m_lanAddressField.Header(box_value(L"显示器局域网地址"));
-    m_lanAddressField.PlaceholderText(L"例如 192.168.31.94:27892");
+    m_lanAddressField.PlaceholderText(L"例如 192.168.1.100:27892");
     m_lanAddressField.MaxLength(64);
     m_lanAddressField.HorizontalAlignment(HorizontalAlignment::Stretch);
     m_lanAddressField.TextChanged([this](auto const&, auto const&) { ClearError(); });
@@ -325,7 +325,7 @@ StackPanel SettingsWindow::BuildConnectionTab()
     AddCol(installRow, GridUnitType::Auto, 0);
 
     m_installIpField = TextBox();
-    m_installIpField.PlaceholderText(L"显示器 IP（如 192.168.31.94）");
+    m_installIpField.PlaceholderText(L"显示器 IP（如 192.168.1.100）");
     m_installIpField.MaxLength(64);
     m_installIpField.HorizontalAlignment(HorizontalAlignment::Stretch);
     installRow.Children().Append(m_installIpField);

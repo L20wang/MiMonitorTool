@@ -23,9 +23,9 @@ check(MonitorModel.redmiGPro27U_2026.capabilities.hasUsbC, "27U 2026 has USB-C")
 check(MonitorModel.redmiGPro32U_2026.capabilities.hasEarc, "32U 2026 has eARC")
 
 // 2. Endpoint normalization
-check(Config.normalizeLan("192.168.31.94") == "192.168.31.94:27892", "normalizeLan default port")
-check(Config.normalizeLan("192.168.31.94:27892") == "192.168.31.94:27892", "normalizeLan explicit port")
-check(Config.normalizeAdb("192.168.31.94") == "192.168.31.94:5555", "normalizeAdb default port")
+check(Config.normalizeLan("192.168.1.100") == "192.168.1.100:27892", "normalizeLan default port")
+check(Config.normalizeLan("192.168.1.100:27892") == "192.168.1.100:27892", "normalizeLan explicit port")
+check(Config.normalizeAdb("192.168.1.100") == "192.168.1.100:5555", "normalizeAdb default port")
 check(Config.normalizeLan("bad-host") == nil, "invalid IP rejected")
 
 // 3. Protocol encode / decode & LineBuffer
