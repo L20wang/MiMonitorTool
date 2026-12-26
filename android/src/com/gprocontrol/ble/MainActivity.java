@@ -7,13 +7,20 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.provider.Settings;
+import android.view.Gravity;
+import android.view.View;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.LinearLayout;
@@ -46,11 +53,17 @@ public final class MainActivity extends Activity {
     };
 
     private final Handler ui = new Handler(Looper.getMainLooper());
+    private TextView headerBadge;
+    private TextView tokenValueView;
+    private TextView lanAddrValueView;
     private TextView statusView;
     private Button grantButton;
     private Button lanToggleButton;
     private Button bleToggleButton;
     private boolean promptedPermissions;
+    private boolean initialFocusSet;
+    private float density = 1f;
+
     private final Runnable update = new Runnable() {
         @Override
         public void run() {
@@ -59,84 +72,314 @@ public final class MainActivity extends Activity {
         }
     };
 
+    private int dp(int value) {
+        return Math.round(value * density);
+    }
+
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        density = getResources().getDisplayMetrics().density;
 
         // Ensure a per-device random token is generated on first launch
         token(this);
 
-        float density = getResources().getDisplayMetrics().density;
-        int pad = Math.round(28 * density);
-        int gap = Math.round(12 * density);
+        boolean landscape = getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE
+                || getResources().getDisplayMetrics().widthPixels >= getResources().getDisplayMetrics().heightPixels;
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(pad, pad, pad, pad);
-        root.setBackgroundColor(Color.parseColor("#14161A"));
+        root.setPadding(dp(32), dp(22), dp(32), dp(22));
+        root.setBackgroundColor(Color.parseColor("#11141A"));
+        root.setClipChildren(false);
+        root.setClipToPadding(false);
+
+        // Header bar
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams headerLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        headerLp.bottomMargin = dp(18);
+        header.setLayoutParams(headerLp);
+
+        LinearLayout titleBox = new LinearLayout(this);
+        titleBox.setOrientation(LinearLayout.VERTICAL);
+        titleBox.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
         TextView title = new TextView(this);
         title.setText("GProControl 伴侣服务");
-        title.setTextSize(26);
+        title.setTextSize(24);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setTextColor(Color.WHITE);
-        root.addView(title);
+        titleBox.addView(title);
+
+        TextView subtitle = new TextView(this);
+        subtitle.setText(resolveModelHeader());
+        subtitle.setTextSize(13);
+        subtitle.setTextColor(Color.parseColor("#8B95A5"));
+        titleBox.addView(subtitle);
+        header.addView(titleBox);
+
+        headerBadge = new TextView(this);
+        headerBadge.setTextSize(13);
+        headerBadge.setTypeface(Typeface.DEFAULT_BOLD);
+        headerBadge.setPadding(dp(12), dp(6), dp(12), dp(6));
+        header.addView(headerBadge);
+        root.addView(header);
+
+        // Main body: two-column dashboard on landscape, stacked on portrait
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(landscape ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        body.setClipChildren(false);
+        body.setClipToPadding(false);
+        body.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        // Left column: Pairing Token + LAN address + Service status cards
+        LinearLayout leftCol = new LinearLayout(this);
+        leftCol.setOrientation(LinearLayout.VERTICAL);
+        if (landscape) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.05f);
+            lp.rightMargin = dp(24);
+            leftCol.setLayoutParams(lp);
+        } else {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            lp.bottomMargin = dp(16);
+            leftCol.setLayoutParams(lp);
+        }
+
+        // Card 1: Pairing credentials
+        LinearLayout credCard = makeCard(dp(14));
+        TextView tokenLabel = makeSectionLabel("配对 Token（Windows 端连接凭据）");
+        credCard.addView(tokenLabel);
+
+        tokenValueView = new TextView(this);
+        tokenValueView.setTextSize(28);
+        tokenValueView.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        tokenValueView.setLetterSpacing(0.12f);
+        tokenValueView.setTextColor(Color.parseColor("#60A5FA"));
+        tokenValueView.setPadding(0, dp(4), 0, dp(10));
+        credCard.addView(tokenValueView);
+
+        TextView lanLabel = makeSectionLabel("局域网直连地址");
+        credCard.addView(lanLabel);
+
+        lanAddrValueView = new TextView(this);
+        lanAddrValueView.setTextSize(17);
+        lanAddrValueView.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        lanAddrValueView.setTextColor(Color.parseColor("#E2E8F0"));
+        lanAddrValueView.setPadding(0, dp(3), 0, 0);
+        credCard.addView(lanAddrValueView);
+        leftCol.addView(credCard);
+
+        // Card 2: Live service status
+        LinearLayout statusCard = makeCard(0);
+        TextView statusTitle = makeSectionLabel("运行状态");
+        statusTitle.setPadding(0, 0, 0, dp(6));
+        statusCard.addView(statusTitle);
 
         statusView = new TextView(this);
-        statusView.setTextSize(18);
-        statusView.setTextColor(Color.parseColor("#D8DEE9"));
-        statusView.setPadding(0, gap, 0, gap * 2);
-        root.addView(statusView);
+        statusView.setTextSize(14);
+        statusView.setLineSpacing(dp(4), 1.0f);
+        statusView.setTextColor(Color.parseColor("#CBD5E1"));
+        statusCard.addView(statusView);
+        leftCol.addView(statusCard);
 
-        grantButton = makeButton("授权蓝牙与通知权限", gap, v -> requestMissingPermissions());
-        root.addView(grantButton);
+        body.addView(leftCol);
 
-        lanToggleButton = makeButton("局域网控制：已开启", gap, v -> {
+        // Right column: Remote-friendly action buttons
+        LinearLayout rightCol = new LinearLayout(this);
+        rightCol.setOrientation(LinearLayout.VERTICAL);
+        rightCol.setClipChildren(false);
+        rightCol.setClipToPadding(false);
+        if (landscape) {
+            rightCol.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.0f));
+        } else {
+            rightCol.setLayoutParams(new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        }
+
+        TextView actionHeader = makeSectionLabel("遥控器操作（方向键移动，确定键执行）");
+        actionHeader.setPadding(dp(2), 0, 0, dp(10));
+        rightCol.addView(actionHeader);
+
+        grantButton = makeRemoteButton("授权蓝牙与通知权限", dp(10), true, v -> requestMissingPermissions());
+        rightCol.addView(grantButton);
+
+        // 2-column row: LAN toggle | BLE toggle
+        LinearLayout toggleRow = makeButtonRow(dp(10));
+        lanToggleButton = makeGridButton("局域网控制", true, v -> {
             setLanEnabled(this, !isLanEnabled(this));
             BleControlService.requestCheck(this);
             refreshUi();
         });
-        root.addView(lanToggleButton);
-
-        bleToggleButton = makeButton("蓝牙控制：已开启", gap, v -> {
+        bleToggleButton = makeGridButton("蓝牙控制", false, v -> {
             setBleEnabled(this, !isBleEnabled(this));
             BleControlService.requestCheck(this);
             refreshUi();
         });
-        root.addView(bleToggleButton);
+        toggleRow.addView(lanToggleButton);
+        toggleRow.addView(bleToggleButton);
+        rightCol.addView(toggleRow);
 
-        root.addView(makeButton("重新生成随机配对 Token", gap, v -> {
+        // 2-column row: Reset token | Restart/Check service
+        LinearLayout quickRow = makeButtonRow(dp(10));
+        Button resetTokenBtn = makeGridButton("重新生成随机 Token", true, v -> {
             String next = resetToken(this);
             Toast.makeText(this, "已生成新 Token：" + next, Toast.LENGTH_LONG).show();
             refreshUi();
-        }));
-
-        root.addView(makeButton("打开无障碍设置（后台切源与待机保活）", gap, v -> openAccessibilitySettings()));
-        root.addView(makeButton("打开电池优化设置（可选，防止杀后台）", gap, v -> openBatterySettings()));
-        root.addView(makeButton("重新检测并启动控制服务", gap, v -> {
+        });
+        Button checkBtn = makeGridButton("重新检测并启动服务", false, v -> {
             BleControlService.requestCheck(this);
+            Toast.makeText(this, "已触发服务自检", Toast.LENGTH_SHORT).show();
             refreshUi();
-        }));
+        });
+        quickRow.addView(resetTokenBtn);
+        quickRow.addView(checkBtn);
+        rightCol.addView(quickRow);
+
+        // Full-width system settings buttons
+        rightCol.addView(makeRemoteButton("打开无障碍设置（后台切源与待机保活）", dp(10), false,
+                v -> openAccessibilitySettings()));
+        rightCol.addView(makeRemoteButton("打开电池优化设置（可选，防止杀后台）", 0, false,
+                v -> openBatterySettings()));
+
+        body.addView(rightCol);
+        root.addView(body);
 
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
+        scroll.setBackgroundColor(Color.parseColor("#11141A"));
+        scroll.setClipChildren(false);
+        scroll.setClipToPadding(false);
         scroll.addView(root);
         setContentView(scroll);
     }
 
-    private Button makeButton(String label, int bottomGap, android.view.View.OnClickListener listener) {
-        Button button = new Button(this);
-        button.setText(label);
+    private String resolveModelHeader() {
+        String name = null;
+        try {
+            name = Settings.Global.getString(getContentResolver(), "device_name");
+        } catch (RuntimeException ignored) {}
+        if (name == null || name.trim().isEmpty()) name = Build.MODEL;
+        if (name == null || name.trim().isEmpty()) name = "小米显示器";
+        String ver = "";
+        try {
+            ver = " · v" + getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Exception ignored) {}
+        return name.trim() + ver;
+    }
+
+    private LinearLayout makeCard(int bottomMargin) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(18), dp(14), dp(18), dp(14));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(12));
+        bg.setColor(Color.parseColor("#1B202B"));
+        bg.setStroke(dp(1), Color.parseColor("#2A3242"));
+        card.setBackground(bg);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = bottomMargin;
+        card.setLayoutParams(lp);
+        return card;
+    }
+
+    private TextView makeSectionLabel(String text) {
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextSize(12);
+        tv.setTextColor(Color.parseColor("#94A3B8"));
+        return tv;
+    }
+
+    private LinearLayout makeButtonRow(int bottomMargin) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setClipChildren(false);
+        row.setClipToPadding(false);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = bottomMargin;
+        row.setLayoutParams(lp);
+        return row;
+    }
+
+    private StateListDrawable makeButtonBackground(boolean warningStyle) {
+        GradientDrawable normal = new GradientDrawable();
+        normal.setCornerRadius(dp(10));
+        normal.setColor(Color.parseColor(warningStyle ? "#452709" : "#222836"));
+        normal.setStroke(dp(1), Color.parseColor(warningStyle ? "#92400E" : "#374151"));
+
+        GradientDrawable focused = new GradientDrawable();
+        focused.setCornerRadius(dp(10));
+        focused.setColor(Color.parseColor(warningStyle ? "#D97706" : "#1D6FE2"));
+        focused.setStroke(dp(3), Color.parseColor(warningStyle ? "#FDE68A" : "#93D5FF"));
+
+        GradientDrawable pressed = new GradientDrawable();
+        pressed.setCornerRadius(dp(10));
+        pressed.setColor(Color.parseColor(warningStyle ? "#B45309" : "#1557B0"));
+        pressed.setStroke(dp(3), Color.WHITE);
+
+        StateListDrawable states = new StateListDrawable();
+        states.addState(new int[]{android.R.attr.state_pressed}, pressed);
+        states.addState(new int[]{android.R.attr.state_focused}, focused);
+        states.addState(new int[]{android.R.attr.state_selected}, focused);
+        states.addState(new int[]{}, normal);
+        return states;
+    }
+
+    private void styleRemoteButton(Button button, boolean warningStyle) {
         button.setAllCaps(false);
-        button.setTextSize(16);
+        button.setTextSize(15);
+        button.setTextColor(Color.parseColor("#E2E8F0"));
+        button.setGravity(Gravity.CENTER);
+        button.setPadding(dp(14), dp(12), dp(14), dp(12));
+        button.setMinHeight(dp(52));
+        button.setBackground(makeButtonBackground(warningStyle));
+        button.setStateListAnimator(null);
         button.setFocusable(true);
         button.setFocusableInTouchMode(false);
+        button.setOnFocusChangeListener((v, hasFocus) -> {
+            Button b = (Button) v;
+            b.setTextColor(hasFocus ? Color.WHITE : Color.parseColor("#E2E8F0"));
+            b.setTypeface(hasFocus ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            b.animate()
+                    .scaleX(hasFocus ? 1.03f : 1.0f)
+                    .scaleY(hasFocus ? 1.03f : 1.0f)
+                    .setDuration(100)
+                    .start();
+            b.setElevation(hasFocus ? dp(8) : 0f);
+        });
+    }
+
+    private Button makeRemoteButton(String label, int bottomGap, boolean warningStyle, View.OnClickListener listener) {
+        Button button = new Button(this);
+        button.setText(label);
+        styleRemoteButton(button, warningStyle);
         button.setOnClickListener(listener);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-        );
+                LinearLayout.LayoutParams.WRAP_CONTENT);
         params.bottomMargin = bottomGap;
+        button.setLayoutParams(params);
+        return button;
+    }
+
+    private Button makeGridButton(String label, boolean isLeft, View.OnClickListener listener) {
+        Button button = new Button(this);
+        button.setText(label);
+        styleRemoteButton(button, false);
+        button.setOnClickListener(listener);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        if (isLeft) params.rightMargin = dp(10);
         button.setLayoutParams(params);
         return button;
     }
@@ -152,6 +395,12 @@ public final class MainActivity extends Activity {
         }
         BleControlService.requestCheck(this);
         refreshUi();
+        if (!initialFocusSet) {
+            initialFocusSet = true;
+            View first = (grantButton != null && grantButton.getVisibility() == View.VISIBLE)
+                    ? grantButton : lanToggleButton;
+            if (first != null) first.post(first::requestFocus);
+        }
         ui.post(update);
     }
 
@@ -219,23 +468,35 @@ public final class MainActivity extends Activity {
         boolean bleOn = isBleEnabled(this);
         boolean accEnabled = isAccessibilityEnabled();
         boolean batteryExempt = isBatteryOptimizationIgnored();
-        grantButton.setVisibility((!bleOn || btReady) ? android.view.View.GONE : android.view.View.VISIBLE);
-        lanToggleButton.setText(lanOn ? "局域网控制：已开启（点击关闭）" : "局域网控制：已关闭（点击开启）");
-        bleToggleButton.setText(bleOn ? "蓝牙控制：已开启（点击关闭）" : "蓝牙控制：已关闭（点击开启）");
 
+        grantButton.setVisibility((!bleOn || btReady) ? View.GONE : View.VISIBLE);
+        lanToggleButton.setText(lanOn ? "局域网控制\n● 已开启" : "局域网控制\n○ 已关闭");
+        bleToggleButton.setText(bleOn ? "蓝牙控制\n● 已开启" : "蓝牙控制\n○ 已关闭");
+
+        tokenValueView.setText(token(this));
         String ip = getLocalIpv4();
+        lanAddrValueView.setText((ip != null && !ip.isEmpty())
+                ? (ip + ":" + LanControlServer.TCP_PORT)
+                : "未获取到局域网 IP");
+
+        // Header badge
+        boolean anyRunning = lanOn || (bleOn && btReady);
+        GradientDrawable badgeBg = new GradientDrawable();
+        badgeBg.setCornerRadius(dp(99));
+        badgeBg.setColor(Color.parseColor(anyRunning ? "#123524" : "#372125"));
+        headerBadge.setBackground(badgeBg);
+        headerBadge.setTextColor(Color.parseColor(anyRunning ? "#6EE7B7" : "#FCA5A5"));
+        if (lanOn && bleOn) headerBadge.setText("● 局域网 + 蓝牙运行中");
+        else if (lanOn) headerBadge.setText("● 仅局域网运行中");
+        else if (bleOn) headerBadge.setText("● 仅蓝牙运行中");
+        else headerBadge.setText("○ 服务已全部关闭");
+
         StringBuilder sb = new StringBuilder();
-        sb.append("局域网服务：").append(BleControlService.lanStatus);
-        if (ip != null && !ip.isEmpty()) {
-            sb.append("  (").append(ip).append(':').append(LanControlServer.TCP_PORT).append(')');
-        }
-        sb.append('\n');
+        sb.append("局域网服务：").append(BleControlService.lanStatus).append('\n');
         sb.append("蓝牙服务：").append(BleControlService.status).append('\n');
-        sb.append("配对 Token：").append(token(this)).append('\n');
-        sb.append("蓝牙权限：").append(btReady ? "已授权" : "未授权（仅影响蓝牙模式）").append('\n');
-        sb.append("无障碍服务：").append(accEnabled ? "已开启" : "未开启（建议开启以提升后台保活）").append('\n');
-        sb.append("电池优化：").append(batteryExempt ? "已忽略省电限制" : "默认（可选关闭）").append("\n\n");
-        sb.append("在 Windows 端 GProControl 设置中选择「局域网直连」或「蓝牙直连」，填入上方配对 Token 即可控制全部画质/游戏/灯效/音量与预设组。若仅使用局域网模式，可关闭上方蓝牙控制开关。");
+        sb.append("蓝牙权限：").append(btReady ? "已授权" : "未授权（仅影响蓝牙）").append('\n');
+        sb.append("无障碍保活：").append(accEnabled ? "已开启" : "未开启（建议开启）").append('\n');
+        sb.append("电池优化：").append(batteryExempt ? "已忽略省电限制" : "默认（可选）");
         statusView.setText(sb.toString());
     }
 
