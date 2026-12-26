@@ -14,15 +14,16 @@ function Write-Step([string]$msg) {
 }
 
 function Find-Or-Download-Adb {
-    $candidates = @(
-        (Join-Path $PSScriptRoot "..\Assets\adb.exe"),
-        (Join-Path $PSScriptRoot "Assets\adb.exe"),
-        (Join-Path $env:LOCALAPPDATA "Programs\GProControl\Assets\adb.exe"),
-        (Join-Path $env:ProgramFiles "GProControl\Assets\adb.exe"),
-        (Join-Path $env:LOCALAPPDATA "Android\Sdk\platform-tools\adb.exe"),
-        "C:\platform-tools\adb.exe",
-        (Join-Path $env:TEMP "gpro_diag_adb\platform-tools\adb.exe")
-    )
+    $candidates = New-Object System.Collections.Generic.List[string]
+    if ($PSScriptRoot) {
+        $candidates.Add((Join-Path $PSScriptRoot "..\Assets\adb.exe"))
+        $candidates.Add((Join-Path $PSScriptRoot "Assets\adb.exe"))
+    }
+    $candidates.Add((Join-Path $env:LOCALAPPDATA "Programs\GProControl\Assets\adb.exe"))
+    $candidates.Add((Join-Path $env:ProgramFiles "GProControl\Assets\adb.exe"))
+    $candidates.Add((Join-Path $env:LOCALAPPDATA "Android\Sdk\platform-tools\adb.exe"))
+    $candidates.Add("C:\platform-tools\adb.exe")
+    $candidates.Add((Join-Path $env:TEMP "gpro_diag_adb\platform-tools\adb.exe"))
     foreach ($p in $candidates) {
         if ($p -and (Test-Path -LiteralPath $p)) {
             return (Resolve-Path -LiteralPath $p).Path
