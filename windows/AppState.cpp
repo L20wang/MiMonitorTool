@@ -212,7 +212,7 @@ void AppState::PollWindowsHdr()
     bool prevKnown = m_lastWindowsHdr.has_value();
     bool changed = prevKnown && (*m_lastWindowsHdr != *hdr);
     m_lastWindowsHdr = *hdr;
-    bool stateChanged = nameChanged || (m_monitor.windowsHdr != *hdr);
+    bool stateChanged = modelChanged || (m_monitor.windowsHdr != *hdr);
     m_monitor.windowsHdr = *hdr;
 
     auto now = std::chrono::steady_clock::now();
