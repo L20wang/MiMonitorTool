@@ -299,6 +299,7 @@ void TrayIcon::ShowContextMenu()
     }
 
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, 6, L"虚拟遥控器…");
     AppendMenuW(menu, MF_STRING, 5, L"预设组管理…");
     AppendMenuW(menu, MF_STRING, 3, L"设置…");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);

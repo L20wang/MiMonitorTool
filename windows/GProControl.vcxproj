@@ -121,6 +121,7 @@
     <ClInclude Include="MonitorTypes.h" />
     <ClInclude Include="NetworkScan.h" />
     <ClInclude Include="OverlayHud.h" />
+    <ClInclude Include="RemoteWindow.h" />
     <ClInclude Include="PanelPlacement.h" />
     <ClInclude Include="PresetEngine.h" />
     <ClInclude Include="SettingsWindow.h" />
@@ -143,6 +144,7 @@
     <ClCompile Include="MainWindow.cpp" />
     <ClCompile Include="SettingsWindow.cpp" />
     <ClCompile Include="OverlayHud.cpp" />
+    <ClCompile Include="RemoteWindow.cpp" />
     <ClCompile Include="Adb.cpp" />
     <ClCompile Include="BleClient.cpp" />
     <ClCompile Include="LanClient.cpp" />

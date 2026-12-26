@@ -44,6 +44,7 @@ public:
     std::function<void(int, int, int, int)> OnSetScreenLight;
     std::function<void(std::string const&)> OnSendKey;
     std::function<void(bool)> OnOpenSettings;
+    std::function<void()> OnOpenRemote;
     std::function<void()> OnExit;
 
 private:

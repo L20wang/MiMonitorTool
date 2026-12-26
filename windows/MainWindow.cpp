@@ -888,36 +888,23 @@ StackPanel MainWindow::BuildLightRemoteTab()
         [this](int v) { m_sendParam("sound_output", v); }));
 
     tab.Children().Append(label(L"虚拟遥控器"));
-    auto keyBtn = [this](wchar_t const* text, char const* keycode) {
-        Button b;
-        b.Content(box_value(text));
-        b.FontSize(12);
-        b.HorizontalAlignment(HorizontalAlignment::Stretch);
-        b.MinHeight(32);
-        std::string kc(keycode);
-        b.Click([this, kc](auto const&, auto const&) { if (OnSendKey) OnSendKey(kc); });
-        return b;
-    };
+    Button openRemoteBtn;
+    openRemoteBtn.Content(box_value(L"打开独立遥控器窗口（可拖动置顶）"));
+    openRemoteBtn.HorizontalAlignment(HorizontalAlignment::Stretch);
+    openRemoteBtn.MinHeight(36);
+    openRemoteBtn.CornerRadius(CornerRadius{ 6, 6, 6, 6 });
+    openRemoteBtn.Click([this](auto const&, auto const&) {
+        HidePanel();
+        if (OnOpenRemote) OnOpenRemote();
+    });
+    tab.Children().Append(openRemoteBtn);
 
-    Grid dpad;
-    dpad.ColumnSpacing(6); dpad.RowSpacing(6);
-    for (int i = 0; i < 3; ++i) { AddColumn(dpad, GridUnitType::Star, 1); AddRow(dpad, GridUnitType::Auto, 0); }
-
-    auto bUp = keyBtn(L"▲", "KEYCODE_DPAD_UP");         Grid::SetRow(bUp, 0);    Grid::SetColumn(bUp, 1);    dpad.Children().Append(bUp);
-    auto bLt = keyBtn(L"◀", "KEYCODE_DPAD_LEFT");       Grid::SetRow(bLt, 1);    Grid::SetColumn(bLt, 0);    dpad.Children().Append(bLt);
-    auto bOk = keyBtn(L"确定", "KEYCODE_DPAD_CENTER");  Grid::SetRow(bOk, 1);    Grid::SetColumn(bOk, 1);    dpad.Children().Append(bOk);
-    auto bRt = keyBtn(L"▶", "KEYCODE_DPAD_RIGHT");      Grid::SetRow(bRt, 1);    Grid::SetColumn(bRt, 2);    dpad.Children().Append(bRt);
-    auto bDn = keyBtn(L"▼", "KEYCODE_DPAD_DOWN");       Grid::SetRow(bDn, 2);    Grid::SetColumn(bDn, 1);    dpad.Children().Append(bDn);
-    tab.Children().Append(dpad);
-
-    Grid navRow;
-    navRow.ColumnSpacing(6);
-    for (int i = 0; i < 4; ++i) AddColumn(navRow, GridUnitType::Star, 1);
-    auto bBack = keyBtn(L"返回", "KEYCODE_BACK");   Grid::SetColumn(bBack, 0); navRow.Children().Append(bBack);
-    auto bHome = keyBtn(L"主页", "KEYCODE_HOME");   Grid::SetColumn(bHome, 1); navRow.Children().Append(bHome);
-    auto bMenu = keyBtn(L"菜单", "KEYCODE_MENU");   Grid::SetColumn(bMenu, 2); navRow.Children().Append(bMenu);
-    auto bPwr  = keyBtn(L"电源", "KEYCODE_POWER");  Grid::SetColumn(bPwr,  3); navRow.Children().Append(bPwr);
-    tab.Children().Append(navRow);
+    TextBlock remoteHint;
+    remoteHint.Text(L"独立弹窗可自由拖动到屏幕任意位置，避免遮挡显示器右下角自带菜单；窗口聚焦时支持键盘方向键、回车与退格操作。");
+    remoteHint.FontSize(11);
+    remoteHint.TextWrapping(TextWrapping::Wrap);
+    m_secondaryTexts.push_back(remoteHint);
+    tab.Children().Append(remoteHint);
 
     return tab;
 }

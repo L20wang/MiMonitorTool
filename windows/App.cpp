@@ -123,6 +123,8 @@ LRESULT CALLBACK App::MessageProc(HWND hwnd, UINT message, WPARAM w, LPARAM l)
                 self->m_panel->ApplyState(self->m_presetsJson);
             if (self->m_settings && self->m_settings->IsVisible())
                 self->m_settings->ApplyState(self->m_state, self->m_presetsJson, self->m_scanResultsJson);
+            if (self->m_remote && self->m_remote->IsVisible())
+                self->m_remote->UpdateTitle(self->m_state.monitorName);
             if (self->m_hud && self->m_hud->IsVisible() && self->m_state.hudIsVolume)
                 self->m_hud->UpdateVolume(self->m_state.monitor.volume, self->m_state.monitor.volumeMax, self->m_state.monitor.muted, self->m_state.hudTitle);
             return 0;
@@ -172,6 +174,7 @@ void App::Show(View view)
             m_panel->OnOpenSettings = [this](bool presetsTab) {
                 Show(presetsTab ? View::SettingsPresets : View::Settings);
             };
+            m_panel->OnOpenRemote = [this] { Show(View::Remote); };
             m_panel->OnExit = [this] { Request(UINT(Command::Exit)); };
         }
         m_panel->ApplyState(m_presetsJson);
@@ -211,6 +214,17 @@ void App::Show(View view)
         m_settings->Show(view == View::SettingsPresets ? 1 : 0);
         break;
 
+    case View::Remote:
+        if (!m_remote)
+        {
+            m_remote = std::make_unique<RemoteWindow>();
+            m_remote->OnSendKey = [this](std::string const& key) {
+                SendCopyData(SendKeyId, key.data(), key.size());
+            };
+        }
+        m_remote->Show(m_state.monitorName);
+        break;
+
     case View::Hud:
     case View::PreviewHud:
         if (!m_hud) m_hud = std::make_unique<OverlayHud>();
@@ -227,7 +241,7 @@ void App::Show(View view)
 void App::CheckLifetime()
 {
     if (!m_serial || (m_panel && m_panel->IsVisible()) || (m_settings && m_settings->IsVisible()) ||
-        (m_hud && m_hud->IsVisible()))
+        (m_remote && m_remote->IsVisible()) || (m_hud && m_hud->IsVisible()))
     {
         m_hiddenSince = 0;
         return;

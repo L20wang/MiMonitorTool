@@ -27,7 +27,7 @@ namespace TrayProtocol
     constexpr ULONG_PTR ScanResultsJsonId  = 11;
     constexpr ULONG_PTR InstallCompanionId = 12;
 
-    enum class View { TogglePanel, Panel, Settings, SettingsPresets, Hud, PreviewHud };
+    enum class View { TogglePanel, Panel, Settings, SettingsPresets, Remote, Hud, PreviewHud };
 
     enum class Command : UINT
     {

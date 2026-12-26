@@ -119,11 +119,18 @@ std::optional<HdrMonitor::DisplayInfo> HdrMonitor::ResolveTargetDisplay(
         return std::nullopt;
     }
 
-    // Auto-match Xiaomi EDID vendor prefix "XMI" (covers XMI27B3 / XMI3009 / future Redmi/Mi models)
+    // Auto-match Xiaomi/Redmi monitors by EDID vendor "XMI" or friendly name ("Redmi"/"Xiaomi")
+    auto isXiaomiMonitor = [](DisplayInfo const& d) {
+        if (StartsWithCaseInsensitive(d.productCode, L"XMI")) return true;
+        std::wstring lower = d.friendlyName;
+        for (auto& ch : lower) ch = static_cast<wchar_t>(towlower(ch));
+        return lower.find(L"redmi") != std::wstring::npos || lower.find(L"xiaomi") != std::wstring::npos;
+    };
+
     std::vector<DisplayInfo> matches;
     for (auto const& d : displays)
     {
-        if (StartsWithCaseInsensitive(d.productCode, L"XMI"))
+        if (isXiaomiMonitor(d))
             matches.push_back(d);
     }
     if (matches.size() == 1) return matches.front();
@@ -190,6 +197,10 @@ std::optional<bool> HdrMonitor::QueryWindowsHdrEnabled(std::wstring const& targe
 
 bool HdrMonitor::SetWindowsHdrEnabled(bool enable, std::wstring const& targetDeviceName)
 {
+    // Strictly require a resolved target display — never toggle HDR on all connected monitors
+    if (targetDeviceName.empty())
+        return false;
+
     UINT32 pathCount = 0;
     UINT32 modeCount = 0;
     if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &pathCount, &modeCount) != ERROR_SUCCESS || pathCount == 0)
@@ -200,22 +211,18 @@ bool HdrMonitor::SetWindowsHdrEnabled(bool enable, std::wstring const& targetDev
     if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &pathCount, paths.data(), &modeCount, modes.data(), nullptr) != ERROR_SUCCESS)
         return false;
 
-    bool anyApplied = false;
     for (UINT32 i = 0; i < pathCount; ++i)
     {
         auto const& path = paths[i];
-        if (!targetDeviceName.empty())
-        {
-            DISPLAYCONFIG_SOURCE_DEVICE_NAME sourceName{};
-            sourceName.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
-            sourceName.header.size = sizeof(sourceName);
-            sourceName.header.adapterId = path.sourceInfo.adapterId;
-            sourceName.header.id = path.sourceInfo.id;
-            if (DisplayConfigGetDeviceInfo(&sourceName.header) != ERROR_SUCCESS)
-                continue;
-            if (targetDeviceName != sourceName.viewGdiDeviceName)
-                continue;
-        }
+        DISPLAYCONFIG_SOURCE_DEVICE_NAME sourceName{};
+        sourceName.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+        sourceName.header.size = sizeof(sourceName);
+        sourceName.header.adapterId = path.sourceInfo.adapterId;
+        sourceName.header.id = path.sourceInfo.id;
+        if (DisplayConfigGetDeviceInfo(&sourceName.header) != ERROR_SUCCESS)
+            continue;
+        if (targetDeviceName != sourceName.viewGdiDeviceName)
+            continue;
 
         DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO getInfo{};
         getInfo.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO;
@@ -223,16 +230,12 @@ bool HdrMonitor::SetWindowsHdrEnabled(bool enable, std::wstring const& targetDev
         getInfo.header.adapterId = path.targetInfo.adapterId;
         getInfo.header.id = path.targetInfo.id;
         if (DisplayConfigGetDeviceInfo(&getInfo.header) != ERROR_SUCCESS)
-            continue;
+            return false;
         if (!getInfo.advancedColorSupported)
-            continue;
+            return false;
 
         if (static_cast<bool>(getInfo.advancedColorEnabled) == enable)
-        {
-            anyApplied = true;
-            if (!targetDeviceName.empty()) break;
-            continue;
-        }
+            return true;
 
         DISPLAYCONFIG_SET_ADVANCED_COLOR_STATE setState{};
         setState.header.type = DISPLAYCONFIG_DEVICE_INFO_SET_ADVANCED_COLOR_STATE;
@@ -240,10 +243,7 @@ bool HdrMonitor::SetWindowsHdrEnabled(bool enable, std::wstring const& targetDev
         setState.header.adapterId = path.targetInfo.adapterId;
         setState.header.id = path.targetInfo.id;
         setState.enableAdvancedColor = enable ? 1u : 0u;
-        if (DisplayConfigSetDeviceInfo(&setState.header) == ERROR_SUCCESS)
-            anyApplied = true;
-
-        if (!targetDeviceName.empty()) break;
+        return DisplayConfigSetDeviceInfo(&setState.header) == ERROR_SUCCESS;
     }
-    return anyApplied;
+    return false;
 }

@@ -833,21 +833,27 @@ void AppState::ApplyPresetById(std::string const& id, bool showHud)
     if (preset->systemHdr == GPro::SystemHdrAction::ForceHdr ||
         preset->systemHdr == GPro::SystemHdrAction::ForceSdr)
     {
-        desiredHdr = (preset->systemHdr == GPro::SystemHdrAction::ForceHdr);
         auto displays = HdrMonitor::EnumerateDisplays();
         auto target = HdrMonitor::ResolveTargetDisplay(displays, Config::HdrTargetDisplayId());
-        std::wstring targetDev = target ? target->deviceName : L"";
-        auto actualWinHdr = HdrMonitor::QueryWindowsHdrEnabled(targetDev);
-        if (!actualWinHdr || *actualWinHdr != desiredHdr)
+        if (target && !target->deviceName.empty())
         {
-            if (HdrMonitor::SetWindowsHdrEnabled(desiredHdr, targetDev))
+            desiredHdr = (preset->systemHdr == GPro::SystemHdrAction::ForceHdr);
+            auto actualWinHdr = HdrMonitor::QueryWindowsHdrEnabled(target->deviceName);
+            if (!actualWinHdr || *actualWinHdr != desiredHdr)
             {
-                toggledSystemHdr = true;
-                m_hdrAutoFollowSuppressUntil = std::chrono::steady_clock::now() + std::chrono::seconds(4);
-                m_lastWindowsHdr = desiredHdr;
-                m_monitor.windowsHdr = desiredHdr;
-                Log::Line(std::wstring(L"Preset toggled Windows HDR -> ") + (desiredHdr ? L"HDR" : L"SDR"));
+                if (HdrMonitor::SetWindowsHdrEnabled(desiredHdr, target->deviceName))
+                {
+                    toggledSystemHdr = true;
+                    m_hdrAutoFollowSuppressUntil = std::chrono::steady_clock::now() + std::chrono::seconds(4);
+                    m_lastWindowsHdr = desiredHdr;
+                    m_monitor.windowsHdr = desiredHdr;
+                    Log::Line(L"Preset toggled Windows HDR on " + target->deviceName + (desiredHdr ? L" -> HDR" : L" -> SDR"));
+                }
             }
+        }
+        else
+        {
+            Log::Line(L"Skipped Windows HDR toggle: multiple displays detected and no unique Redmi/Xiaomi monitor selected in Settings");
         }
     }
 

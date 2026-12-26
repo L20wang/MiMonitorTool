@@ -69,6 +69,7 @@ namespace
                     case 2: state->RefreshFull(); break;
                     case 3: Show(View::Settings); break;
                     case 5: Show(View::SettingsPresets); break;
+                    case 6: Show(View::Remote); break;
                     case 4: PostQuitMessage(0); break;
                     }
                 },

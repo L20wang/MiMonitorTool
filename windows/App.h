@@ -10,6 +10,7 @@
 
 #include "MainWindow.h"
 #include "OverlayHud.h"
+#include "RemoteWindow.h"
 #include "SettingsWindow.h"
 #include "TrayProtocol.h"
 
@@ -43,5 +44,6 @@ private:
     winrt::Microsoft::UI::Xaml::XamlTypeInfo::XamlControlsXamlMetaDataProvider m_metadataProvider;
     std::unique_ptr<MainWindow> m_panel;
     std::unique_ptr<SettingsWindow> m_settings;
+    std::unique_ptr<RemoteWindow> m_remote;
     std::unique_ptr<OverlayHud> m_hud;
 };
