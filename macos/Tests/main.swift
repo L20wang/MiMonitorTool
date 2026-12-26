@@ -1,0 +1,75 @@
+import Foundation
+
+var passed = 0
+func check(_ cond: Bool, _ msg: String, file: String = #file, line: Int = #line) {
+    if !cond {
+        fputs("FAIL [\(file):\(line)]: \(msg)\n", stderr)
+        exit(1)
+    }
+    passed += 1
+}
+
+// 1. Model detection & EDID priority
+check(MonitorModel.detect(edidProductCode: "XMI300A") == .redmiGPro32U_2026, "XMI300A -> 32U 2026")
+check(MonitorModel.detect(reportedModelId: "27u_2025", edidProductCode: "XMI300A") == .redmiGPro32U_2026, "EDID overrides stale modelId")
+check(MonitorModel.detect(edidProductCode: "XMI3009") == .redmiGPro27U_2026, "XMI3009 -> 27U 2026")
+check(MonitorModel.detect(edidProductCode: "XMI27B3") == .redmiGPro27U_2025, "XMI27B3 -> 27U 2025")
+check(MonitorModel.detect(androidMarketName: "REDMI显示器G Pro 32U") == .redmiGPro32U_2026, "marketName 32U")
+check(MonitorModel.detect() == .auto, "empty -> auto")
+
+check(!MonitorModel.redmiGPro27U_2025.capabilities.hasUsbC, "27U 2025 has no USB-C")
+check(!MonitorModel.redmiGPro27U_2025.capabilities.hasEarc, "27U 2025 has no eARC")
+check(MonitorModel.redmiGPro27U_2026.capabilities.hasUsbC, "27U 2026 has USB-C")
+check(MonitorModel.redmiGPro32U_2026.capabilities.hasEarc, "32U 2026 has eARC")
+
+// 2. Endpoint normalization
+check(Config.normalizeLan("192.168.31.94") == "192.168.31.94:27892", "normalizeLan default port")
+check(Config.normalizeLan("192.168.31.94:27892") == "192.168.31.94:27892", "normalizeLan explicit port")
+check(Config.normalizeAdb("192.168.31.94") == "192.168.31.94:5555", "normalizeAdb default port")
+check(Config.normalizeLan("bad-host") == nil, "invalid IP rejected")
+
+// 3. Protocol encode / decode & LineBuffer
+check(CompanionProtocol.Command.auth("ABC1234567").encodeLine() == "AUTH ABC1234567\n", "auth encode")
+check(CompanionProtocol.Command.auth("bad\ntoken").encodeLine() == nil, "auth rejects newline")
+check(CompanionProtocol.Command.source(29).encodeLine() == "SOURCE 29\n", "source encode")
+check(CompanionProtocol.Command.source(99).encodeLine() == nil, "invalid source rejected")
+
+var buf = CompanionProtocol.LineBuffer()
+let sample = "{\"ok\":true,\"cmd\":\"FULLSTATE\",\"source\":29,\"backlight\":78,\"volume\":34,\"soundOutput\":8,\"productModel\":\"MiTV-MFFU1\"}\n"
+let lines = buf.append(Data(sample.utf8))
+check(lines.count == 1, "line buffer splits newline")
+if let resp = CompanionProtocol.Response.decode(lines[0]) {
+    check(resp.ok && resp.cmd == .fullState, "decoded ok & cmd")
+    check(resp.source == 29 && resp.backlight == 78 && resp.soundOutput == 8, "decoded fields")
+    check(resp.productModel == "MiTV-MFFU1", "decoded productModel")
+    var state = MonitorState()
+    resp.apply(to: &state)
+    check(state.fullStateLoaded && state.backlight == 78 && state.soundOutput == 8, "apply to state")
+} else {
+    check(false, "failed to decode FULLSTATE")
+}
+
+// 4. PresetStore
+let store = PresetStore()
+check(store.presets.count == 4, "4 built-in presets")
+if let cinema = store.find(id: "cinema") {
+    check(cinema.systemHdrAction == .forceHdr, "cinema defaults to forceHdr")
+    let payload = cinema.composePayload(isHdr: true)
+    check(payload["picture_mode"] == 15 && payload["local_dimming"] == 3, "cinema HDR slot")
+} else {
+    check(false, "cinema preset missing")
+}
+
+// 5. VolumeKeyPolicy & Accelerator
+var policy = VolumeKeyPolicy()
+let upDown = VolumeKeyEvent(keyCode: VolumeKeyPolicy.keySoundUp, state: .down, isRepeat: false, modifiers: [])
+check(policy.decide(event: upDown, shouldCapture: true) == .consume(VolumeKeyAction(key: .up, isRepeat: false)), "capture volume up")
+let optUp = VolumeKeyEvent(keyCode: VolumeKeyPolicy.keySoundUp, state: .down, isRepeat: false, modifiers: [.option])
+check(policy.decide(event: optUp, shouldCapture: true) == .passThroughStrippingOption, "option bypasses capture")
+
+var acc = VolumeStepAccelerator()
+check(acc.nextStep(direction: 1, isRepeat: false, now: 1.0) == 1, "step 1")
+check(acc.nextStep(direction: 1, isRepeat: false, now: 1.1) == 1, "step 2")
+check(acc.nextStep(direction: 1, isRepeat: false, now: 1.2) == 2, "step 3 accelerates")
+
+print("ALL MACOS CORE TESTS PASSED (\(passed) assertions)")

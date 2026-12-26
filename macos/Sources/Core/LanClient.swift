@@ -1,0 +1,285 @@
+import Foundation
+import Network
+
+enum TransportStatus: Equatable {
+    case stopped, waiting, unavailable, poweredOff, permissionDenied
+    case scanning, connecting, authenticating, ready, retrying, authFailed, invalidToken
+
+    func label(isLan: Bool) -> String {
+        switch self {
+        case .stopped, .waiting: return isLan ? "等待局域网连接" : "等待蓝牙"
+        case .unavailable: return isLan ? "局域网不可用" : "蓝牙不可用"
+        case .poweredOff: return "蓝牙已关闭"
+        case .permissionDenied: return "未授权蓝牙访问"
+        case .scanning: return isLan ? "正在搜索局域网显示器" : "正在搜索显示器"
+        case .connecting: return isLan ? "正在连接局域网显示器" : "正在连接显示器"
+        case .authenticating: return "正在验证 Token"
+        case .ready: return isLan ? "局域网直连已连接" : "蓝牙已连接"
+        case .retrying: return isLan ? "等待局域网重连" : "等待蓝牙重连"
+        case .authFailed: return "Token 验证失败"
+        case .invalidToken: return "Token 格式无效"
+        }
+    }
+}
+
+struct DiscoveredLanDevice: Identifiable, Equatable {
+    let ip: String
+    let port: Int
+    let model: String
+    var id: String { "\(ip):\(port)" }
+    var endpoint: String { "\(ip):\(port)" }
+}
+
+/// Native TCP client for the on-monitor LanControlServer (default port 27892)
+/// plus UDP broadcast discovery on port 27893. All callbacks run on the main queue.
+final class LanClient {
+    private final class Request {
+        let command: CompanionProtocol.CommandName
+        let data: Data
+        let completion: (CompanionProtocol.Response?) -> Void
+
+        init(command: CompanionProtocol.CommandName, data: Data, completion: @escaping (CompanionProtocol.Response?) -> Void) {
+            self.command = command
+            self.data = data
+            self.completion = completion
+        }
+    }
+
+    private var connection: NWConnection?
+    private var host: String = ""
+    private var port: UInt16 = CompanionProtocol.lanTcpPort
+    private var authData: Data?
+    private var retryDelay: TimeInterval = 1
+    private var timer: DispatchWorkItem?
+    private var pending: [Request] = []
+    private var inFlight: Request?
+    private var lineBuffer = CompanionProtocol.LineBuffer()
+
+    private(set) var status: TransportStatus = .stopped {
+        didSet {
+            if status != oldValue { onStatus?(status) }
+        }
+    }
+
+    var onStatus: ((TransportStatus) -> Void)?
+    var onState: ((CompanionProtocol.Response) -> Void)?
+
+    func start(endpoint: String, token: String) {
+        stop()
+        guard let normalized = Config.normalizeLan(endpoint) else {
+            status = .unavailable
+            return
+        }
+        guard let auth = CompanionProtocol.Command.auth(token).encodeData() else {
+            status = .invalidToken
+            return
+        }
+        let parts = normalized.split(separator: ":")
+        guard parts.count == 2, let p = UInt16(parts[1]) else {
+            status = .unavailable
+            return
+        }
+        host = String(parts[0])
+        port = p
+        authData = auth
+        retryDelay = 1
+        connectNow()
+    }
+
+    func stop() {
+        authData = nil
+        status = .stopped
+        closeConnection()
+    }
+
+    func send(_ command: CompanionProtocol.Command, completion: @escaping (CompanionProtocol.Response?) -> Void) {
+        guard status == .ready, command.name != .auth, let data = command.encodeData() else {
+            completion(nil)
+            return
+        }
+        pending.append(Request(command: command.name, data: data, completion: completion))
+        sendNext()
+    }
+
+    private func connectNow() {
+        guard authData != nil, let nwPort = NWEndpoint.Port(rawValue: port) else { return }
+        closeConnection()
+        status = .connecting
+
+        let params = NWParameters.tcp
+        if let tcp = params.defaultProtocolStack.transportProtocol as? NWProtocolTCP.Options {
+            tcp.noDelay = true
+            tcp.connectionTimeout = 4
+        }
+        let conn = NWConnection(host: NWEndpoint.Host(host), port: nwPort, using: params)
+        connection = conn
+
+        scheduleTimeout(5) { [weak self] in self?.recover() }
+
+        conn.stateUpdateHandler = { [weak self] newState in
+            guard let self, self.connection === conn else { return }
+            switch newState {
+            case .ready:
+                self.beginAuth()
+            case .failed, .cancelled:
+                if self.status != .stopped && self.status != .authFailed {
+                    self.recover()
+                }
+            default:
+                break
+            }
+        }
+        conn.start(queue: .main)
+    }
+
+    private func beginAuth() {
+        guard let authData, status == .connecting else { return }
+        status = .authenticating
+        receiveLoop()
+        pending.append(Request(command: .auth, data: authData) { [weak self] reply in
+            guard let self, self.status == .authenticating else { return }
+            guard let reply, reply.ok else {
+                self.status = .authFailed
+                self.closeConnection()
+                return
+            }
+            self.retryDelay = 1
+            self.status = .ready
+        })
+        sendNext()
+    }
+
+    private func receiveLoop() {
+        guard let conn = connection else { return }
+        conn.receive(minimumIncompleteLength: 1, maximumLength: 4096) { [weak self] data, _, isComplete, error in
+            guard let self, self.connection === conn else { return }
+            if let data, !data.isEmpty {
+                for line in self.lineBuffer.append(data) {
+                    guard let update = CompanionProtocol.Response.decode(line) else { continue }
+                    if let req = self.inFlight, req.command == update.cmd {
+                        self.timer?.cancel()
+                        self.inFlight = nil
+                        req.completion(update)
+                        self.sendNext()
+                    } else if self.status == .ready, update.cmd == .state, update.ok {
+                        self.onState?(update)
+                    }
+                }
+            }
+            if error != nil || isComplete {
+                if self.status != .stopped && self.status != .authFailed {
+                    self.recover()
+                }
+                return
+            }
+            self.receiveLoop()
+        }
+    }
+
+    private func sendNext() {
+        guard inFlight == nil, !pending.isEmpty, let conn = connection else { return }
+        let req = pending.removeFirst()
+        inFlight = req
+        scheduleTimeout(8) { [weak self] in self?.recover() }
+        conn.send(content: req.data, completion: .contentProcessed { [weak self] error in
+            guard let self, self.connection === conn else { return }
+            if error != nil {
+                self.recover()
+            }
+        })
+    }
+
+    private func scheduleTimeout(_ seconds: TimeInterval, _ action: @escaping () -> Void) {
+        timer?.cancel()
+        let work = DispatchWorkItem(block: action)
+        timer = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
+    }
+
+    private func recover() {
+        guard authData != nil else { return }
+        closeConnection()
+        status = .retrying
+        let delay = retryDelay
+        retryDelay = min(retryDelay * 2, 15)
+        scheduleTimeout(delay) { [weak self] in self?.connectNow() }
+    }
+
+    private func closeConnection() {
+        timer?.cancel()
+        timer = nil
+        if let conn = connection {
+            conn.stateUpdateHandler = nil
+            conn.cancel()
+            connection = nil
+        }
+        lineBuffer.reset()
+        let abandoned = [inFlight].compactMap { $0 } + pending
+        inFlight = nil
+        pending.removeAll()
+        for req in abandoned { req.completion(nil) }
+    }
+
+    /// Broadcast UDP probe ("GPRO_DISCOVER") on port 27893 and collect replies for ~1.5s.
+    static func discover(timeout: TimeInterval = 1.6, completion: @escaping ([DiscoveredLanDevice]) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            var found: [String: DiscoveredLanDevice] = [:]
+            let fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
+            guard fd >= 0 else {
+                DispatchQueue.main.async { completion([]) }
+                return
+            }
+            defer { close(fd) }
+
+            var yes: Int32 = 1
+            setsockopt(fd, SOL_SOCKET, SO_BROADCAST, &yes, socklen_t(MemoryLayout<Int32>.size))
+            var tv = timeval(tv_sec: 0, tv_usec: 300_000)
+            setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+
+            var bcast = sockaddr_in()
+            bcast.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+            bcast.sin_family = sa_family_t(AF_INET)
+            bcast.sin_port = CompanionProtocol.lanUdpPort.bigEndian
+            bcast.sin_addr.s_addr = INADDR_BROADCAST
+
+            let probe = Array("GPRO_DISCOVER".utf8)
+            for _ in 0..<2 {
+                withUnsafePointer(to: &bcast) { ptr in
+                    ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                        _ = sendto(fd, probe, probe.count, 0, sa, socklen_t(MemoryLayout<sockaddr_in>.size))
+                    }
+                }
+                Thread.sleep(forTimeInterval: 0.1)
+            }
+
+            let deadline = Date().addingTimeInterval(timeout)
+            var buf = [UInt8](repeating: 0, count: 512)
+            while Date() < deadline {
+                var from = sockaddr_in()
+                var fromLen = socklen_t(MemoryLayout<sockaddr_in>.size)
+                let n = withUnsafeMutablePointer(to: &from) { ptr in
+                    ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                        recvfrom(fd, &buf, buf.count, 0, sa, &fromLen)
+                    }
+                }
+                if n <= 0 { continue }
+                guard let text = String(bytes: buf[0..<n], encoding: .utf8) else { continue }
+                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                // Format: GPRO_HERE <port> <model...>
+                let tokens = trimmed.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: true)
+                guard tokens.count >= 2, tokens[0] == "GPRO_HERE" else { continue }
+                let portVal = Int(tokens[1]) ?? Int(CompanionProtocol.lanTcpPort)
+                let model = tokens.count >= 3 ? String(tokens[2]) : "Redmi 显示器"
+                var ipBuf = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
+                var addr = from.sin_addr
+                if inet_ntop(AF_INET, &addr, &ipBuf, socklen_t(INET_ADDRSTRLEN)) != nil {
+                    let ip = String(cString: ipBuf)
+                    found[ip] = DiscoveredLanDevice(ip: ip, port: portVal, model: model)
+                }
+            }
+
+            let list = found.values.sorted(by: { $0.ip < $1.ip })
+            DispatchQueue.main.async { completion(list) }
+        }
+    }
+}

@@ -1,0 +1,548 @@
+import AppKit
+import Foundation
+import ServiceManagement
+
+@MainActor
+final class AppState: ObservableObject {
+    @Published var monitor = MonitorState()
+    @Published var online = false
+    @Published var adbMissing = false
+    @Published var configured = false
+    @Published var mode: ConnectionMode = Config.connectionMode
+    @Published var transportStatus: TransportStatus = .stopped
+
+    @Published var detectedModel: MonitorModel = .auto
+    @Published var effectiveModel: MonitorModel = .auto
+    @Published var capabilities = MonitorCapabilities()
+    @Published var monitorName = "小米显示器"
+    @Published var detectedModelDetail = "自动识别中..."
+
+    @Published var presets: [PresetGroup] = []
+    @Published var activePresetId: String = ""
+
+    @Published var discoveredLan: [DiscoveredLanDevice] = []
+    @Published var scanningLan = false
+    @Published var installingCompanion = false
+    @Published var installStatus = ""
+
+    private let lanClient = LanClient()
+    private let bleClient = BleClient()
+    private let presetStore = PresetStore()
+    private let volumeInterceptor = VolumeKeyInterceptor()
+    private var volumeAccelerator = VolumeStepAccelerator()
+    private let hud = VolumeHUD()
+
+    private var androidModelId = ""
+    private var androidProductModel = ""
+    private var androidMarketName = ""
+    private var edidProductCode = ""
+    private var edidFriendlyName = ""
+    private var lastHostHdr: Bool?
+    private var pollTimer: Timer?
+    private var hdrTimer: Timer?
+    private var volumeDebounceWork: DispatchWorkItem?
+    private var backlightDebounceWork: DispatchWorkItem?
+    private var jarsDeployed = false
+
+    init() {
+        presetStore.load(from: Config.presetsFileURL())
+        presets = presetStore.presets
+        activePresetId = presetStore.activePresetId
+
+        lanClient.onStatus = { [weak self] status in
+            Task { @MainActor in self?.handleTransportStatus(status, isLan: true) }
+        }
+        lanClient.onState = { [weak self] resp in
+            Task { @MainActor in self?.applyCompanionResponse(resp) }
+        }
+
+        bleClient.onStatus = { [weak self] status in
+            Task { @MainActor in self?.handleTransportStatus(status, isLan: false) }
+        }
+        bleClient.onRememberPeripheral = { uuid in
+            Config.blePeripheralUUID = uuid
+        }
+        bleClient.onState = { [weak self] resp in
+            Task { @MainActor in self?.applyCompanionResponse(resp) }
+        }
+
+        volumeInterceptor.shouldCapture = { [weak self] in
+            guard let self else { return false }
+            return Config.captureVolumeKeys && self.online
+        }
+        volumeInterceptor.onAction = { [weak self] action in
+            Task { @MainActor in self?.handleVolumeKey(action) }
+        }
+        if Config.captureVolumeKeys {
+            _ = volumeInterceptor.start()
+        }
+
+        pollHostDisplay()
+        reconnect()
+
+        pollTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.refresh(full: false) }
+        }
+        hdrTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.pollHostDisplay() }
+        }
+    }
+
+    var statusSummary: String {
+        switch mode {
+        case .lan: return transportStatus.label(isLan: true)
+        case .bluetooth: return transportStatus.label(isLan: false)
+        case .adb:
+            if adbMissing { return "未找到 adb" }
+            if !configured { return "未配置显示器 IP" }
+            return online ? "ADB 已连接" : "ADB 未连接"
+        }
+    }
+
+    var launchAtLogin: Bool {
+        SMAppService.mainApp.status == .enabled
+    }
+
+    func setLaunchAtLogin(_ enabled: Bool) {
+        do {
+            if enabled { try SMAppService.mainApp.register() }
+            else { try SMAppService.mainApp.unregister() }
+            objectWillChange.send()
+        } catch {}
+    }
+
+    @discardableResult
+    func setCaptureVolumeKeys(_ enabled: Bool) -> Bool {
+        if enabled {
+            let ok = volumeInterceptor.start()
+            Config.captureVolumeKeys = ok
+            objectWillChange.send()
+            return ok
+        } else {
+            volumeInterceptor.stop()
+            Config.captureVolumeKeys = false
+            objectWillChange.send()
+            return true
+        }
+    }
+
+    func reloadSettings() {
+        updateResolvedModel()
+        pollHostDisplay()
+    }
+
+    func reconnect() {
+        lanClient.stop()
+        bleClient.stop()
+        mode = Config.connectionMode
+        online = false
+        adbMissing = false
+
+        switch mode {
+        case .lan:
+            if let endpoint = Config.lanAddress, !Config.bleToken.isEmpty {
+                configured = true
+                lanClient.start(endpoint: endpoint, token: Config.bleToken)
+            } else {
+                configured = false
+                transportStatus = .stopped
+            }
+        case .bluetooth:
+            if !Config.bleToken.isEmpty {
+                configured = true
+                bleClient.start(token: Config.bleToken, preferredID: Config.blePeripheralUUID)
+            } else {
+                configured = false
+                transportStatus = .stopped
+            }
+        case .adb:
+            configured = Config.adbAddress != nil
+            adbMissing = Adb.binary() == nil
+            if configured && !adbMissing {
+                refresh(full: true)
+            }
+        }
+    }
+
+    func refresh(full: Bool) {
+        switch mode {
+        case .lan:
+            guard lanClient.status == .ready else { return }
+            lanClient.send(full ? .fullState : .state) { [weak self] resp in
+                Task { @MainActor in
+                    if let resp, resp.ok { self?.applyCompanionResponse(resp) }
+                }
+            }
+        case .bluetooth:
+            guard bleClient.status == .ready else { return }
+            bleClient.send(full ? .fullState : .state) { [weak self] resp in
+                Task { @MainActor in
+                    if let resp, resp.ok { self?.applyCompanionResponse(resp) }
+                }
+            }
+        case .adb:
+            guard configured, Adb.binary() != nil else {
+                adbMissing = Adb.binary() == nil
+                online = false
+                return
+            }
+            let needDeploy = !jarsDeployed
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                guard Adb.connect() else {
+                    DispatchQueue.main.async { self?.online = false }
+                    return
+                }
+                if needDeploy { _ = Device.deployJars() }
+                let queried = Device.quickQueryAdb()
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    if needDeploy { self.jarsDeployed = true }
+                    if let queried {
+                        self.online = true
+                        var next = queried.state
+                        next.hostHdr = self.monitor.hostHdr
+                        self.monitor = next
+                        if !queried.marketName.isEmpty {
+                            self.androidMarketName = queried.marketName
+                            self.updateResolvedModel()
+                        }
+                    } else {
+                        self.online = false
+                    }
+                }
+            }
+        }
+    }
+
+    private func handleTransportStatus(_ status: TransportStatus, isLan: Bool) {
+        guard (isLan && mode == .lan) || (!isLan && mode == .bluetooth) else { return }
+        transportStatus = status
+        online = (status == .ready)
+        if status == .ready {
+            refresh(full: true)
+        }
+    }
+
+    private func applyCompanionResponse(_ resp: CompanionProtocol.Response) {
+        var next = monitor
+        resp.apply(to: &next)
+        next.hostHdr = monitor.hostHdr
+        monitor = next
+
+        if let pm = resp.productModel, !pm.isEmpty { androidProductModel = pm }
+        if let mn = resp.marketName, !mn.isEmpty { androidMarketName = mn }
+        if let mid = resp.modelId, !mid.isEmpty { androidModelId = mid }
+        updateResolvedModel()
+    }
+
+    private func updateResolvedModel() {
+        let detected = MonitorModel.detect(
+            reportedModelId: androidModelId,
+            androidMarketName: androidMarketName,
+            edidProductCode: edidProductCode,
+            edidFriendlyName: edidFriendlyName
+        )
+        let overrideModel = Config.monitorModelOverride
+        let effective = (overrideModel != .auto) ? overrideModel : detected
+
+        detectedModel = detected
+        effectiveModel = effective
+        capabilities = effective.capabilities
+
+        if overrideModel != .auto {
+            monitorName = overrideModel.displayName
+        } else if detected != .auto {
+            monitorName = detected.displayName
+        } else if !edidFriendlyName.isEmpty {
+            monitorName = edidFriendlyName
+        } else if !edidProductCode.isEmpty {
+            monitorName = edidProductCode
+        } else {
+            monitorName = "小米显示器"
+        }
+
+        var detail = detected != .auto ? detected.displayName : "未识别到已知机型（默认全功能）"
+        var tags: [String] = []
+        if !edidProductCode.isEmpty { tags.append("EDID: \(edidProductCode)") }
+        if !androidProductModel.isEmpty { tags.append("设备: \(androidProductModel)") }
+        if !tags.isEmpty { detail += "（\(tags.joined(separator: " · "))）" }
+        detectedModelDetail = detail
+    }
+
+    func pollHostDisplay() {
+        let snap = DisplayDetector.queryTargetDisplay()
+        edidProductCode = snap.edidProductCode
+        edidFriendlyName = snap.friendlyName
+        updateResolvedModel()
+
+        guard let hdr = snap.hdrEnabled else {
+            lastHostHdr = nil
+            return
+        }
+        let changed = (lastHostHdr != nil && lastHostHdr != hdr)
+        lastHostHdr = hdr
+        monitor.hostHdr = hdr
+
+        if changed && online && !monitor.screenOff && Config.hdrAutoFollowPreset,
+           let preset = presetStore.find(id: activePresetId) {
+            let payload = preset.composePictureSlotPayload(isHdr: hdr)
+            if !payload.isEmpty {
+                applyPresetPayload(payload, presetName: preset.name, isHdr: hdr, showHud: true)
+            }
+        }
+    }
+
+    // MARK: - Controls
+
+    private func sendCompanion(_ cmd: CompanionProtocol.Command, onReply: ((CompanionProtocol.Response?) -> Void)? = nil) {
+        let handler: (CompanionProtocol.Response?) -> Void = { [weak self] resp in
+            Task { @MainActor in
+                if let resp, resp.ok { self?.applyCompanionResponse(resp) }
+                onReply?(resp)
+            }
+        }
+        switch mode {
+        case .lan: lanClient.send(cmd, completion: handler)
+        case .bluetooth: bleClient.send(cmd, completion: handler)
+        case .adb: break
+        }
+    }
+
+    func switchSource(_ id: Int) {
+        monitor.source = id
+        if mode == .adb {
+            DispatchQueue.global(qos: .userInitiated).async { _ = Device.switchSourceAdb(id) }
+        } else {
+            sendCompanion(.source(id))
+        }
+    }
+
+    func setBacklight(_ value: Int) {
+        let v = max(1, min(100, value))
+        monitor.backlight = v
+        backlightDebounceWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            if self.mode == .adb {
+                DispatchQueue.global(qos: .userInitiated).async { _ = Device.setBacklightAdb(v) }
+            } else {
+                self.sendCompanion(.backlight(v))
+            }
+        }
+        backlightDebounceWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08, execute: work)
+    }
+
+    func setVolume(_ value: Int, showHud: Bool = false) {
+        let v = max(0, min(100, value))
+        monitor.volume = v
+        if v > 0 { monitor.muted = false }
+        if showHud {
+            hud.show(title: "\(monitorName) · 音量", subtitle: "\(v)%", progress: Double(v) / 100.0, muted: false)
+        }
+        volumeDebounceWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            if self.mode == .adb {
+                DispatchQueue.global(qos: .userInitiated).async { _ = Device.setVolumeAdb(v) }
+            } else {
+                self.sendCompanion(.volume(v))
+            }
+        }
+        volumeDebounceWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08, execute: work)
+    }
+
+    func toggleMute(showHud: Bool = false) {
+        monitor.muted.toggle()
+        if showHud {
+            hud.show(
+                title: "\(monitorName) · 音量",
+                subtitle: monitor.muted ? "已静音" : "\(monitor.volume)%",
+                progress: Double(monitor.volume) / 100.0,
+                muted: monitor.muted
+            )
+        }
+        if mode == .adb {
+            DispatchQueue.global(qos: .userInitiated).async { _ = Device.toggleMuteAdb() }
+        } else {
+            sendCompanion(.mute)
+        }
+    }
+
+    private func handleVolumeKey(_ action: VolumeKeyAction) {
+        switch action.key {
+        case .mute:
+            volumeAccelerator.reset()
+            toggleMute(showHud: true)
+        case .up:
+            let step = volumeAccelerator.nextStep(direction: 1, isRepeat: action.isRepeat)
+            setVolume(monitor.volume + step, showHud: true)
+        case .down:
+            let step = volumeAccelerator.nextStep(direction: -1, isRepeat: action.isRepeat)
+            setVolume(monitor.volume - step, showHud: true)
+        }
+    }
+
+    func setParam(_ key: String, value: Int) {
+        switch key {
+        case "picture_mode": monitor.pictureMode = value
+        case "local_dimming": monitor.localDimming = value
+        case "color_temp": monitor.colorTemp = value
+        case "gamut": monitor.gamut = value
+        case "response_time": monitor.responseTime = value
+        case "memc": monitor.memc = value
+        case "hdr_tone_mapping": monitor.hdrToneMapping = value
+        case "light_sensor": monitor.lightSensor = value
+        case "dynamic_definition": monitor.dynamicDefinition = value
+        case "black_level": monitor.blackLevel = value
+        case "contrast": monitor.contrast = value
+        case "saturation": monitor.saturation = value
+        case "hue": monitor.hue = value
+        case "sharpness": monitor.sharpness = value
+        case "freesync": monitor.freesync = value
+        case "mode_320": monitor.mode320 = value
+        case "crosshair": monitor.crosshair = value
+        case "dynamic_crosshair": monitor.dynamicCrosshair = value
+        case "sniper_scope": monitor.sniperScope = value
+        case "sniper_night": monitor.sniperNight = value
+        case "fps_counter": monitor.fpsCounter = value
+        case "stopwatch": monitor.stopwatch = value
+        case "game_timer": monitor.gameTimer = value
+        case "sound_output": monitor.soundOutput = value
+        default: break
+        }
+
+        if mode == .adb {
+            DispatchQueue.global(qos: .userInitiated).async { _ = Device.setParamAdb(key, value: value) }
+        } else {
+            sendCompanion(.set(key, value))
+        }
+    }
+
+    func setColorGains(r: Int, g: Int, b: Int) {
+        monitor.colorTemp = 3
+        monitor.redGain = r
+        monitor.greenGain = g
+        monitor.blueGain = b
+        if mode != .adb {
+            sendCompanion(.colorGains(r, g, b))
+        }
+    }
+
+    func setScreenLight(mode lm: Int, brightness: Int, temp: Int, color: Int) {
+        monitor.lightMode = lm
+        monitor.lightBrightness = brightness
+        monitor.lightTemp = temp
+        monitor.lightColor = color
+        if mode != .adb {
+            sendCompanion(.light(lm, brightness, temp, color))
+        }
+    }
+
+    func sendRemoteKey(_ keycode: String) {
+        if mode == .adb {
+            DispatchQueue.global(qos: .userInitiated).async { _ = Device.sendKeyAdb(keycode) }
+        } else {
+            sendCompanion(.key(keycode))
+        }
+    }
+
+    func resetPictureMode() {
+        if mode != .adb {
+            sendCompanion(.resetPic) { [weak self] _ in
+                self?.refresh(full: true)
+            }
+        }
+    }
+
+    // MARK: - Presets
+
+    func applyPreset(id: String) {
+        guard let preset = presetStore.find(id: id) else { return }
+        presetStore.activePresetId = id
+        activePresetId = id
+        presetStore.save(to: Config.presetsFileURL())
+
+        let isHdr = monitor.effectiveHdr
+        let payload = preset.composePayload(isHdr: isHdr)
+        applyPresetPayload(payload, presetName: preset.name, isHdr: isHdr, showHud: true)
+    }
+
+    private func applyPresetPayload(_ payload: [String: Int], presetName: String, isHdr: Bool, showHud: Bool) {
+        guard !payload.isEmpty else { return }
+        if mode == .adb {
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                for (k, v) in payload { _ = Device.setParamAdb(k, value: v) }
+                DispatchQueue.main.async { self?.refresh(full: true) }
+            }
+        } else if let json = PresetStore.encodePayloadJson(payload) {
+            sendCompanion(.preset(json)) { [weak self] _ in
+                self?.refresh(full: true)
+            }
+        }
+        if showHud {
+            hud.show(title: "已应用预设：\(presetName)", subtitle: isHdr ? "HDR" : "SDR")
+        }
+    }
+
+    func captureCurrentAsPreset(name: String) {
+        _ = presetStore.captureNew(name: name, from: monitor)
+        presets = presetStore.presets
+        activePresetId = presetStore.activePresetId
+        presetStore.save(to: Config.presetsFileURL())
+    }
+
+    func deletePreset(id: String) {
+        presetStore.delete(id: id)
+        presets = presetStore.presets
+        activePresetId = presetStore.activePresetId
+        presetStore.save(to: Config.presetsFileURL())
+    }
+
+    // MARK: - Discovery & One-Click Companion APK Install
+
+    func discoverLanDevices() {
+        guard !scanningLan else { return }
+        scanningLan = true
+        LanClient.discover { [weak self] devices in
+            self?.scanningLan = false
+            self?.discoveredLan = devices
+        }
+    }
+
+    func installCompanionApp(adbAddress raw: String) {
+        guard !installingCompanion else { return }
+        guard let normalizedAdb = Config.normalizeAdb(raw) else {
+            installStatus = "请输入有效的显示器 IP 地址"
+            return
+        }
+        let hostOnly = String(normalizedAdb.split(separator: ":").first ?? "")
+        let token = Config.bleToken.isEmpty ? Device.generateRandomToken() : Config.bleToken
+        installingCompanion = true
+        installStatus = "正在准备安装..."
+
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let result = Device.installCompanionApp(adbAddress: normalizedAdb, token: token) { step in
+                DispatchQueue.main.async { self?.installStatus = step }
+            }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.installingCompanion = false
+                switch result {
+                case .success:
+                    Config.bleToken = token
+                    Config.adbAddress = normalizedAdb
+                    if let lanEp = Config.normalizeLan(hostOnly) {
+                        Config.lanAddress = lanEp
+                    }
+                    Config.connectionMode = .lan
+                    self.installStatus = "安装成功！随机 Token 已同步，正在局域网连接..."
+                    self.reconnect()
+                case .failure(let err):
+                    self.installStatus = err.localizedDescription
+                }
+            }
+        }
+    }
+}

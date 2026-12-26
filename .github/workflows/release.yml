@@ -182,8 +182,57 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  build-macos:
+    needs: [prepare, build-android]
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository (SHA-256 compatible)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          AUTH=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64)
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $AUTH" clone --depth 1 --branch "${GITHUB_REF_NAME}" "https://github.com/${GITHUB_REPOSITORY}.git" .
+          git checkout "${GITHUB_SHA}"
+
+      - name: Run macOS Core Swift unit tests
+        run: |
+          chmod +x macos/test.sh macos/build.sh
+          ./macos/test.sh
+
+      - name: Download built companion APK for bundling
+        uses: actions/download-artifact@v4
+        with:
+          name: release-android
+          path: android/build
+
+      - name: Stage companion APK for macOS bundle
+        run: |
+          APK=$(ls android/build/GProControlBLE-*.apk | head -n 1)
+          cp "$APK" android/build/GProControlBLE.apk
+
+      - name: Build GProControl.app (macOS arm64)
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+        run: ./macos/build.sh
+
+      - name: Package macOS ZIP
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          mkdir -p macos/dist
+          ditto -c -k --sequesterRsrc --keepParent macos/build/GProControl.app "macos/dist/GProControl-${RELEASE_VERSION}-macOS-arm64.zip"
+
+      - name: Upload macOS release binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          path: macos/dist/GProControl-*-macOS-arm64.zip
+          if-no-files-found: error
+          retention-days: 7
+
   publish:
-    needs: [prepare, build-windows, build-android]
+    needs: [prepare, build-windows, build-android, build-macos]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -212,6 +261,7 @@ jobs:
         run: |
           SETUP_EXE="GProControl-${VERSION}-Windows-x64-Setup.exe"
           PORTABLE_ZIP="GProControl-${VERSION}-Windows-x64.zip"
+          MACOS_ZIP="GProControl-${VERSION}-macOS-arm64.zip"
           APK_FILE="GProControlBLE-${VERSION}.apk"
           SHA_BLOCK="$(cat dist/SHA256SUMS.txt)"
 
@@ -226,7 +276,7 @@ jobs:
           cat <<EOF > release-notes.md
           ## GProControl — Redmi 显示器桌面控制中心 ${TAG}
 
-          原生 **Windows 11 托盘弹出面板**，自动识别连接的 Redmi/小米显示器型号（已适配 **Redmi G Pro 32U**，并面向 27U 等后续型号设计）。支持 **局域网直连（推荐）/ 蓝牙直连 BLE / 纯 ADB** 三种独立并列模式，支持 **任意模式下通过 ADB 一键安装/升级伴侣 App 并自动同步随机安全 Token**，以及 **画质预设组一键切换 + 仅针对目标显示器的 Windows HDR 自动联动**。
+          原生 **Windows 11 托盘面板 + macOS 菜单栏应用**，自动识别连接的 Redmi 显示器型号（支持 **Redmi G Pro 27U 2025 / 2026** 与 **Redmi G Pro 32U 2026**，亦支持设置页手动指定）。支持 **局域网直连（推荐）/ 蓝牙直连 BLE / 纯 ADB** 三种独立并列模式，支持 **任意模式下通过 ADB 一键安装/升级伴侣 App 并自动同步随机安全 Token**，以及 **画质预设组一键切换 + 系统 HDR 自动联动**。
 
           ### 下载文件说明
 
@@ -234,22 +284,23 @@ jobs:
           | --- | --- | --- |
           | \`${SETUP_EXE}\` | Windows 10/11 (x64) | **推荐**：标准安装版（已内置同版本显示器伴侣 APK，支持一键安装部署与开机自启） |
           | \`${PORTABLE_ZIP}\` | Windows 10/11 (x64) | 便携免安装版（同样内置伴侣 APK），解压后运行 \`GProControl.exe\` |
+          | \`${MACOS_ZIP}\` | macOS 13+ (Apple Silicon) | 原生 SwiftUI 菜单栏客户端（已内置伴侣 APK，解压后拖入「应用程序」） |
           | \`${APK_FILE}\` | Redmi 显示器（Android 侧） | 独立显示器端伴侣 APK（仅手动 U 盘/命令行安装时需要，横屏双栏 TV 排版 + 遥控器高对比度焦点） |
           | \`SHA256SUMS.txt\` | 通用 | 所有发布文件的 SHA-256 校验值 |
 
           ### 首次快速安装（推荐）
 
-          1. **Windows 端**：下载安装 \`${SETUP_EXE}\`（或解压便携版）并运行 \`GProControl.exe\`。
+          1. **电脑端**：Windows 安装 \`${SETUP_EXE}\`，或 macOS 解压 \`${MACOS_ZIP}\` 拖入「应用程序」并启动。
           2. **显示器端**：用遥控器进入显示器设置 → **关于** → 连续点击 **「产品型号」** 开启开发者模式 → 打开 **网络 ADB 调试**。
-          3. **一键部署**：打开托盘面板 →「设置与预设...」→ 保持 **局域网直连** → 填入显示器 IP（或点「扫描 ADB」）→ 点击 **「一键安装 App」**，等待自动安装、授权、同步随机 Token 并连接完成即可。
+          3. **一键部署**：打开面板 →「设置与预设...」→ 保持 **局域网直连** → 填入显示器 IP（或点「扫描 ADB / 自动发现」）→ 点击 **「一键安装 App」**，等待自动安装、授权、同步随机 Token 并连接完成即可。
 
           ### 主要特性
 
+          - **多机型自动识别与手动指定**：基于 EDID（\`XMI27B3\` / \`XMI3009\` / \`XMI300A\`）与设备信息自动识别 27U 2025 / 27U 2026 / 32U 2026，自动裁剪 27U 2025 不支持的 USB-C 与 HDMI eARC 选项，并支持手动覆盖。
           - **三种独立连接模式**：局域网直连（毫秒级响应、免蓝牙、UDP 自动发现）、蓝牙 BLE（显示器断网离线可控）、纯 ADB（免装 App）；任意模式下均支持一键安装/升级伴侣 App。
           - **安全增强**：首次启动生成 10 位随机配对 Token，伴侣 App 横屏 TV 界面支持分别开关局域网/蓝牙服务，认证失败自动限流。
-          - **画质预设 + 定向 Windows HDR 联动**：支持为每个预设配置联动开关电脑系统 HDR（仅切换目标显示器、不影响副屏，状态一致时零等待跳过），全端预设应用支持差量跳过未改动参数，避免黑屏闪烁与重复写入。
-          - **独立可拖动遥控器弹窗**：支持置顶自由拖动与键盘方向键/回车/Esc 操作，避免遮挡画面。
-          - **分辨率与缩放自适应**：切换 4K / 1080P 320Hz 双模或系统 DPI 缩放时，面板与窗口自动重算尺寸与位置，不位移不裁切。
+          - **画质预设 + 系统 HDR 联动**：支持 SDR/HDR 双槽位隔离、Windows 定向单屏 HDR 切换、macOS 外接屏 EDR 自动跟随，全端预设应用支持差量跳过未改动参数。
+          - **独立可拖动遥控器弹窗**：Windows 与 macOS 均提供置顶可拖动虚拟遥控器，避免遮挡画面。
 
           ### 说明与校验
 
@@ -269,6 +320,7 @@ jobs:
             gh release upload "$TAG" \
               "dist/${SETUP_EXE}" \
               "dist/${PORTABLE_ZIP}" \
+              "dist/${MACOS_ZIP}" \
               "dist/${APK_FILE}" \
               dist/SHA256SUMS.txt \
               --clobber \
@@ -286,6 +338,7 @@ jobs:
             gh release create "$TAG" \
               "dist/${SETUP_EXE}" \
               "dist/${PORTABLE_ZIP}" \
+              "dist/${MACOS_ZIP}" \
               "dist/${APK_FILE}" \
               dist/SHA256SUMS.txt \
               --title "$TITLE" \
