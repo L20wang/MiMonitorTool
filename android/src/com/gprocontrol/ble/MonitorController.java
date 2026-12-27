@@ -977,31 +977,34 @@ final class MonitorController {
      * 2025 Redmi G Pro 27U back RGB atmosphere light:
      * mode: 0=off, 1=solid, 2=breath, 3=rainbow dream, 4=marquee, 5=screen sync
      * color: 0..11 (12 preset colors; hardware value = color + 1 for modes 1/2)
+     *
+     * Verified from mitvmiddlewareimpl.jar (PictureSettingsManagerImpl.setColorfulLedState):
+     * - state == 5 (screen sync): sets MTK JNI g_video__pixel_report_en=1 (does NOT call bspmserver)
+     * - state 0..4: must disable g_video__pixel_report_en=0 first, then call bspmserver SetColorfulLed(mode, hwColor)
      */
     String setBackLight(int mode, int color) {
         if (mode < 0 || mode > 5 || color < 0 || color > 11) {
             return "invalid_argument";
         }
-        if (!ensureLedJar()) return "unavailable";
-        if (mode == 0) {
-            putGlobal("atmosphere_light_switcher", 0);
-            putGlobal("atmosphere_light_same_color", 0);
-            putGlobal("picture_pixel_report_en", 0);
-            boolean ok = TvServiceBridge.runArgs("CLASSPATH=" + LED_JAR, "/system/bin/app_process", CACHE_DIR,
-                    "ColorfulLedTool", "raw", "0", "1");
-            return ok ? null : "unavailable";
-        }
         if (mode == 5) {
             putGlobal("atmosphere_light_switcher", 1);
             putGlobal("atmosphere_light_same_color", 1);
             putGlobal("picture_pixel_report_en", 1);
+            boolean ok = jniSet("g_video__pixel_report_en", 1, 3, false);
+            return ok ? null : "unavailable";
+        }
+        if (!ensureLedJar()) return "unavailable";
+        // Always stop screen-sync pixel reporting first so bspmserver LED state is not overwritten
+        jniSet("g_video__pixel_report_en", 0, 3, false);
+        putGlobal("atmosphere_light_same_color", 0);
+        putGlobal("picture_pixel_report_en", 0);
+        if (mode == 0) {
+            putGlobal("atmosphere_light_switcher", 0);
             boolean ok = TvServiceBridge.runArgs("CLASSPATH=" + LED_JAR, "/system/bin/app_process", CACHE_DIR,
-                    "ColorfulLedTool", "raw", "5", "1");
+                    "ColorfulLedTool", "raw", "0", "1");
             return ok ? null : "unavailable";
         }
         putGlobal("atmosphere_light_switcher", 1);
-        putGlobal("atmosphere_light_same_color", 0);
-        putGlobal("picture_pixel_report_en", 0);
         putGlobal("atmosphere_light_effect", mode - 1);
         if (mode == 1 || mode == 2) {
             putGlobal("atmosphere_light_preset_color", color);

@@ -244,31 +244,26 @@ bool Mtk::SetBackLight(int mode, int color)
 {
     if (mode < 0 || mode > 5 || color < 0 || color > 11)
         return false;
+    if (mode == 5)
+    {
+        PutGlobal(L"atmosphere_light_switcher", 1);
+        PutGlobal(L"atmosphere_light_same_color", 1);
+        PutGlobal(L"picture_pixel_report_en", 1);
+        return Mtk::JniSet(L"g_video__pixel_report_en", 1, 3);
+    }
+    Mtk::JniSet(L"g_video__pixel_report_en", 0, 3);
+    PutGlobal(L"atmosphere_light_same_color", 0);
+    PutGlobal(L"picture_pixel_report_en", 0);
     if (mode == 0)
     {
         PutGlobal(L"atmosphere_light_switcher", 0);
-        PutGlobal(L"atmosphere_light_same_color", 0);
-        PutGlobal(L"picture_pixel_report_en", 0);
         return Adb::TvServiceRun({
             std::wstring(L"CLASSPATH=") + kLedJarPath,
             kProcessPath, kCacheDir,
             L"ColorfulLedTool", L"raw", L"0", L"1"
         }).has_value();
     }
-    if (mode == 5)
-    {
-        PutGlobal(L"atmosphere_light_switcher", 1);
-        PutGlobal(L"atmosphere_light_same_color", 1);
-        PutGlobal(L"picture_pixel_report_en", 1);
-        return Adb::TvServiceRun({
-            std::wstring(L"CLASSPATH=") + kLedJarPath,
-            kProcessPath, kCacheDir,
-            L"ColorfulLedTool", L"raw", L"5", L"1"
-        }).has_value();
-    }
     PutGlobal(L"atmosphere_light_switcher", 1);
-    PutGlobal(L"atmosphere_light_same_color", 0);
-    PutGlobal(L"picture_pixel_report_en", 0);
     PutGlobal(L"atmosphere_light_effect", mode - 1);
     if (mode == 1 || mode == 2)
         PutGlobal(L"atmosphere_light_preset_color", color);

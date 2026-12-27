@@ -120,13 +120,14 @@ enum Device {
 
     static func setBackLightAdb(mode: Int, color: Int) -> Bool {
         guard (0...5).contains(mode), (0...11).contains(color) else { return false }
+        if mode == 5 {
+            _ = Adb.shell("settings put global atmosphere_light_switcher 1; settings put global atmosphere_light_same_color 1; settings put global picture_pixel_report_en 1")
+            return Adb.tvServiceRun(["CLASSPATH=\(mtkJar)", "/system/bin/app_process", cacheDir, "MtkDirectTool", "set", "g_video__pixel_report_en", "1", "3"]) != nil
+        }
+        _ = Adb.tvServiceRun(["CLASSPATH=\(mtkJar)", "/system/bin/app_process", cacheDir, "MtkDirectTool", "set", "g_video__pixel_report_en", "0", "3"])
         if mode == 0 {
             _ = Adb.shell("settings put global atmosphere_light_switcher 0; settings put global atmosphere_light_same_color 0; settings put global picture_pixel_report_en 0")
             return Adb.tvServiceRun(["CLASSPATH=\(ledJar)", "/system/bin/app_process", cacheDir, "ColorfulLedTool", "raw", "0", "1"]) != nil
-        }
-        if mode == 5 {
-            _ = Adb.shell("settings put global atmosphere_light_switcher 1; settings put global atmosphere_light_same_color 1; settings put global picture_pixel_report_en 1")
-            return Adb.tvServiceRun(["CLASSPATH=\(ledJar)", "/system/bin/app_process", cacheDir, "ColorfulLedTool", "raw", "5", "1"]) != nil
         }
         var cmd = "settings put global atmosphere_light_switcher 1; settings put global atmosphere_light_same_color 0; settings put global picture_pixel_report_en 0; settings put global atmosphere_light_effect \(mode - 1)"
         if mode == 1 || mode == 2 {
