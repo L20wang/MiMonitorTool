@@ -107,6 +107,9 @@ namespace TrayProtocol
         bool fpsBinaryOnly{ false };
         bool hasBackRgbLight{ false };
         bool hasDynamicDefinition{ true };
+        int displayWidth{ 0 };
+        int displayHeight{ 0 };
+        int displayRefreshHz{ 0 };
         bool hudIsVolume{ true };
     };
 }

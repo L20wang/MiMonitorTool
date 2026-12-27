@@ -16,6 +16,9 @@ final class AppState: ObservableObject {
     @Published var capabilities = MonitorCapabilities()
     @Published var monitorName = "小米显示器"
     @Published var detectedModelDetail = "自动识别中..."
+    @Published var displayWidth = 0
+    @Published var displayHeight = 0
+    @Published var displayRefreshHz = 0
 
     @Published var presets: [PresetGroup] = []
     @Published var activePresetId: String = ""
@@ -273,6 +276,9 @@ final class AppState: ObservableObject {
         let snap = DisplayDetector.queryTargetDisplay()
         edidProductCode = snap.edidProductCode
         edidFriendlyName = snap.friendlyName
+        displayWidth = snap.pixelWidth
+        displayHeight = snap.pixelHeight
+        displayRefreshHz = snap.refreshHz
         updateResolvedModel()
 
         guard let hdr = snap.hdrEnabled else {

@@ -5,6 +5,9 @@ struct ExternalDisplaySnapshot: Equatable {
     var edidProductCode: String = ""
     var friendlyName: String = ""
     var hdrEnabled: Bool? = nil
+    var pixelWidth: Int = 0
+    var pixelHeight: Int = 0
+    var refreshHz: Int = 0
 }
 
 enum DisplayDetector {
@@ -45,7 +48,24 @@ enum DisplayDetector {
             let edidCode = formatEdidCode(vendor: vendor, model: model)
             let name = screen.localizedName
             let isHdr = screen.maximumPotentialExtendedDynamicRangeColorComponentValue > 1.0
-            candidates.append(ExternalDisplaySnapshot(edidProductCode: edidCode, friendlyName: name, hdrEnabled: isHdr))
+            var pw = 0
+            var ph = 0
+            var hz = 0
+            if let mode = CGDisplayCopyDisplayMode(displayID) {
+                pw = mode.pixelWidth
+                ph = mode.pixelHeight
+                if mode.refreshRate > 0 {
+                    hz = Int(mode.refreshRate.rounded())
+                }
+            }
+            candidates.append(ExternalDisplaySnapshot(
+                edidProductCode: edidCode,
+                friendlyName: name,
+                hdrEnabled: isHdr,
+                pixelWidth: pw,
+                pixelHeight: ph,
+                refreshHz: hz
+            ))
         }
 
         if let xiaomi = candidates.first(where: {

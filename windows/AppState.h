@@ -154,6 +154,9 @@ private:
     std::string m_androidMarketName;
     std::string m_edidProductCode;
     std::string m_edidFriendlyName;
+    int m_displayWidth{ 0 };
+    int m_displayHeight{ 0 };
+    int m_displayRefreshHz{ 0 };
     bool m_hudIsVolume{ true };
 
     std::optional<bool> m_lastWindowsHdr;

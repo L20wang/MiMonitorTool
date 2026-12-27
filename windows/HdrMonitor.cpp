@@ -2,6 +2,7 @@
 
 #include "HdrMonitor.h"
 
+#include <cmath>
 #include <wrl/client.h>
 
 #pragma comment(lib, "dxgi.lib")
@@ -33,9 +34,15 @@ namespace
         return s;
     }
 
-    std::map<std::wstring, std::wstring> QueryFriendlyNamesByDevice()
+    struct DisplayConfigMeta
     {
-        std::map<std::wstring, std::wstring> out;
+        std::wstring friendlyName;
+        int refreshHz{ 0 };
+    };
+
+    std::map<std::wstring, DisplayConfigMeta> QueryDisplayConfigMetaByDevice()
+    {
+        std::map<std::wstring, DisplayConfigMeta> out;
         UINT32 pathCount = 0;
         UINT32 modeCount = 0;
         if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &pathCount, &modeCount) != ERROR_SUCCESS || pathCount == 0)
@@ -55,16 +62,26 @@ namespace
             src.header.id = paths[i].sourceInfo.id;
             if (DisplayConfigGetDeviceInfo(&src.header) != ERROR_SUCCESS) continue;
 
+            DisplayConfigMeta meta{};
             DISPLAYCONFIG_TARGET_DEVICE_NAME tgt{};
             tgt.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME;
             tgt.header.size = sizeof(tgt);
             tgt.header.adapterId = paths[i].targetInfo.adapterId;
             tgt.header.id = paths[i].targetInfo.id;
-            if (DisplayConfigGetDeviceInfo(&tgt.header) != ERROR_SUCCESS) continue;
+            if (DisplayConfigGetDeviceInfo(&tgt.header) == ERROR_SUCCESS)
+                meta.friendlyName = TrimWide(tgt.monitorFriendlyDeviceName);
 
-            std::wstring friendly = TrimWide(tgt.monitorFriendlyDeviceName);
-            if (!friendly.empty())
-                out[src.viewGdiDeviceName] = std::move(friendly);
+            UINT32 tIdx = paths[i].targetInfo.modeInfoIdx;
+            if (tIdx != DISPLAYCONFIG_PATH_MODE_IDX_INVALID && tIdx < modeCount &&
+                modes[tIdx].infoType == DISPLAYCONFIG_MODE_INFO_TYPE_TARGET)
+            {
+                auto const& vsync = modes[tIdx].targetMode.targetVideoSignalInfo.vSyncFreq;
+                if (vsync.Denominator > 0 && vsync.Numerator > 0)
+                    meta.refreshHz = static_cast<int>(std::lround(static_cast<double>(vsync.Numerator) / vsync.Denominator));
+            }
+
+            if (!meta.friendlyName.empty() || meta.refreshHz > 0)
+                out[src.viewGdiDeviceName] = std::move(meta);
         }
         return out;
     }
@@ -72,7 +89,7 @@ namespace
 
 std::vector<HdrMonitor::DisplayInfo> HdrMonitor::EnumerateDisplays()
 {
-    auto friendlyMap = QueryFriendlyNamesByDevice();
+    auto metaMap = QueryDisplayConfigMetaByDevice();
     std::vector<DisplayInfo> result;
     for (DWORD adapterIdx = 0;; ++adapterIdx)
     {
@@ -93,8 +110,21 @@ std::vector<HdrMonitor::DisplayInfo> HdrMonitor::EnumerateDisplays()
             info.deviceName = adapter.DeviceName;
             info.deviceId = monitor.DeviceID;
             info.productCode = ExtractProductCode(info.deviceId);
-            if (auto it = friendlyMap.find(info.deviceName); it != friendlyMap.end())
-                info.friendlyName = it->second;
+            if (auto it = metaMap.find(info.deviceName); it != metaMap.end())
+            {
+                info.friendlyName = it->second.friendlyName;
+                info.refreshHz = it->second.refreshHz;
+            }
+
+            DEVMODEW dm{};
+            dm.dmSize = sizeof(dm);
+            if (EnumDisplaySettingsExW(adapter.DeviceName, ENUM_CURRENT_SETTINGS, &dm, 0))
+            {
+                info.width = static_cast<int>(dm.dmPelsWidth);
+                info.height = static_cast<int>(dm.dmPelsHeight);
+                if (info.refreshHz <= 0 && dm.dmDisplayFrequency > 1)
+                    info.refreshHz = static_cast<int>(dm.dmDisplayFrequency);
+            }
 
             std::wstring slot = info.deviceName;
             auto slash = slot.rfind(L'\\');

@@ -1202,6 +1202,20 @@ void MainWindow::UpdateStatusRow()
     m_hdrBadge.Background(Ui::Brush(isHdr ? m_palette.Accent : m_palette.AccentFill));
     m_hdrBadgeText.Foreground(Ui::Brush(isHdr ? Ui::Rgb(255, 255, 255) : m_palette.Accent));
 
+    auto signalSummary = [&]() -> std::wstring {
+        std::wstring s = GPro::SourceNameW(m_state.monitor.source);
+        if (m_state.displayWidth > 0 && m_state.displayHeight > 0)
+        {
+            s.append(L" · ")
+             .append(std::to_wstring(m_state.displayWidth))
+             .append(L"×")
+             .append(std::to_wstring(m_state.displayHeight));
+            if (m_state.displayRefreshHz > 0)
+                s.append(L" ").append(std::to_wstring(m_state.displayRefreshHz)).append(L"Hz");
+        }
+        return s;
+    };
+
     if (m_state.lan)
     {
         if (!m_state.configured)
@@ -1215,7 +1229,7 @@ void MainWindow::UpdateStatusRow()
         {
             std::wstring text = Ble::Detail(m_state.bleStatus, m_state.bleError, m_state.bleCommand, true);
             if (m_state.online && m_state.bleError == Ble::Error::None)
-                text = std::wstring(L"局域网直连已连接 · ") + GPro::SourceNameW(m_state.monitor.source);
+                text = std::wstring(L"局域网直连已连接 · ") + signalSummary();
             m_statusText.Text(hstring(text));
             m_statusText.Foreground(Ui::Brush(m_state.online ? m_palette.PrimaryText : m_palette.Offline));
             m_statusDot.Fill(Ui::Brush(m_state.online ? m_palette.Online : m_palette.Offline));
@@ -1226,7 +1240,7 @@ void MainWindow::UpdateStatusRow()
     {
         auto text = Ble::Detail(m_state.bleStatus, m_state.bleError, m_state.bleCommand);
         if (m_state.online && m_state.bleError == Ble::Error::None)
-            text.append(L" · ").append(GPro::SourceNameW(m_state.monitor.source));
+            text.append(L" · ").append(signalSummary());
         m_statusText.Text(hstring(text));
         m_statusText.Foreground(Ui::Brush(m_state.online ? m_palette.PrimaryText : m_palette.Offline));
         m_statusDot.Fill(Ui::Brush(m_state.online ? m_palette.Online : m_palette.Offline));
@@ -1248,7 +1262,7 @@ void MainWindow::UpdateStatusRow()
     {
         auto addr = Config::DeviceAddress().value_or(L"");
         std::wstring text = m_state.online
-            ? (L"已连接 " + addr + L" · " + GPro::SourceNameW(m_state.monitor.source))
+            ? (L"已连接 " + addr + L" · " + signalSummary())
             : (L"未连接 " + addr);
         m_statusText.Text(hstring(text));
         m_statusText.Foreground(Ui::Brush(m_state.online ? m_palette.PrimaryText : m_palette.Offline));

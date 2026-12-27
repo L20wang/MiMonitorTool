@@ -72,6 +72,9 @@ TrayProtocol::Snapshot AppState::Snapshot() const
     snap.fpsBinaryOnly = m_capabilities.fpsBinaryOnly;
     snap.hasBackRgbLight = m_capabilities.hasBackRgbLight;
     snap.hasDynamicDefinition = m_capabilities.hasDynamicDefinition;
+    snap.displayWidth = m_displayWidth;
+    snap.displayHeight = m_displayHeight;
+    snap.displayRefreshHz = m_displayRefreshHz;
     snap.hudIsVolume = m_hudIsVolume;
     return snap;
 }
@@ -203,7 +206,14 @@ void AppState::PollWindowsHdr()
 
     m_edidProductCode = target ? Config::WideToUtf8(target->productCode) : std::string{};
     m_edidFriendlyName = target ? Config::WideToUtf8(target->friendlyName) : std::string{};
-    bool modelChanged = UpdateResolvedModel();
+    int newW = target ? target->width : 0;
+    int newH = target ? target->height : 0;
+    int newHz = target ? target->refreshHz : 0;
+    bool modeChanged = (m_displayWidth != newW) || (m_displayHeight != newH) || (m_displayRefreshHz != newHz);
+    m_displayWidth = newW;
+    m_displayHeight = newH;
+    m_displayRefreshHz = newHz;
+    bool modelChanged = UpdateResolvedModel() || modeChanged;
 
     auto hdr = HdrMonitor::QueryWindowsHdrEnabled(target ? target->deviceName : L"");
     if (!target || !hdr)

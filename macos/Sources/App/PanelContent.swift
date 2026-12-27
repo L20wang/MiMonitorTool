@@ -42,6 +42,16 @@ struct PanelContent: View {
         }
     }
 
+    private var headerSignalSummary: String {
+        var parts = [state.statusSummary, SourceItem.name(for: state.monitor.source)]
+        if state.displayWidth > 0 && state.displayHeight > 0 {
+            let hzPart = state.displayRefreshHz > 0 ? " \(state.displayRefreshHz)Hz" : ""
+            parts.append("\(state.displayWidth)×\(state.displayHeight)\(hzPart)")
+        }
+        if state.monitor.effectiveHdr { parts.append("HDR") }
+        return parts.joined(separator: " · ")
+    }
+
     private var headerBar: some View {
         HStack(spacing: 8) {
             Circle()
@@ -51,7 +61,7 @@ struct PanelContent: View {
                 Text(state.monitorName)
                     .font(.system(size: 13, weight: .semibold))
                     .lineLimit(1)
-                Text("\(state.statusSummary) · \(SourceItem.name(for: state.monitor.source))\(state.monitor.effectiveHdr ? " · HDR" : "")")
+                Text(headerSignalSummary)
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)

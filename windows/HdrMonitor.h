@@ -13,6 +13,9 @@ namespace HdrMonitor
         std::wstring productCode;  // e.g. XMI3009 / XMI27B3
         std::wstring friendlyName; // EDID monitor name, e.g. Redmi G Pro 32U / Redmi G Pro 27U
         std::wstring label;        // Friendly display label
+        int width{ 0 };            // Active pixel width, e.g. 3840
+        int height{ 0 };           // Active pixel height, e.g. 2160
+        int refreshHz{ 0 };        // Rounded vertical refresh rate in Hz, e.g. 160 / 320
     };
 
     std::vector<DisplayInfo> EnumerateDisplays();
