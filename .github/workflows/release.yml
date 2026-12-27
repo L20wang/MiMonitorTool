@@ -198,7 +198,7 @@ jobs:
 
   build-macos:
     needs: [prepare, build-android]
-    runs-on: macos-15
+    runs-on: macos-14
     timeout-minutes: 20
     steps:
       - name: Checkout repository (SHA-256 compatible)
