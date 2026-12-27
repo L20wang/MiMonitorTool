@@ -63,17 +63,31 @@ LRESULT CALLBACK VolumeKeys::Hook(int code, WPARAM message, LPARAM data)
         else if (event.vkCode == VK_VOLUME_MUTE) key = VolumeKey::Mute;
         if (key)
         {
-            bool modified = (event.flags & LLKHF_ALTDOWN) != 0;
-            for (int vk : { VK_MENU, VK_CONTROL, VK_SHIFT, VK_LWIN, VK_RWIN })
-                modified = modified || (GetAsyncKeyState(vk) & 0x8000) != 0;
-            auto decision = self->m_policy.Decide(*key,
-                message == WM_KEYDOWN || message == WM_SYSKEYDOWN, modified, self->m_capture.load());
+            bool altDown = (event.flags & LLKHF_ALTDOWN) != 0 || (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
+            bool otherMod = false;
+            for (int vk : { VK_CONTROL, VK_SHIFT, VK_LWIN, VK_RWIN })
+                otherMod = otherMod || (GetAsyncKeyState(vk) & 0x8000) != 0;
+            bool down = (message == WM_KEYDOWN || message == WM_SYSKEYDOWN);
+            auto mode = self->m_mode.load();
+            auto decision = self->m_policy.Decide(*key, down, altDown, otherMod, self->m_capture.load(), mode);
             if (decision.action && self->m_onAction)
             {
                 try { self->m_onAction(*decision.action); }
                 catch (...) {} // 异常不能越过系统钩子边界。
             }
-            if (decision.consume) return 1;
+            if (decision.consume)
+            {
+                // Suppress menu-bar activation when Alt is released after Alt+Volume
+                if (down && mode == VolumeKeyMode::AltForMonitor && altDown)
+                {
+                    INPUT dummy{};
+                    dummy.type = INPUT_KEYBOARD;
+                    dummy.ki.wVk = 0xFF;
+                    dummy.ki.dwFlags = KEYEVENTF_KEYUP;
+                    SendInput(1, &dummy, sizeof(dummy));
+                }
+                return 1;
+            }
         }
     }
     return CallNextHookEx(nullptr, code, message, data);

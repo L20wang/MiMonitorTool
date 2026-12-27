@@ -6,6 +6,22 @@ enum VolumeKey: Equatable {
     case mute
 }
 
+enum VolumeKeyMode: Int, CaseIterable, Identifiable, Equatable {
+    case off = 0
+    case direct = 1
+    case optionForMonitor = 2
+
+    var id: Int { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .off: return "关闭（仅控制 Mac 系统音量）"
+        case .direct: return "直接控制显示器（按住 Option 临时调系统音量）"
+        case .optionForMonitor: return "按住 Option 控制显示器（直接按正常调系统音量）"
+        }
+    }
+}
+
 struct VolumeKeyAction: Equatable {
     let key: VolumeKey
     let isRepeat: Bool
@@ -48,7 +64,11 @@ struct VolumeKeyPolicy {
         swallowedKeys.removeAll()
     }
 
-    mutating func decide(event: VolumeKeyEvent, shouldCapture: Bool) -> VolumeKeyDecision {
+    mutating func decide(
+        event: VolumeKeyEvent,
+        shouldCapture: Bool,
+        mode: VolumeKeyMode = .direct
+    ) -> VolumeKeyDecision {
         let mapped: VolumeKey?
         switch event.keyCode {
         case Self.keySoundUp: mapped = .up
@@ -58,27 +78,44 @@ struct VolumeKeyPolicy {
         }
         guard let key = mapped else { return .passThrough }
 
-        // Holding Option temporarily bypasses monitor capture to adjust macOS system volume
-        if event.modifiers.contains(.option) {
-            swallowedKeys.remove(event.keyCode)
-            return .passThroughStrippingOption
-        }
-        if !event.modifiers.isEmpty {
-            return .passThrough
-        }
-
         if event.state == .up {
             if swallowedKeys.remove(event.keyCode) != nil {
                 return .consume(nil)
             }
+            if mode == .direct && event.modifiers.contains(.option) {
+                return .passThroughStrippingOption
+            }
             return .passThrough
         }
 
-        guard event.state == .down, shouldCapture else {
+        let hasOption = event.modifiers.contains(.option)
+        let otherMods = event.modifiers.subtracting(.option)
+        if !otherMods.isEmpty {
             return .passThrough
         }
-        swallowedKeys.insert(event.keyCode)
-        return .consume(VolumeKeyAction(key: key, isRepeat: event.isRepeat))
+
+        switch mode {
+        case .off:
+            return .passThrough
+        case .direct:
+            // Holding Option temporarily bypasses monitor capture to adjust macOS system volume
+            if hasOption {
+                swallowedKeys.remove(event.keyCode)
+                return .passThroughStrippingOption
+            }
+            guard event.state == .down, shouldCapture else {
+                return .passThrough
+            }
+            swallowedKeys.insert(event.keyCode)
+            return .consume(VolumeKeyAction(key: key, isRepeat: event.isRepeat))
+        case .optionForMonitor:
+            // Direct presses pass through to macOS system volume; Option+Volume controls monitor
+            guard hasOption, event.state == .down, shouldCapture else {
+                return .passThrough
+            }
+            swallowedKeys.insert(event.keyCode)
+            return .consume(VolumeKeyAction(key: key, isRepeat: event.isRepeat))
+        }
     }
 }
 

@@ -191,7 +191,7 @@ void App::Show(View view)
         if (!m_settings)
         {
             m_settings = std::make_unique<SettingsWindow>();
-            m_settings->OnCaptureChanged = [this](bool enabled) { return Request(UINT(Command::SetCapture), enabled) != 0; };
+            m_settings->OnCaptureChanged = [this](int mode) { return Request(UINT(Command::SetCapture), mode) != 0; };
             m_settings->OnSaved = [this] { Request(UINT(Command::DeviceChanged)); };
             m_settings->OnReloadSettings = [this] { Request(UINT(Command::ReloadSettings)); };
             m_settings->OnStartLanScan = [this] { Request(UINT(Command::StartLanScan)); };

@@ -5,6 +5,12 @@
 #include <optional>
 
 enum class VolumeKey { Up, Down, Mute };
+enum class VolumeKeyMode : int
+{
+    Off = 0,
+    Direct = 1,        // Direct controls monitor, holding Alt controls system
+    AltForMonitor = 2, // Holding Alt controls monitor, direct controls system
+};
 struct VolumeKeyAction
 {
     VolumeKey key;
@@ -21,7 +27,13 @@ struct VolumeKeyDecision
 class VolumeKeyPolicy
 {
 public:
-    VolumeKeyDecision Decide(VolumeKey key, bool down, bool modified, bool capture)
+    VolumeKeyDecision Decide(
+        VolumeKey key,
+        bool down,
+        bool altDown,
+        bool otherMod,
+        bool capture,
+        VolumeKeyMode mode = VolumeKeyMode::Direct)
     {
         auto& held = m_held[static_cast<std::size_t>(key)];
         if (!down)
@@ -31,10 +43,19 @@ public:
             return { consumed, std::nullopt };
         }
         bool repeat = held != Held::None;
-        if (!repeat) held = capture && !modified ? Held::Captured : Held::Passed;
+        bool shouldCapture = capture && !otherMod &&
+            ((mode == VolumeKeyMode::Direct && !altDown) ||
+             (mode == VolumeKeyMode::AltForMonitor && altDown));
+        if (!repeat) held = shouldCapture ? Held::Captured : Held::Passed;
         if (held != Held::Captured) return {};
-        if (!capture || (key == VolumeKey::Mute && repeat)) return { true, std::nullopt };
+        if (!capture || mode == VolumeKeyMode::Off || (key == VolumeKey::Mute && repeat)) return { true, std::nullopt };
         return { true, VolumeKeyAction{ key, repeat } };
+    }
+
+    // Legacy 4-argument overload (Direct mode, any modifier bypasses capture)
+    VolumeKeyDecision Decide(VolumeKey key, bool down, bool modified, bool capture)
+    {
+        return Decide(key, down, modified, false, capture, VolumeKeyMode::Direct);
     }
 private:
     enum class Held { None, Passed, Captured };

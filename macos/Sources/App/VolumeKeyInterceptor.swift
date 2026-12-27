@@ -13,6 +13,7 @@ final class VolumeKeyInterceptor {
     private var policy = VolumeKeyPolicy()
 
     var shouldCapture: () -> Bool = { false }
+    var captureMode: () -> VolumeKeyMode = { .direct }
     var onAction: (VolumeKeyAction) -> Void = { _ in }
 
     private var isRunning: Bool {
@@ -86,7 +87,7 @@ final class VolumeKeyInterceptor {
         }
 
         let keyEvent = Self.decodeEvent(nsEvent: nsEvent, flags: event.flags)
-        switch policy.decide(event: keyEvent, shouldCapture: shouldCapture()) {
+        switch policy.decide(event: keyEvent, shouldCapture: shouldCapture(), mode: captureMode()) {
         case .passThrough:
             return Unmanaged.passUnretained(event)
         case .passThroughStrippingOption:

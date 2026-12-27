@@ -34,7 +34,7 @@ public:
 
     std::function<void()> OnSaved;
     std::function<void()> OnReloadSettings;
-    std::function<bool(bool)> OnCaptureChanged;
+    std::function<bool(int)> OnCaptureChanged;
     std::function<void()> OnStartLanScan;
     std::function<void()> OnStartLanDiscovery;
     std::function<void()> OnDeployGuardian;
@@ -205,7 +205,7 @@ private:
     winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_hdrAutoPresetSwitch{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_hdrLdMemSwitch{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_crosshairLinkSwitch{ nullptr };
-    winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_volumeKeySwitch{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::ComboBox m_volumeKeyModeCombo{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_startupSwitch{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_ui4kSwitch{ nullptr };
     bool m_syncingSystem{ false };

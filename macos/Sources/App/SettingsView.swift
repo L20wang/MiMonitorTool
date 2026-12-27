@@ -155,16 +155,20 @@ struct SettingsView: View {
                 set: { Config.hdrAutoFollowPreset = $0 }
             ))
 
-            Toggle("接管键盘音量键（在线控显示器，按住 Option 临时调 Mac 系统音量）", isOn: Binding(
-                get: { Config.captureVolumeKeys },
-                set: { enabled in
-                    if !state.setCaptureVolumeKeys(enabled) && enabled {
+            Picker("键盘音量键控制模式", selection: Binding(
+                get: { Config.volumeKeyMode },
+                set: { mode in
+                    if !state.setVolumeKeyMode(mode) && mode != .off {
                         errorMsg = "请在「系统设置 → 隐私与安全性 → 辅助功能」中授权 GProControl。"
                     } else {
                         errorMsg = ""
                     }
                 }
-            ))
+            )) {
+                ForEach(VolumeKeyMode.allCases) { m in
+                    Text(m.displayName).tag(m)
+                }
+            }
 
             Toggle("登录时自动启动 GProControl", isOn: Binding(
                 get: { state.launchAtLogin },

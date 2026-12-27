@@ -80,8 +80,24 @@ enum Config {
     }
 
     static var captureVolumeKeys: Bool {
-        get { UserDefaults.standard.bool(forKey: captureVolumeKeysKey) }
-        set { UserDefaults.standard.set(newValue, forKey: captureVolumeKeysKey) }
+        get { volumeKeyMode != .off }
+        set { volumeKeyMode = newValue ? .direct : .off }
+    }
+
+    private static let volumeKeyModeKey = "GProControl.volumeKeyMode"
+
+    static var volumeKeyMode: VolumeKeyMode {
+        get {
+            if let num = UserDefaults.standard.object(forKey: volumeKeyModeKey) as? NSNumber,
+               let parsed = VolumeKeyMode(rawValue: num.intValue) {
+                return parsed
+            }
+            return UserDefaults.standard.bool(forKey: captureVolumeKeysKey) ? .direct : .off
+        }
+        set {
+            UserDefaults.standard.set(newValue.rawValue, forKey: volumeKeyModeKey)
+            UserDefaults.standard.set(newValue != .off, forKey: captureVolumeKeysKey)
+        }
     }
 
     static var crosshairGameModeOnly: Bool {

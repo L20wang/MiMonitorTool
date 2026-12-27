@@ -93,7 +93,8 @@ namespace
 
             SyncPresetsToSystem();
 
-            if (Config::CaptureVolumeKeys().value_or(false) && !SetCapture(true))
+            auto initialMode = static_cast<VolumeKeyMode>(Config::VolumeKeyCaptureMode());
+            if (initialMode != VolumeKeyMode::Off && !SetCaptureMode(initialMode))
                 Log::Line(L"Volume key listener could not start");
 
             SetTimer(tray.Window(), PollTimer, 10000, nullptr);
@@ -323,7 +324,7 @@ namespace
             case Command::ToggleMute: state->ToggleMute(); break;
             case Command::ResetPictureMode: state->ResetPictureMode(); break;
             case Command::DeviceChanged: state->DeviceChanged(); break;
-            case Command::SetCapture: return SetCapture(value != 0);
+            case Command::SetCapture: return SetCaptureMode(static_cast<VolumeKeyMode>(std::clamp(value, 0, 2)));
             case Command::StartLanScan: state->StartLanScan(); break;
             case Command::StartLanDiscovery: state->StartLanDiscovery(); break;
             case Command::DeployGuardian: state->DeployGuardian(); break;
@@ -347,12 +348,14 @@ namespace
             tray.SetPresetMenuEntries(std::move(entries));
         }
 
-        bool SetCapture(bool enabled)
+        bool SetCaptureMode(VolumeKeyMode mode)
         {
+            bool enabled = (mode != VolumeKeyMode::Off);
             if (enabled && !keys.Start([this, queue = callbacks](VolumeKeyAction action) {
-                queue->Post([this, action] { if (capture) state->HandleVolumeKey(action); });
+                queue->Post([this, action] { if (captureMode != VolumeKeyMode::Off) state->HandleVolumeKey(action); });
             })) return false;
-            capture = enabled;
+            captureMode = mode;
+            keys.SetMode(mode);
             keys.SetCapture(enabled && state->CanCaptureVolumeKeys());
             if (!enabled)
             {
@@ -364,7 +367,7 @@ namespace
 
         void Changed()
         {
-            keys.SetCapture(capture && state->CanCaptureVolumeKeys());
+            keys.SetCapture(captureMode != VolumeKeyMode::Off && state->CanCaptureVolumeKeys());
             SyncPresetsToSystem();
             TrayVisualState visual = TrayVisualState::NotConfigured;
             auto snap = state->Snapshot();
@@ -510,7 +513,7 @@ namespace
         std::shared_ptr<CallbackQueue> callbacks = std::make_shared<CallbackQueue>();
         std::shared_ptr<AppState> state;
         VolumeKeys keys;
-        bool capture{};
+        VolumeKeyMode captureMode{ VolumeKeyMode::Off };
         winrt::handle child;
         HWND endpoint{};
         UINT_PTR serial{};

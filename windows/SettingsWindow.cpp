@@ -919,13 +919,25 @@ StackPanel SettingsWindow::BuildSystemTab()
     });
     tab.Children().Append(m_crosshairLinkSwitch);
 
-    m_volumeKeySwitch = makeSwitch(L"接管键盘音量键（在线控显示器，按住 Alt 临时调系统音量）");
-    m_volumeKeySwitch.Toggled([this](auto const&, auto const&) {
+    m_volumeKeyModeCombo = ComboBox();
+    m_volumeKeyModeCombo.Header(box_value(L"键盘音量键控制模式"));
+    m_volumeKeyModeCombo.HorizontalAlignment(HorizontalAlignment::Stretch);
+    m_volumeKeyModeCombo.Items().Append(box_value(L"关闭（仅控制系统音量）"));
+    m_volumeKeyModeCombo.Items().Append(box_value(L"直接控制显示器（按住 Alt 临时调系统音量）"));
+    m_volumeKeyModeCombo.Items().Append(box_value(L"按住 Alt 控制显示器（直接按正常调系统音量）"));
+    m_volumeKeyModeCombo.SelectionChanged([this](auto const&, auto const&) {
         if (m_syncingSystem) return;
-        bool en = m_volumeKeySwitch.IsOn();
-        if (OnCaptureChanged && OnCaptureChanged(en)) Config::SetCaptureVolumeKeys(en);
+        int mode = std::clamp(m_volumeKeyModeCombo.SelectedIndex(), 0, 2);
+        if (OnCaptureChanged && OnCaptureChanged(mode))
+            Config::SetVolumeKeyCaptureMode(mode);
+        else
+        {
+            m_syncingSystem = true;
+            m_volumeKeyModeCombo.SelectedIndex(Config::VolumeKeyCaptureMode());
+            m_syncingSystem = false;
+        }
     });
-    tab.Children().Append(m_volumeKeySwitch);
+    tab.Children().Append(m_volumeKeyModeCombo);
 
     m_startupSwitch = makeSwitch(L"开机自启动并最小化到系统托盘");
     m_startupSwitch.Toggled([this](auto const&, auto const&) {
@@ -1464,7 +1476,7 @@ void SettingsWindow::SyncSystemSwitches()
     m_hdrAutoPresetSwitch.IsOn(Config::HdrAutoFollowPreset());
     m_hdrLdMemSwitch.IsOn(Config::HdrLocalDimmingMemoryEnabled());
     m_crosshairLinkSwitch.IsOn(Config::CrosshairGameModeOnly());
-    m_volumeKeySwitch.IsOn(Config::CaptureVolumeKeys().value_or(false));
+    m_volumeKeyModeCombo.SelectedIndex(Config::VolumeKeyCaptureMode());
     m_startupSwitch.IsOn(Startup::IsEnabled().value_or(false));
     m_ui4kSwitch.IsOn(m_lastSnapshot.monitor.ui4k);
     m_ui4kSwitch.IsEnabled(m_lastSnapshot.online);

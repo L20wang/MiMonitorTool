@@ -258,9 +258,25 @@ static int TestVolumeAndPlacement()
     CHECK(d1.consume && d1.action && d1.action->key == VolumeKey::Up && !d1.action->repeat);
     auto d2 = policy.Decide(VolumeKey::Up, false, false, true);
     CHECK(d2.consume && !d2.action);
-    // Alt modifier bypasses capture to control Windows system volume
+    // Alt modifier bypasses capture to control Windows system volume in Direct mode
     auto d3 = policy.Decide(VolumeKey::Up, true, true, true);
     CHECK(!d3.consume && !d3.action);
+    policy.Decide(VolumeKey::Up, false, true, true);
+
+    // AltForMonitor mode: plain press passes through to system; Alt+Volume captures for monitor
+    auto r1 = policy.Decide(VolumeKey::Down, true, false, false, true, VolumeKeyMode::AltForMonitor);
+    CHECK(!r1.consume && !r1.action);
+    policy.Decide(VolumeKey::Down, false, false, false, true, VolumeKeyMode::AltForMonitor);
+
+    auto r2 = policy.Decide(VolumeKey::Down, true, true, false, true, VolumeKeyMode::AltForMonitor);
+    CHECK(r2.consume && r2.action && r2.action->key == VolumeKey::Down && !r2.action->repeat);
+    auto r3 = policy.Decide(VolumeKey::Down, false, false, false, true, VolumeKeyMode::AltForMonitor);
+    CHECK(r3.consume && !r3.action); // Paired key-up consumed even if Alt released first
+
+    // Other modifiers (e.g. Ctrl+Alt+Volume) are not captured
+    auto r4 = policy.Decide(VolumeKey::Up, true, true, true, true, VolumeKeyMode::AltForMonitor);
+    CHECK(!r4.consume && !r4.action);
+    policy.Decide(VolumeKey::Up, false, true, true, true, VolumeKeyMode::AltForMonitor);
 
     VolumeStepAccelerator acc;
     CHECK(acc.Next(1, false, 1.0) == 1);

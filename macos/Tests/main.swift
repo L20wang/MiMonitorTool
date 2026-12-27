@@ -79,6 +79,13 @@ check(policy.decide(event: upDown, shouldCapture: true) == .consume(VolumeKeyAct
 let optUp = VolumeKeyEvent(keyCode: VolumeKeyPolicy.keySoundUp, state: .down, isRepeat: false, modifiers: [.option])
 check(policy.decide(event: optUp, shouldCapture: true) == .passThroughStrippingOption, "option bypasses capture")
 
+// Option-for-monitor reversed mode
+var revPolicy = VolumeKeyPolicy()
+check(revPolicy.decide(event: upDown, shouldCapture: true, mode: .optionForMonitor) == .passThrough, "plain volume passes through in optionForMonitor")
+check(revPolicy.decide(event: optUp, shouldCapture: true, mode: .optionForMonitor) == .consume(VolumeKeyAction(key: .up, isRepeat: false)), "option+volume captured in optionForMonitor")
+let upUp = VolumeKeyEvent(keyCode: VolumeKeyPolicy.keySoundUp, state: .up, isRepeat: false, modifiers: [])
+check(revPolicy.decide(event: upUp, shouldCapture: true, mode: .optionForMonitor) == .consume(nil), "paired key-up consumed in optionForMonitor")
+
 var acc = VolumeStepAccelerator()
 check(acc.nextStep(direction: 1, isRepeat: false, now: 1.0) == 1, "step 1")
 check(acc.nextStep(direction: 1, isRepeat: false, now: 1.1) == 1, "step 2")

@@ -71,12 +71,13 @@ final class AppState: ObservableObject {
 
         volumeInterceptor.shouldCapture = { [weak self] in
             guard let self else { return false }
-            return Config.captureVolumeKeys && self.online
+            return Config.volumeKeyMode != .off && self.online
         }
+        volumeInterceptor.captureMode = { Config.volumeKeyMode }
         volumeInterceptor.onAction = { [weak self] action in
             Task { @MainActor in self?.handleVolumeKey(action) }
         }
-        if Config.captureVolumeKeys {
+        if Config.volumeKeyMode != .off {
             _ = volumeInterceptor.start()
         }
 
@@ -115,15 +116,15 @@ final class AppState: ObservableObject {
     }
 
     @discardableResult
-    func setCaptureVolumeKeys(_ enabled: Bool) -> Bool {
-        if enabled {
+    func setVolumeKeyMode(_ newMode: VolumeKeyMode) -> Bool {
+        if newMode != .off {
             let ok = volumeInterceptor.start()
-            Config.captureVolumeKeys = ok
+            Config.volumeKeyMode = ok ? newMode : .off
             objectWillChange.send()
             return ok
         } else {
             volumeInterceptor.stop()
-            Config.captureVolumeKeys = false
+            Config.volumeKeyMode = .off
             objectWillChange.send()
             return true
         }

@@ -29,6 +29,8 @@ namespace Config
 
     std::optional<bool> CaptureVolumeKeys();
     bool SetCaptureVolumeKeys(bool enabled);
+    int VolumeKeyCaptureMode(); // 0=Off, 1=Direct (Alt->System), 2=AltForMonitor (Direct->System)
+    bool SetVolumeKeyCaptureMode(int mode);
 
     bool CrosshairGameModeOnly();
     bool SetCrosshairGameModeOnly(bool enabled);

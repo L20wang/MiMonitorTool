@@ -181,6 +181,21 @@ std::optional<bool> Config::CaptureVolumeKeys()
 
 bool Config::SetCaptureVolumeKeys(bool enabled) { return WriteDword(L"CaptureVolumeKeys", enabled ? 1 : 0); }
 
+int Config::VolumeKeyCaptureMode()
+{
+    DWORD value = 0, size = sizeof(value);
+    auto status = RegGetValueW(HKEY_CURRENT_USER, kRegistryPath, L"CaptureVolumeKeys",
+        RRF_RT_REG_DWORD, nullptr, &value, &size);
+    if (status != ERROR_SUCCESS) return 0;
+    return (value <= 2) ? static_cast<int>(value) : 1;
+}
+
+bool Config::SetVolumeKeyCaptureMode(int mode)
+{
+    int clamped = (mode >= 0 && mode <= 2) ? mode : 0;
+    return WriteDword(L"CaptureVolumeKeys", static_cast<DWORD>(clamped));
+}
+
 bool Config::CrosshairGameModeOnly() { return ReadDword(L"CrosshairGameModeOnly").value_or(1) != 0; }
 bool Config::SetCrosshairGameModeOnly(bool enabled) { return WriteDword(L"CrosshairGameModeOnly", enabled ? 1 : 0); }
 
