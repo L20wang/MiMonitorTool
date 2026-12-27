@@ -25,7 +25,7 @@ struct GProControlApp: App {
             } else if !state.configured {
                 Image(systemName: "questionmark.circle")
             } else {
-                Image(systemName: state.online ? "display" : "display.slash")
+                Image(systemName: state.online ? "display" : "display.trianglebadge.exclamationmark")
             }
         }
         .menuBarExtraStyle(.window)

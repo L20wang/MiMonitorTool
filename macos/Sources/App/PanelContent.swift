@@ -1,9 +1,17 @@
 import AppKit
 import SwiftUI
 
+private struct ContentHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 280
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
+    }
+}
+
 struct PanelContent: View {
     @ObservedObject var state: AppState
     @State private var selectedTab = 0
+    @State private var contentHeight: CGFloat = 280
 
     var body: some View {
         VStack(spacing: 10) {
@@ -19,7 +27,7 @@ struct PanelContent: View {
             .labelsHidden()
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 11) {
                     switch selectedTab {
                     case 0: quickTab
                     case 1: pictureTab
@@ -28,14 +36,23 @@ struct PanelContent: View {
                     }
                 }
                 .padding(.vertical, 2)
+                .padding(.trailing, 12)
+                .background(
+                    GeometryReader { proxy in
+                        Color.clear.preference(key: ContentHeightKey.self, value: proxy.size.height)
+                    }
+                )
             }
-            .frame(height: 360)
+            .onPreferenceChange(ContentHeightKey.self) { h in
+                if h > 1 { contentHeight = h }
+            }
+            .frame(height: min(max(contentHeight, 120), 430))
 
             Divider()
             footerBar
         }
         .padding(14)
-        .frame(width: 376)
+        .frame(width: 384)
         .onAppear {
             state.pollHostDisplay()
             if state.online { state.refresh(full: true) }
@@ -233,6 +250,40 @@ struct PanelContent: View {
                 }
             }
 
+            pickerRow(title: "色域", selection: Binding(
+                get: { state.monitor.gamut },
+                set: { state.setParam("gamut", value: $0) }
+            )) {
+                Text("自动").tag(0)
+                Text("sRGB").tag(3)
+                Text("DCI-P3").tag(6)
+                Text("AdobeRGB").tag(4)
+                Text("BT2020").tag(5)
+                Text("BT709").tag(7)
+            }
+
+            pickerRow(title: "运动补偿 (MEMC)", selection: Binding(
+                get: { state.monitor.memc },
+                set: { state.setParam("memc", value: $0) }
+            )) {
+                Text("关").tag(0)
+                Text("低").tag(1)
+                Text("中").tag(2)
+                Text("高").tag(3)
+            }
+
+            switchRow(title: "自动光感", isOn: Binding(
+                get: { state.monitor.lightSensor == 1 },
+                set: { state.setParam("light_sensor", value: $0 ? 1 : 0) }
+            ))
+
+            if state.capabilities.hasDynamicDefinition {
+                switchRow(title: "动态清晰度", isOn: Binding(
+                    get: { state.monitor.dynamicDefinition == 1 },
+                    set: { state.setParam("dynamic_definition", value: $0 ? 1 : 0) }
+                ))
+            }
+
             sliderRow(
                 title: "黑色级别", icon: "circle.lefthalf.filled",
                 value: Binding(get: { Double(state.monitor.blackLevel) }, set: { state.setParam("black_level", value: Int($0.rounded())) }),
@@ -248,10 +299,23 @@ struct PanelContent: View {
                 value: Binding(get: { Double(state.monitor.saturation) }, set: { state.setParam("saturation", value: Int($0.rounded())) }),
                 range: 0...100, display: "\(state.monitor.saturation)"
             )
+            sliderRow(
+                title: "色调", icon: "dial.medium",
+                value: Binding(get: { Double(state.monitor.hue) }, set: { state.setParam("hue", value: Int($0.rounded())) }),
+                range: 0...100, display: "\(state.monitor.hue)"
+            )
+            sliderRow(
+                title: "锐度", icon: "sparkles",
+                value: Binding(get: { Double(state.monitor.sharpness) }, set: { state.setParam("sharpness", value: Int($0.rounded())) }),
+                range: 0...100, display: "\(state.monitor.sharpness)"
+            )
 
             Button("恢复当前画面模式默认") {
                 state.resetPictureMode()
             }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .frame(maxWidth: .infinity)
             .disabled(!state.online || state.mode == .adb)
         }
     }
@@ -259,87 +323,101 @@ struct PanelContent: View {
     // MARK: - Tab 2: Game
 
     private var gameTab: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Toggle("320Hz 竞技双模", isOn: Binding(
+        VStack(alignment: .leading, spacing: 9) {
+            switchRow(title: "320Hz 竞技模式", isOn: Binding(
                 get: { state.monitor.mode320 == 1 },
                 set: { state.setParam("mode_320", value: $0 ? 1 : 0) }
             ))
-            .disabled(!state.online)
 
-            Toggle("FreeSync Premium Pro", isOn: Binding(
+            switchRow(title: "FreeSync Premium Pro", isOn: Binding(
                 get: { state.monitor.freesync == 1 },
                 set: { state.setParam("freesync", value: $0 ? 1 : 0) }
             ))
-            .disabled(!state.online)
 
-            if state.capabilities.hasBlackStretch {
-                HStack {
-                    Text("暗场增强 Pro").font(.system(size: 12))
-                    Spacer()
-                    Picker("", selection: Binding(
-                        get: { state.monitor.blackStretch },
-                        set: { state.setParam("black_stretch", value: $0) }
-                    )) {
-                        Text("关闭").tag(0)
-                        Text("低").tag(1)
-                        Text("中").tag(2)
-                        Text("高").tag(3)
-                    }
-                    .labelsHidden()
-                    .frame(width: 120)
-                    .disabled(!state.online)
-                }
+            Divider()
+
+            pickerRow(title: "游戏准星", selection: Binding(
+                get: { state.monitor.crosshair },
+                set: { state.setParam("crosshair", value: $0) }
+            )) {
+                Text("关").tag(0)
+                Text("准星 1").tag(1)
+                Text("准星 2").tag(2)
+                Text("准星 3").tag(3)
+                Text("准星 4").tag(4)
+                Text("准星 5").tag(5)
             }
 
-            HStack {
-                Text("游戏准星").font(.system(size: 12))
-                Spacer()
-                Picker("", selection: Binding(
-                    get: { state.monitor.crosshair },
-                    set: { state.setParam("crosshair", value: $0) }
-                )) {
-                    Text("关").tag(0)
-                    Text("样式 1").tag(1)
-                    Text("样式 2").tag(2)
-                    Text("样式 3").tag(3)
-                    Text("样式 4").tag(4)
-                    Text("样式 5").tag(5)
-                }
-                .labelsHidden()
-                .frame(width: 120)
-                .disabled(!state.online)
+            switchRow(title: "动态准星", isOn: Binding(
+                get: { state.monitor.dynamicCrosshair == 1 },
+                set: { state.setParam("dynamic_crosshair", value: $0 ? 1 : 0) }
+            ))
+
+            pickerRow(title: "狙击镜", selection: Binding(
+                get: { state.monitor.sniperScope },
+                set: { state.setParam("sniper_scope", value: $0) }
+            )) {
+                Text("关").tag(0)
+                Text("1.1x").tag(1)
+                Text("1.3x").tag(3)
+                Text("1.5x").tag(5)
+                Text("1.7x").tag(7)
+                Text("2.0x").tag(10)
             }
+
+            switchRow(title: "狙击夜视", isOn: Binding(
+                get: { state.monitor.sniperNight == 1 },
+                set: { state.setParam("sniper_night", value: $0 ? 1 : 0) }
+            ))
+
+            Divider()
 
             if state.capabilities.fpsBinaryOnly {
-                Toggle("FPS 帧率显示", isOn: Binding(
+                switchRow(title: "FPS 帧率显示", isOn: Binding(
                     get: { state.monitor.fpsCounterLegacy == 1 },
                     set: { state.setParam("fps_counter_legacy", value: $0 ? 1 : 0) }
                 ))
-                .disabled(!state.online)
             } else {
-                HStack {
-                    Text("FPS 帧率显示").font(.system(size: 12))
-                    Spacer()
-                    Picker("", selection: Binding(
-                        get: { state.monitor.fpsCounter },
-                        set: { state.setParam("fps_counter", value: $0) }
-                    )) {
-                        Text("关").tag(0)
-                        Text("刷新率").tag(1)
-                        Text("柱状图").tag(2)
-                    }
-                    .labelsHidden()
-                    .frame(width: 120)
-                    .disabled(!state.online)
+                pickerRow(title: "FPS 计数器", selection: Binding(
+                    get: { state.monitor.fpsCounter },
+                    set: { state.setParam("fps_counter", value: $0) }
+                )) {
+                    Text("关").tag(0)
+                    Text("刷新率").tag(1)
+                    Text("柱状图").tag(2)
+                }
+            }
+
+            if state.capabilities.hasGameTimer {
+                pickerRow(title: "游戏定时器", selection: Binding(
+                    get: { state.monitor.gameTimer },
+                    set: { state.setParam("game_timer", value: $0) }
+                )) {
+                    Text("关").tag(0)
+                    Text("1 分钟").tag(1)
+                    Text("5 分钟").tag(5)
+                    Text("30 分钟").tag(30)
+                    Text("60 分钟").tag(60)
+                }
+            }
+
+            if state.capabilities.hasBlackStretch {
+                pickerRow(title: "暗场增强 Pro", selection: Binding(
+                    get: { state.monitor.blackStretch },
+                    set: { state.setParam("black_stretch", value: $0) }
+                )) {
+                    Text("关闭").tag(0)
+                    Text("低").tag(1)
+                    Text("中").tag(2)
+                    Text("高").tag(3)
                 }
             }
 
             if state.capabilities.hasStopwatch {
-                Toggle("游戏秒表", isOn: Binding(
+                switchRow(title: "屏幕秒表", isOn: Binding(
                     get: { state.monitor.stopwatch == 1 },
                     set: { state.setParam("stopwatch", value: $0 ? 1 : 0) }
                 ))
-                .disabled(!state.online)
             }
         }
     }
@@ -514,17 +592,24 @@ struct PanelContent: View {
             Button("遥控器") {
                 FloatingWindows.shared.showRemote(state: state)
             }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+
             Button("设置与预设...") {
                 FloatingWindows.shared.showSettings(state: state)
             }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+
             Spacer()
+
             Button("退出") {
                 NSApplication.shared.terminate(nil)
             }
+            .buttonStyle(.borderless)
             .foregroundStyle(.secondary)
+            .font(.system(size: 12))
         }
-        .buttonStyle(.borderless)
-        .font(.system(size: 12))
     }
 
     private var visibleSources: [SourceItem] {
@@ -536,6 +621,34 @@ struct PanelContent: View {
         if state.capabilities.hasEarc { list.append((8, "HDMI eARC")) }
         list.append((5, "耳机孔"))
         return list
+    }
+
+    private func switchRow(title: String, isOn: Binding<Bool>) -> some View {
+        HStack {
+            Text(title).font(.system(size: 12))
+            Spacer()
+            Toggle("", isOn: isOn)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .disabled(!state.online)
+        }
+    }
+
+    private func pickerRow<Content: View>(
+        title: String,
+        selection: Binding<Int>,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        HStack {
+            Text(title).font(.system(size: 12))
+            Spacer()
+            Picker("", selection: selection, content: content)
+                .labelsHidden()
+                .controlSize(.small)
+                .frame(width: 112)
+                .disabled(!state.online)
+        }
     }
 
     private func optionButton(title: String, selected: Bool, action: @escaping () -> Void) -> some View {
