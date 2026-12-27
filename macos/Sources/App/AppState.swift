@@ -25,6 +25,8 @@ final class AppState: ObservableObject {
 
     @Published var discoveredLan: [DiscoveredLanDevice] = []
     @Published var scanningLan = false
+    @Published var discoveredAdb: [String] = []
+    @Published var scanningAdb = false
     @Published var installingCompanion = false
     @Published var installStatus = ""
 
@@ -529,6 +531,23 @@ final class AppState: ObservableObject {
         LanClient.discover { [weak self] devices in
             self?.scanningLan = false
             self?.discoveredLan = devices
+        }
+    }
+
+    func scanAdbDevices(onFoundFirst: ((String?) -> Void)? = nil) {
+        guard !scanningAdb else { return }
+        scanningAdb = true
+        installStatus = "正在扫描局域网内开放 ADB (5555) 的显示器..."
+        LanClient.scanAdbDevices { [weak self] devices in
+            guard let self else { return }
+            self.scanningAdb = false
+            self.discoveredAdb = devices
+            if devices.isEmpty {
+                self.installStatus = "未扫描到开放 ADB (5555) 的设备，请确认显示器已开启「网络 ADB 调试」且与 Mac 在同一局域网。"
+            } else {
+                self.installStatus = "扫描到 \(devices.count) 台开放 ADB 的设备，可点击下方地址选择。"
+            }
+            onFoundFirst?(devices.first)
         }
     }
 

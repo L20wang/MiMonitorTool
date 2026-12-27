@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import Network
 
@@ -280,6 +281,96 @@ final class LanClient {
 
             let list = found.values.sorted(by: { $0.ip < $1.ip })
             DispatchQueue.main.async { completion(list) }
+        }
+    }
+
+    /// Scan local IPv4 /24 subnets for devices with ADB port 5555 open.
+    static func scanAdbDevices(timeoutMs: Int32 = 350, completion: @escaping ([String]) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            var prefixes = Set<String>()
+            var selfIps = Set<String>()
+            var ifaddr: UnsafeMutablePointer<ifaddrs>?
+            if getifaddrs(&ifaddr) == 0, let first = ifaddr {
+                defer { freeifaddrs(first) }
+                var ptr: UnsafeMutablePointer<ifaddrs>? = first
+                while let cur = ptr {
+                    let flags = Int32(cur.pointee.ifa_flags)
+                    let isUp = (flags & IFF_UP) != 0 && (flags & IFF_RUNNING) != 0
+                    let isLoopback = (flags & IFF_LOOPBACK) != 0
+                    if isUp && !isLoopback, let sa = cur.pointee.ifa_addr, sa.pointee.sa_family == UInt8(AF_INET) {
+                        var sin = sa.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee }
+                        var buf = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
+                        if inet_ntop(AF_INET, &sin.sin_addr, &buf, socklen_t(INET_ADDRSTRLEN)) != nil {
+                            let ip = String(cString: buf)
+                            let octets = ip.split(separator: ".")
+                            if octets.count == 4 && octets[0] != "169" {
+                                selfIps.insert(ip)
+                                prefixes.insert("\(octets[0]).\(octets[1]).\(octets[2])")
+                            }
+                        }
+                    }
+                    ptr = cur.pointee.ifa_next
+                }
+            }
+
+            var targets: [String] = []
+            for p in prefixes.sorted() {
+                for host in 1...254 {
+                    let ip = "\(p).\(host)"
+                    if !selfIps.contains(ip) { targets.append(ip) }
+                }
+            }
+
+            let lock = NSLock()
+            var hits: [String] = []
+            let sem = DispatchSemaphore(value: 64)
+            let group = DispatchGroup()
+
+            for ip in targets {
+                sem.wait()
+                group.enter()
+                DispatchQueue.global(qos: .userInitiated).async {
+                    defer {
+                        sem.signal()
+                        group.leave()
+                    }
+                    let fd = socket(AF_INET, SOCK_STREAM, 0)
+                    guard fd >= 0 else { return }
+                    defer { close(fd) }
+
+                    let fl = fcntl(fd, F_GETFL, 0)
+                    _ = fcntl(fd, F_SETFL, fl | O_NONBLOCK)
+
+                    var addr = sockaddr_in()
+                    addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+                    addr.sin_family = sa_family_t(AF_INET)
+                    addr.sin_port = UInt16(5555).bigEndian
+                    guard inet_pton(AF_INET, ip, &addr.sin_addr) == 1 else { return }
+
+                    let rc = withUnsafePointer(to: &addr) { ptr in
+                        ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                            connect(fd, sa, socklen_t(MemoryLayout<sockaddr_in>.size))
+                        }
+                    }
+                    if rc == 0 {
+                        lock.lock(); hits.append("\(ip):5555"); lock.unlock()
+                        return
+                    }
+                    guard errno == EINPROGRESS else { return }
+                    var pfd = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+                    if poll(&pfd, 1, timeoutMs) > 0 && (pfd.revents & Int16(POLLOUT)) != 0 {
+                        var soErr: Int32 = 0
+                        var len = socklen_t(MemoryLayout<Int32>.size)
+                        if getsockopt(fd, SOL_SOCKET, SO_ERROR, &soErr, &len) == 0 && soErr == 0 {
+                            lock.lock(); hits.append("\(ip):5555"); lock.unlock()
+                        }
+                    }
+                }
+            }
+
+            group.wait()
+            let sorted = hits.sorted()
+            DispatchQueue.main.async { completion(sorted) }
         }
     }
 }

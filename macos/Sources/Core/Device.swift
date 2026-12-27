@@ -195,7 +195,7 @@ enum Device {
             .failure(NSError(domain: "GProControl", code: 1, userInfo: [NSLocalizedDescriptionKey: msg]))
         }
         guard Adb.binary() != nil else {
-            return fail("未找到 adb，请先通过 Homebrew 安装：brew install android-platform-tools")
+            return fail("未找到内置或本机 adb，请重新下载完整安装包")
         }
         guard let apkPath = findResource("GProControlBLE", ext: "apk") else {
             return fail("未找到内置的 GProControlBLE.apk")

@@ -103,16 +103,35 @@ struct SettingsView: View {
 
                 GroupBox("首次使用 / 升级：通过 ADB 一键安装显示器伴侣 App") {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("在显示器「设置 → 关于 → 连续点击产品型号」开启开发者模式并打开「网络 ADB 调试」后，填入显示器 IP 点击一键安装（需本机安装 adb：brew install android-platform-tools）。")
+                        Text("已内置官方 ADB，无需额外安装。在显示器「设置 → 关于 → 连续点击产品型号」开启开发者模式并打开「网络 ADB 调试」后，扫描或填入显示器 IP 点击一键安装即可。")
                             .font(.system(size: 11))
                             .foregroundStyle(.secondary)
                         HStack {
                             TextField("显示器 IP（如 192.168.1.100）", text: $installIp)
                                 .textFieldStyle(.roundedBorder)
+                            Button(state.scanningAdb ? "扫描中..." : "扫描 ADB") {
+                                state.scanAdbDevices { first in
+                                    if let first, installIp.trimmingCharacters(in: .whitespaces).isEmpty {
+                                        installIp = String(first.split(separator: ":").first ?? "")
+                                    }
+                                }
+                            }
+                            .disabled(state.scanningAdb || state.installingCompanion)
                             Button(state.installingCompanion ? "安装中..." : "一键安装 App") {
                                 state.installCompanionApp(adbAddress: installIp)
                             }
                             .disabled(state.installingCompanion || installIp.trimmingCharacters(in: .whitespaces).isEmpty)
+                        }
+                        if !state.discoveredAdb.isEmpty {
+                            VStack(alignment: .leading, spacing: 4) {
+                                ForEach(state.discoveredAdb, id: \.self) { addr in
+                                    Button("选择 \(addr)") {
+                                        installIp = String(addr.split(separator: ":").first ?? "")
+                                    }
+                                    .buttonStyle(.link)
+                                    .font(.system(size: 11))
+                                }
+                            }
                         }
                         if !state.installStatus.isEmpty {
                             Text(state.installStatus)
@@ -125,8 +144,28 @@ struct SettingsView: View {
             }
 
             if mode == .adb {
-                TextField("显示器无线 ADB 地址（如 192.168.1.100:5555）", text: $adbAddress)
-                    .textFieldStyle(.roundedBorder)
+                HStack {
+                    TextField("显示器无线 ADB 地址（如 192.168.1.100:5555）", text: $adbAddress)
+                        .textFieldStyle(.roundedBorder)
+                    Button(state.scanningAdb ? "扫描中..." : "扫描局域网") {
+                        state.scanAdbDevices { first in
+                            if let first, adbAddress.trimmingCharacters(in: .whitespaces).isEmpty {
+                                adbAddress = first
+                            }
+                        }
+                    }
+                    .disabled(state.scanningAdb)
+                }
+                if !state.discoveredAdb.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(state.discoveredAdb, id: \.self) { addr in
+                            Button("选择 \(addr)") {
+                                adbAddress = addr
+                            }
+                            .buttonStyle(.link)
+                        }
+                    }
+                }
             }
         }
     }

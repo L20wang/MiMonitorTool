@@ -29,7 +29,7 @@ struct PanelContent: View {
                 }
                 .padding(.vertical, 2)
             }
-            .frame(maxHeight: 370)
+            .frame(height: 360)
 
             Divider()
             footerBar
@@ -43,6 +43,7 @@ struct PanelContent: View {
     }
 
     private var headerSignalSummary: String {
+        guard state.online else { return state.statusSummary }
         var parts = [state.statusSummary, SourceItem.name(for: state.monitor.source)]
         if state.displayWidth > 0 && state.displayHeight > 0 {
             let hzPart = state.displayRefreshHz > 0 ? " \(state.displayRefreshHz)Hz" : ""
