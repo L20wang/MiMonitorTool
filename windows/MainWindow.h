@@ -193,13 +193,17 @@ private:
     winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_fpsBinarySwitch{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_stopwatchSwitch{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ComboBox m_timerCombo{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::ComboBox m_blackStretchCombo{ nullptr };
 
     // Light & Remote Tab
     winrt::Microsoft::UI::Xaml::Controls::StackPanel m_screenLightPanel{ nullptr };
     std::vector<OptionButton> m_lightModeButtons;
+    winrt::Microsoft::UI::Xaml::Controls::Grid m_lightBrightRow{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::Slider m_lightBrightSlider{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::TextBlock m_lightBrightValue{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::StackPanel m_lightTempPanel{ nullptr };
     std::vector<OptionButton> m_lightTempButtons;
+    winrt::Microsoft::UI::Xaml::Controls::StackPanel m_lightColorPanel{ nullptr };
     std::vector<OptionButton> m_lightColorButtons;
     winrt::Microsoft::UI::Xaml::Controls::StackPanel m_backLightPanel{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::StackPanel m_backLightColorPanel{ nullptr };

@@ -82,8 +82,9 @@ namespace
     constexpr int kGamutValues[]     = { 0, 3, 6, 4, 5, 7 };
     constexpr int kResponseValues[]  = { 1, 2, 3 };
     constexpr int kMemcValues[]      = { 0, 1, 2, 3 };
-    constexpr int kHdrToneValues[]   = { 0, 1, 2, 3 };
-    constexpr int kCrosshairValues[] = { 0, 1, 2, 3, 4, 5 };
+    constexpr int kHdrToneValues[]     = { 1, 3, 0, 2 };
+    constexpr int kBlackStretchValues[] = { 0, 1, 2, 3 };
+    constexpr int kCrosshairValues[]   = { 0, 1, 2, 3, 4, 5 };
     constexpr int kSniperValues[]    = { 0, 1, 3, 5, 7, 10 };
     constexpr int kFpsValues[]       = { 0, 1, 2 };
     constexpr int kTimerValues[]     = { 0, 60, 300, 1800, 3600 };
@@ -651,7 +652,7 @@ StackPanel MainWindow::BuildPictureTab()
     tab.Children().Append(row2);
 
     m_hdrToneSection = StackPanel();
-    m_hdrToneCombo = makeCombo(L"HDR 色调映射", { L"自动", L"关闭", L"明亮", L"标准" });
+    m_hdrToneCombo = makeCombo(L"HDR 色调映射", { L"HGIG", L"层次", L"动态", L"明亮" });
     m_hdrToneCombo.SelectionChanged([this](auto const&, auto const&) {
         int idx = m_hdrToneCombo.SelectedIndex();
         if (!m_syncingControls && idx >= 0 && idx < 4) m_sendParam("hdr_tone_mapping", kHdrToneValues[idx]);
@@ -819,6 +820,13 @@ StackPanel MainWindow::BuildGameTab()
     });
     tab.Children().Append(m_stopwatchSwitch);
 
+    m_blackStretchCombo = makeCombo(L"暗场增强 Pro", { L"关闭", L"低", L"中", L"高" });
+    m_blackStretchCombo.SelectionChanged([this](auto const&, auto const&) {
+        int idx = m_blackStretchCombo.SelectedIndex();
+        if (!m_syncingControls && idx >= 0 && idx < 4) m_sendParam("black_stretch", kBlackStretchValues[idx]);
+    });
+    tab.Children().Append(m_blackStretchCombo);
+
     return tab;
 }
 
@@ -841,20 +849,20 @@ StackPanel MainWindow::BuildLightRemoteTab()
 
     m_screenLightPanel.Children().Append(label(L"屏幕炫彩灯模式"));
     m_screenLightPanel.Children().Append(BuildOptionRow(
-        { { 0, L"照明" }, { 1, L"氛围" }, { 2, L"纯色" }, { 3, L"循环" }, { 4, L"关" } },
+        { { 0, L"照明" }, { 1, L"氛围" }, { 2, L"纯色" }, { 3, L"七彩" }, { 4, L"关" } },
         m_lightModeButtons,
         [this, applyLight](int m) {
             applyLight(m, m_state.monitor.lightBrightness, m_state.monitor.lightTemp, m_state.monitor.lightColor);
         }));
 
-    Grid brightRow;
-    brightRow.ColumnSpacing(8);
-    AddColumn(brightRow, GridUnitType::Pixel, 64);
-    AddColumn(brightRow, GridUnitType::Star, 1);
-    AddColumn(brightRow, GridUnitType::Pixel, 28);
+    m_lightBrightRow = Grid();
+    m_lightBrightRow.ColumnSpacing(8);
+    AddColumn(m_lightBrightRow, GridUnitType::Pixel, 64);
+    AddColumn(m_lightBrightRow, GridUnitType::Star, 1);
+    AddColumn(m_lightBrightRow, GridUnitType::Pixel, 28);
     auto bLbl = label(L"灯效亮度");
     bLbl.VerticalAlignment(VerticalAlignment::Center);
-    brightRow.Children().Append(bLbl);
+    m_lightBrightRow.Children().Append(bLbl);
     m_lightBrightSlider = Slider();
     m_lightBrightSlider.Minimum(1); m_lightBrightSlider.Maximum(15); m_lightBrightSlider.StepFrequency(1);
     m_lightBrightSlider.Value(10); m_lightBrightSlider.IsThumbToolTipEnabled(false);
@@ -865,29 +873,35 @@ StackPanel MainWindow::BuildLightRemoteTab()
             applyLight(m_state.monitor.lightMode, ui - 1, m_state.monitor.lightTemp, m_state.monitor.lightColor);
     });
     Grid::SetColumn(m_lightBrightSlider, 1);
-    brightRow.Children().Append(m_lightBrightSlider);
+    m_lightBrightRow.Children().Append(m_lightBrightSlider);
     m_lightBrightValue = label(L"10");
     m_lightBrightValue.TextAlignment(TextAlignment::Right);
     m_lightBrightValue.VerticalAlignment(VerticalAlignment::Center);
     Grid::SetColumn(m_lightBrightValue, 2);
-    brightRow.Children().Append(m_lightBrightValue);
-    m_screenLightPanel.Children().Append(brightRow);
+    m_lightBrightRow.Children().Append(m_lightBrightValue);
+    m_screenLightPanel.Children().Append(m_lightBrightRow);
 
-    m_screenLightPanel.Children().Append(label(L"照明色温"));
-    m_screenLightPanel.Children().Append(BuildOptionRow(
+    m_lightTempPanel = StackPanel();
+    m_lightTempPanel.Spacing(6);
+    m_lightTempPanel.Children().Append(label(L"照明色温"));
+    m_lightTempPanel.Children().Append(BuildOptionRow(
         { { 0, L"冷白" }, { 1, L"标准" }, { 2, L"暖光" } },
         m_lightTempButtons,
         [this, applyLight](int t) {
             applyLight(0, m_state.monitor.lightBrightness, t, m_state.monitor.lightColor);
         }));
+    m_screenLightPanel.Children().Append(m_lightTempPanel);
 
-    m_screenLightPanel.Children().Append(label(L"纯色预设"));
-    m_screenLightPanel.Children().Append(BuildOptionRow(
-        { { 0, L"青" }, { 1, L"红" }, { 2, L"蓝" }, { 3, L"绿" }, { 4, L"紫" } },
+    m_lightColorPanel = StackPanel();
+    m_lightColorPanel.Spacing(6);
+    m_lightColorPanel.Children().Append(label(L"纯色预设"));
+    m_lightColorPanel.Children().Append(BuildOptionRow(
+        { { 0, L"青" }, { 1, L"橙" }, { 2, L"绿" }, { 3, L"黄" }, { 4, L"红" } },
         m_lightColorButtons,
         [this, applyLight](int c) {
             applyLight(2, m_state.monitor.lightBrightness, m_state.monitor.lightTemp, c);
         }));
+    m_screenLightPanel.Children().Append(m_lightColorPanel);
     tab.Children().Append(m_screenLightPanel);
 
     // 25-model 27U back RGB atmosphere light panel
@@ -1360,6 +1374,12 @@ void MainWindow::UpdateGameControls()
     m_stopwatchSwitch.IsOn(m.stopwatch == 1);      m_stopwatchSwitch.IsEnabled(online);
     m_timerCombo.Visibility(m_state.hasGameTimer ? Visibility::Visible : Visibility::Collapsed);
     m_timerCombo.SelectedIndex(IndexOfValue(kTimerValues, m.gameTimer));         m_timerCombo.IsEnabled(online);
+    if (m_blackStretchCombo)
+    {
+        m_blackStretchCombo.Visibility(m_state.hasBlackStretch ? Visibility::Visible : Visibility::Collapsed);
+        m_blackStretchCombo.SelectedIndex(IndexOfValue(kBlackStretchValues, m.blackStretch));
+        m_blackStretchCombo.IsEnabled(online);
+    }
 }
 
 void MainWindow::UpdateLightControls()
@@ -1368,6 +1388,12 @@ void MainWindow::UpdateLightControls()
     bool online = m_state.online;
     if (m_screenLightPanel)
         m_screenLightPanel.Visibility(m_state.hasBackRgbLight ? Visibility::Collapsed : Visibility::Visible);
+    if (m_lightBrightRow)
+        m_lightBrightRow.Visibility((m.lightMode == 0 || m.lightMode == 2) ? Visibility::Visible : Visibility::Collapsed);
+    if (m_lightTempPanel)
+        m_lightTempPanel.Visibility(m.lightMode == 0 ? Visibility::Visible : Visibility::Collapsed);
+    if (m_lightColorPanel)
+        m_lightColorPanel.Visibility(m.lightMode == 2 ? Visibility::Visible : Visibility::Collapsed);
     if (m_backLightPanel)
         m_backLightPanel.Visibility(m_state.hasBackRgbLight ? Visibility::Visible : Visibility::Collapsed);
     if (m_backLightColorPanel)

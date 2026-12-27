@@ -270,6 +270,7 @@ namespace GPro
         int localDimming{ 0 }; // 0=关 1=低 2=中 3=高
         int hdrToneMapping{ 0 }; // UI enum 0..3
         int dynamicDefinition{ 0 };
+        int blackStretch{ 0 }; // 暗场增强 Pro: 0=关闭 1=低 2=中 3=高
         int memc{ 0 }; // 0..3
         int responseTime{ 2 }; // 1=普通 2=快速 3=高速
         int gamut{ 0 }; // 0=自动 3=sRGB 6=DCI-P3 4=AdobeRGB 5=BT2020 7=BT709
@@ -326,6 +327,7 @@ namespace GPro
         bool fpsBinaryOnly{ false };
         bool hasBackRgbLight{ false };
         bool hasDynamicDefinition{ true };
+        bool hasBlackStretch{ true };
     };
 
     inline MonitorCapabilities CapabilitiesFor(MonitorModel model)
@@ -333,13 +335,13 @@ namespace GPro
         switch (model)
         {
         case MonitorModel::RedmiGPro27U_2025:
-            // 2025 27U: no USB-C 90W, no eARC, no timer/stopwatch, binary FPS, back RGB light, no dynamic definition
-            return { false, false, false, false, true, true, false };
+            // 2025 27U: no USB-C 90W, no eARC, no timer/stopwatch, binary FPS, back RGB light, no dynamic definition/black stretch
+            return { false, false, false, false, true, true, false, false };
         case MonitorModel::RedmiGPro27U_2026:
         case MonitorModel::RedmiGPro32U_2026:
         case MonitorModel::Auto:
         default:
-            return { true, true, true, true, false, false, true };
+            return { true, true, true, true, false, false, true, true };
         }
     }
 

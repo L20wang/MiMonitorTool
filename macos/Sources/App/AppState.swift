@@ -417,6 +417,7 @@ final class AppState: ObservableObject {
         case "fps_counter_legacy": monitor.fpsCounterLegacy = value
         case "stopwatch": monitor.stopwatch = value
         case "game_timer": monitor.gameTimer = value
+        case "black_stretch": monitor.blackStretch = value
         case "sound_output": monitor.soundOutput = value
         default: break
         }

@@ -61,7 +61,7 @@ namespace
     constexpr int kGamuts[]          = { 0, 3, 6, 4, 5, 7 };
     constexpr int kResponses[]       = { 1, 2, 3 };
     constexpr int kMemcValues[]      = { 0, 1, 2, 3 };
-    constexpr int kHdrToneValues[]   = { 0, 1, 2, 3 };
+    constexpr int kHdrToneValues[]   = { 1, 3, 0, 2 };
     constexpr int kCrosshairValues[] = { 0, 1, 2, 3, 4, 5 };
     constexpr int kSniperValues[]    = { 0, 1, 3, 5, 7, 10 };
     constexpr int kFpsValues[]       = { 0, 1, 2 };
@@ -729,7 +729,7 @@ StackPanel SettingsWindow::BuildPresetsTab()
     Grid::SetColumn(m_edMemc, 1); pRow3.Children().Append(m_edMemc);
     picBody.Children().Append(pRow3);
 
-    m_edHdrTone = makeCombo(L"HDR 色调映射（仅 HDR 槽位生效）", { L"自动", L"关闭", L"明亮", L"标准" });
+    m_edHdrTone = makeCombo(L"HDR 色调映射（仅 HDR 槽位生效）", { L"HGIG", L"层次", L"动态", L"明亮" });
     m_edHdrTone.Visibility(Visibility::Collapsed);
     picBody.Children().Append(m_edHdrTone);
 

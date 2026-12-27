@@ -302,13 +302,13 @@ static int TestMonitorModelDetection()
     CHECK(DetectMonitorModel("", "", "", "", "", "") == MonitorModel::Auto);
 
     auto cap25 = CapabilitiesFor(MonitorModel::RedmiGPro27U_2025);
-    CHECK(!cap25.hasUsbC && !cap25.hasEarc && !cap25.hasGameTimer && !cap25.hasStopwatch && !cap25.hasDynamicDefinition);
+    CHECK(!cap25.hasUsbC && !cap25.hasEarc && !cap25.hasGameTimer && !cap25.hasStopwatch && !cap25.hasDynamicDefinition && !cap25.hasBlackStretch);
     CHECK(cap25.fpsBinaryOnly && cap25.hasBackRgbLight);
     auto cap26 = CapabilitiesFor(MonitorModel::RedmiGPro27U_2026);
-    CHECK(cap26.hasUsbC && cap26.hasEarc && cap26.hasGameTimer && cap26.hasStopwatch && cap26.hasDynamicDefinition);
+    CHECK(cap26.hasUsbC && cap26.hasEarc && cap26.hasGameTimer && cap26.hasStopwatch && cap26.hasDynamicDefinition && cap26.hasBlackStretch);
     CHECK(!cap26.fpsBinaryOnly && !cap26.hasBackRgbLight);
     auto cap32 = CapabilitiesFor(MonitorModel::RedmiGPro32U_2026);
-    CHECK(cap32.hasUsbC && cap32.hasEarc && cap32.hasGameTimer && cap32.hasStopwatch && cap32.hasDynamicDefinition);
+    CHECK(cap32.hasUsbC && cap32.hasEarc && cap32.hasGameTimer && cap32.hasStopwatch && cap32.hasDynamicDefinition && cap32.hasBlackStretch);
     CHECK(!cap32.fpsBinaryOnly && !cap32.hasBackRgbLight);
 
     CHECK(ParseMonitorModel(MonitorModelKey(MonitorModel::RedmiGPro27U_2025)) == MonitorModel::RedmiGPro27U_2025);
@@ -326,7 +326,7 @@ static int TestMonitorModelDetection()
     auto decoded = Ble::Decode(
         "{\"ok\":true,\"cmd\":\"FULLSTATE\",\"productModel\":\"MiTV-MFFU1\",\"deviceCode\":\"beekeeper\","
         "\"marketName\":\"REDMI G Pro 27U\",\"modelId\":\"27u_2025\","
-        "\"fpsCounterLegacy\":1,\"backLightMode\":5,\"backLightColor\":11}");
+        "\"fpsCounterLegacy\":1,\"backLightMode\":5,\"backLightColor\":11,\"blackStretch\":2}");
     CHECK(decoded.has_value());
     CHECK(decoded->productModel && *decoded->productModel == "MiTV-MFFU1");
     CHECK(decoded->deviceCode && *decoded->deviceCode == "beekeeper");
@@ -334,9 +334,10 @@ static int TestMonitorModelDetection()
     CHECK(decoded->fpsCounterLegacy && *decoded->fpsCounterLegacy == 1);
     CHECK(decoded->backLightMode && *decoded->backLightMode == 5);
     CHECK(decoded->backLightColor && *decoded->backLightColor == 11);
+    CHECK(decoded->blackStretch && *decoded->blackStretch == 2);
     MonitorState st{};
     Ble::ApplyResponseToState(*decoded, st);
-    CHECK(st.fpsCounterLegacy == 1 && st.backLightMode == 5 && st.backLightColor == 11);
+    CHECK(st.fpsCounterLegacy == 1 && st.backLightMode == 5 && st.backLightColor == 11 && st.blackStretch == 2);
     return 0;
 }
 

@@ -365,6 +365,14 @@ bool Device::SetParamAdb(std::string const& key, int value, GPro::MonitorState c
         Mtk::RefreshPQ();
         return true;
     }
+    if (key == "black_stretch")
+    {
+        int v = std::clamp(value, 0, 3);
+        if (!Mtk::JniSet(L"g_video__vid_black_stretch", v)) return false;
+        PutGlobal(L"picture_black_stretch", v);
+        Mtk::RefreshPQ();
+        return true;
+    }
     if (key == "memc")
     {
         int v = std::clamp(value, 0, 4);
@@ -508,7 +516,7 @@ bool Device::QueryFullStateAdb(GPro::MonitorState& s)
         "tv_picture_light_sensor",
         "picture_brightness", "picture_contrast", "picture_saturation", "picture_hue", "picture_sharpness",
         "picture_color_temperature", "picture_red_gain", "picture_green_gain", "picture_blue_gain",
-        "picture_hdr_tone_mapping", "settings_display_hdr_color_tone", "picture_dynamic_definition",
+        "picture_hdr_tone_mapping", "settings_display_hdr_color_tone", "picture_dynamic_definition", "picture_black_stretch",
         "tv_picture_advance_video_mjc_effect", "picture_response_time", "tv_picture_advanced_video_color_space",
         "front_sight_index", "mt_game_dynamic_ft", "mt_game_scope", "mt_game_scope_night",
         "monitor_menu_fps_counter", "key_free_sync_frame_enable", "monitor_menu_stopwatch", "monitor_menu_timer",
@@ -526,6 +534,7 @@ bool Device::QueryFullStateAdb(GPro::MonitorState& s)
         L"g_video__vid_gamut_mapping_mode",
         L"g_video__vid_hdr_tone_mapping_mode",
         L"g_video__light_sensor_switch",
+        L"g_video__vid_black_stretch",
         L"g_video__vid_mjc_effect",
         L"g_video__vid_game_mode_with_memc_switch",
         L"g_fusion_picture__hdmi_edid_version",
@@ -581,6 +590,8 @@ bool Device::QueryFullStateAdb(GPro::MonitorState& s)
     setIf("picture_green_gain", s.greenGain);
     setIf("picture_blue_gain", s.blueGain);
     setIf("picture_dynamic_definition", s.dynamicDefinition);
+    if (jni.count("g_video__vid_black_stretch")) s.blackStretch = std::clamp(jni["g_video__vid_black_stretch"], 0, 3);
+    else if (vals.count("picture_black_stretch")) s.blackStretch = std::clamp(vals["picture_black_stretch"], 0, 3);
     setIf("picture_response_time", s.responseTime);
 
     setIf("front_sight_index", s.crosshair);
@@ -688,6 +699,7 @@ Device::PresetApplySummary Device::ApplyPresetAdb(
         if (key == "local_dimming") return working.localDimming;
         if (key == "hdr_tone_mapping") return working.hdrToneMapping;
         if (key == "dynamic_definition") return working.dynamicDefinition;
+        if (key == "black_stretch") return working.blackStretch;
         if (key == "memc") return working.memc;
         if (key == "response_time") return working.responseTime;
         if (key == "gamut") return working.gamut;
@@ -747,7 +759,7 @@ Device::PresetApplySummary Device::ApplyPresetAdb(
     }
 
     for (char const* key : {
-            "local_dimming", "hdr_tone_mapping", "dynamic_definition",
+            "local_dimming", "hdr_tone_mapping", "dynamic_definition", "black_stretch",
             "memc", "response_time", "gamut" })
     {
         if (auto it = payload.find(key); it != payload.end())

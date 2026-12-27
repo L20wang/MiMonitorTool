@@ -761,6 +761,13 @@ final class MonitorController {
                 return null;
             }
 
+            case "black_stretch": {
+                if (value < 0 || value > 3) return "invalid_argument";
+                if (!jniSet("g_video__vid_black_stretch", value, 3, true)) return "unavailable";
+                putGlobal("picture_black_stretch", value);
+                return null;
+            }
+
             case "memc": {
                 if (value < 0 || value > 4) return "invalid_argument";
                 int mode = setting("picture_mode", 14);
@@ -1062,6 +1069,7 @@ final class MonitorController {
             case "local_dimming":      return "localDimming";
             case "hdr_tone_mapping":   return "hdrToneMapping";
             case "dynamic_definition": return "dynamicDefinition";
+            case "black_stretch":      return "blackStretch";
             case "memc":               return "memc";
             case "response_time":      return "responseTime";
             case "gamut":              return "gamut";
@@ -1172,7 +1180,7 @@ final class MonitorController {
         }
 
         String[] advancedOrder = {
-                "local_dimming", "hdr_tone_mapping", "dynamic_definition",
+                "local_dimming", "hdr_tone_mapping", "dynamic_definition", "black_stretch",
                 "memc", "response_time", "gamut"
         };
         for (String key : advancedOrder) {
@@ -1355,6 +1363,7 @@ final class MonitorController {
                 "g_video__vid_gamut_mapping_mode",
                 "g_video__vid_hdr_tone_mapping_mode",
                 "g_video__light_sensor_switch",
+                "g_video__vid_black_stretch",
                 "g_video__vid_mjc_effect",
                 "g_video__vid_game_mode_with_memc_switch",
                 "g_fusion_picture__hdmi_edid_version",
@@ -1429,6 +1438,9 @@ final class MonitorController {
         body.put("greenGain", setting("picture_green_gain", 1024));
         body.put("blueGain", setting("picture_blue_gain", 1024));
         body.put("dynamicDefinition", setting("picture_dynamic_definition", 0));
+        int bs = jni.containsKey("g_video__vid_black_stretch")
+                ? jni.get("g_video__vid_black_stretch") : setting("picture_black_stretch", 0);
+        body.put("blackStretch", Math.max(0, Math.min(3, bs)));
         body.put("responseTime", setting("picture_response_time", 2));
 
         body.put("crosshair", setting("front_sight_index", 0));

@@ -60,7 +60,8 @@ enum MonitorModel: String, CaseIterable, Identifiable, Equatable {
                 hasStopwatch: false,
                 fpsBinaryOnly: true,
                 hasBackRgbLight: true,
-                hasDynamicDefinition: false
+                hasDynamicDefinition: false,
+                hasBlackStretch: false
             )
         case .redmiGPro27U_2026, .redmiGPro32U_2026, .auto:
             return MonitorCapabilities()
@@ -115,6 +116,7 @@ struct MonitorCapabilities: Equatable {
     var fpsBinaryOnly: Bool = false
     var hasBackRgbLight: Bool = false
     var hasDynamicDefinition: Bool = true
+    var hasBlackStretch: Bool = true
 }
 
 enum MonitorMappings {
@@ -153,10 +155,10 @@ enum MonitorMappings {
 
     static func hdrToneUiToMtk(_ ui: Int) -> Int {
         switch ui {
-        case 0: return 0
-        case 1: return 1
-        case 2: return 2
-        case 3: return 3
+        case 0: return 5  // 动态
+        case 1: return 0  // HGIG
+        case 2: return 2  // 明亮
+        case 3: return 1  // 层次
         default: return 0
         }
     }
@@ -210,6 +212,7 @@ struct MonitorState: Equatable {
     var fpsCounterLegacy: Int = 0
     var stopwatch: Int = 0
     var gameTimer: Int = 0
+    var blackStretch: Int = 0
 
     // Screen Light
     var lightMode: Int = 4

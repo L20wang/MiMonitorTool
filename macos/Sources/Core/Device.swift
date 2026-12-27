@@ -111,6 +111,24 @@ enum Device {
             return Adb.shell("settings put global monitor_menu_fps_counter \(value) && am broadcast -a mitv.picture.change.picmode --user all") != nil
         case "fps_counter_legacy":
             return Adb.shell("settings put global key_free_sync_frame_enable \(value == 1 ? 1 : 0) && am broadcast -a mitv.picture.change.picmode --user all") != nil
+        case "black_stretch":
+            let v = max(0, min(3, value))
+            let ok = Adb.tvServiceRun([
+                "CLASSPATH=\(mtkJar)", "/system/bin/app_process", cacheDir,
+                "MtkDirectTool", "set", "g_video__vid_black_stretch", "\(v)", "3",
+            ]) != nil
+            _ = Adb.shell("settings put global picture_black_stretch \(v)")
+            _ = Adb.shell("am broadcast -a com.xiaomi.mitv.action.PIC_MODE_CHANGED --ei picmode 7")
+            return ok
+        case "hdr_tone_mapping":
+            let mtk = MonitorMappings.hdrToneUiToMtk(value)
+            let ok = Adb.tvServiceRun([
+                "CLASSPATH=\(mtkJar)", "/system/bin/app_process", cacheDir,
+                "MtkDirectTool", "set", "g_video__vid_hdr_tone_mapping", "\(mtk)", "3",
+            ]) != nil
+            _ = Adb.shell("settings put global picture_hdr_tone_mapping \(value)")
+            _ = Adb.shell("am broadcast -a com.xiaomi.mitv.action.PIC_MODE_CHANGED --ei picmode 7")
+            return ok
         case "sound_output":
             return Adb.shell("settings put global mitv.settings.db.sound.device.output_device \(value)") != nil
         default:

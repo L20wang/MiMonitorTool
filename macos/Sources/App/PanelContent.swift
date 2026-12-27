@@ -219,6 +219,19 @@ struct PanelContent: View {
                 }
             }
 
+            if state.monitor.effectiveHdr {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("HDR 色调映射").font(.system(size: 12, weight: .semibold))
+                    HStack(spacing: 6) {
+                        ForEach([(1, "HGIG"), (3, "层次"), (0, "动态"), (2, "明亮")], id: \.0) { val, name in
+                            optionButton(title: name, selected: state.monitor.hdrToneMapping == val) {
+                                state.setParam("hdr_tone_mapping", value: val)
+                            }
+                        }
+                    }
+                }
+            }
+
             sliderRow(
                 title: "黑色级别", icon: "circle.lefthalf.filled",
                 value: Binding(get: { Double(state.monitor.blackLevel) }, set: { state.setParam("black_level", value: Int($0.rounded())) }),
@@ -257,6 +270,25 @@ struct PanelContent: View {
                 set: { state.setParam("freesync", value: $0 ? 1 : 0) }
             ))
             .disabled(!state.online)
+
+            if state.capabilities.hasBlackStretch {
+                HStack {
+                    Text("暗场增强 Pro").font(.system(size: 12))
+                    Spacer()
+                    Picker("", selection: Binding(
+                        get: { state.monitor.blackStretch },
+                        set: { state.setParam("black_stretch", value: $0) }
+                    )) {
+                        Text("关闭").tag(0)
+                        Text("低").tag(1)
+                        Text("中").tag(2)
+                        Text("高").tag(3)
+                    }
+                    .labelsHidden()
+                    .frame(width: 120)
+                    .disabled(!state.online)
+                }
+            }
 
             HStack {
                 Text("游戏准星").font(.system(size: 12))
@@ -380,10 +412,10 @@ struct PanelContent: View {
                     }
                 }
             } else {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 8) {
                     Text("屏幕炫彩灯").font(.system(size: 12, weight: .semibold))
                     HStack(spacing: 6) {
-                        ForEach([(0, "照明"), (1, "氛围"), (2, "纯色"), (3, "循环"), (4, "关")], id: \.0) { lm, name in
+                        ForEach([(0, "照明"), (1, "氛围"), (2, "纯色"), (3, "七彩"), (4, "关")], id: \.0) { lm, name in
                             optionButton(title: name, selected: state.monitor.lightMode == lm) {
                                 state.setScreenLight(
                                     mode: lm,
@@ -394,23 +426,59 @@ struct PanelContent: View {
                             }
                         }
                     }
-                    sliderRow(
-                        title: "灯效亮度",
-                        icon: "lightbulb.fill",
-                        value: Binding(
-                            get: { Double(state.monitor.lightBrightness + 1) },
-                            set: {
-                                state.setScreenLight(
-                                    mode: state.monitor.lightMode,
-                                    brightness: Int($0.rounded()) - 1,
-                                    temp: state.monitor.lightTemp,
-                                    color: state.monitor.lightColor
-                                )
+                    if state.monitor.lightMode == 0 || state.monitor.lightMode == 2 {
+                        sliderRow(
+                            title: "灯效亮度",
+                            icon: "lightbulb.fill",
+                            value: Binding(
+                                get: { Double(state.monitor.lightBrightness + 1) },
+                                set: {
+                                    state.setScreenLight(
+                                        mode: state.monitor.lightMode,
+                                        brightness: Int($0.rounded()) - 1,
+                                        temp: state.monitor.lightTemp,
+                                        color: state.monitor.lightColor
+                                    )
+                                }
+                            ),
+                            range: 1...15,
+                            display: "\(state.monitor.lightBrightness + 1)"
+                        )
+                    }
+                    if state.monitor.lightMode == 0 {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("照明色温").font(.system(size: 11)).foregroundStyle(.secondary)
+                            HStack(spacing: 6) {
+                                ForEach([(0, "冷白"), (1, "标准"), (2, "暖光")], id: \.0) { t, name in
+                                    optionButton(title: name, selected: state.monitor.lightTemp == t) {
+                                        state.setScreenLight(
+                                            mode: 0,
+                                            brightness: state.monitor.lightBrightness,
+                                            temp: t,
+                                            color: state.monitor.lightColor
+                                        )
+                                    }
+                                }
                             }
-                        ),
-                        range: 1...15,
-                        display: "\(state.monitor.lightBrightness + 1)"
-                    )
+                        }
+                    }
+                    if state.monitor.lightMode == 2 {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("纯色预设").font(.system(size: 11)).foregroundStyle(.secondary)
+                            HStack(spacing: 6) {
+                                ForEach([(0, "青"), (1, "橙"), (2, "绿"), (3, "黄"), (4, "红")], id: \.0) { c, name in
+                                    optionButton(title: name, selected: state.monitor.lightColor == c) {
+                                        state.setScreenLight(
+                                            mode: 2,
+                                            brightness: state.monitor.lightBrightness,
+                                            temp: state.monitor.lightTemp,
+                                            color: c
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
 

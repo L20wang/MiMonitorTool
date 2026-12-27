@@ -298,6 +298,7 @@ std::optional<Ble::Response> Ble::Decode(std::string_view json)
     reply.blueGain = ParseJsonInt(json, "blueGain", 524, 1524);
     reply.hdrToneMapping = ParseJsonInt(json, "hdrToneMapping", 0, 3);
     reply.dynamicDefinition = ParseJsonInt(json, "dynamicDefinition", 0, 1);
+    reply.blackStretch = ParseJsonInt(json, "blackStretch", 0, 3);
     reply.memc = ParseJsonInt(json, "memc", 0, 4);
     reply.responseTime = ParseJsonInt(json, "responseTime", 1, 3);
     reply.gamut = ParseJsonInt(json, "gamut", 0, 7);
@@ -355,6 +356,7 @@ void Ble::ApplyResponseToState(Response const& r, GPro::MonitorState& s)
     if (r.blueGain) s.blueGain = *r.blueGain;
     if (r.hdrToneMapping) s.hdrToneMapping = *r.hdrToneMapping;
     if (r.dynamicDefinition) s.dynamicDefinition = *r.dynamicDefinition;
+    if (r.blackStretch) s.blackStretch = *r.blackStretch;
     if (r.memc) s.memc = *r.memc;
     if (r.responseTime) s.responseTime = *r.responseTime;
     if (r.gamut) s.gamut = *r.gamut;

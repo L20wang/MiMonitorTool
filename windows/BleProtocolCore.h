@@ -49,7 +49,7 @@ namespace Ble
         // Extended FULLSTATE fields
         std::optional<int> lightSensor, blackLevel, contrast, saturation, hue, sharpness;
         std::optional<int> colorTemp, redGain, greenGain, blueGain;
-        std::optional<int> hdrToneMapping, dynamicDefinition, memc, responseTime, gamut;
+        std::optional<int> hdrToneMapping, dynamicDefinition, blackStretch, memc, responseTime, gamut;
         std::optional<int> freesync, mode320;
         std::optional<int> crosshair, dynamicCrosshair, sniperScope, sniperNight;
         std::optional<int> fpsCounter, fpsCounterLegacy, stopwatch, gameTimer;

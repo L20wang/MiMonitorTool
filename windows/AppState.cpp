@@ -72,6 +72,7 @@ TrayProtocol::Snapshot AppState::Snapshot() const
     snap.fpsBinaryOnly = m_capabilities.fpsBinaryOnly;
     snap.hasBackRgbLight = m_capabilities.hasBackRgbLight;
     snap.hasDynamicDefinition = m_capabilities.hasDynamicDefinition;
+    snap.hasBlackStretch = m_capabilities.hasBlackStretch;
     snap.displayWidth = m_displayWidth;
     snap.displayHeight = m_displayHeight;
     snap.displayRefreshHz = m_displayRefreshHz;
@@ -290,6 +291,7 @@ void AppState::RestoreHeldParams(GPro::MonitorState const& prev, std::chrono::st
     }
     if (IsParamHeld("hdr_tone_mapping", now))   m_monitor.hdrToneMapping = prev.hdrToneMapping;
     if (IsParamHeld("dynamic_definition", now)) m_monitor.dynamicDefinition = prev.dynamicDefinition;
+    if (IsParamHeld("black_stretch", now))      m_monitor.blackStretch = prev.blackStretch;
     if (IsParamHeld("memc", now))               m_monitor.memc = prev.memc;
     if (IsParamHeld("response_time", now))      m_monitor.responseTime = prev.responseTime;
     if (IsParamHeld("gamut", now))              m_monitor.gamut = prev.gamut;
@@ -754,6 +756,7 @@ void AppState::SetParam(std::string const& key, int value)
     else if (key == "color_temp") m_monitor.colorTemp = value;
     else if (key == "hdr_tone_mapping") m_monitor.hdrToneMapping = std::clamp(value, 0, 3);
     else if (key == "dynamic_definition") m_monitor.dynamicDefinition = value ? 1 : 0;
+    else if (key == "black_stretch") m_monitor.blackStretch = std::clamp(value, 0, 3);
     else if (key == "memc") m_monitor.memc = std::clamp(value, 0, 4);
     else if (key == "response_time") m_monitor.responseTime = std::clamp(value, 1, 3);
     else if (key == "gamut") m_monitor.gamut = std::clamp(value, 0, 7);

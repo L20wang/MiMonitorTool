@@ -145,6 +145,7 @@ enum CompanionProtocol {
         var fpsCounterLegacy: Int?
         var stopwatch: Int?
         var gameTimer: Int?
+        var blackStretch: Int?
         var lightMode: Int?
         var lightBrightness: Int?
         var lightTemp: Int?
@@ -207,6 +208,7 @@ enum CompanionProtocol {
             r.fpsCounterLegacy = intVal("fpsCounterLegacy")
             r.stopwatch = intVal("stopwatch")
             r.gameTimer = intVal("gameTimer")
+            r.blackStretch = intVal("blackStretch")
             r.lightMode = intVal("lightMode")
             r.lightBrightness = intVal("lightBrightness")
             r.lightTemp = intVal("lightTemp")
@@ -258,6 +260,7 @@ enum CompanionProtocol {
             if let v = fpsCounterLegacy { s.fpsCounterLegacy = v }
             if let v = stopwatch { s.stopwatch = v }
             if let v = gameTimer { s.gameTimer = v }
+            if let v = blackStretch { s.blackStretch = v }
             if let v = lightMode { s.lightMode = v }
             if let v = lightBrightness { s.lightBrightness = v }
             if let v = lightTemp { s.lightTemp = v }
