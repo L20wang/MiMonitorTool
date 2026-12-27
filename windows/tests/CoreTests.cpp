@@ -228,7 +228,7 @@ static int TestBleProtocol()
     CHECK(state.backlight == 78);
     CHECK(state.EffectiveHdr());
     CHECK(state.soundOutput == 8);
-    CHECK(std::wstring(Ble::StatusText(Ble::Status::Ready, true)) == L"局域网直连已连接");
+    CHECK(std::wstring(Ble::StatusText(Ble::Status::Ready, true)) == L"局域网已连接");
     CHECK(std::wstring(Ble::StatusText(Ble::Status::Ready, false)) == L"蓝牙已连接");
 
     PresetStore hdrStore;

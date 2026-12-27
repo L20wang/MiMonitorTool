@@ -14,7 +14,7 @@ enum TransportStatus: Equatable {
         case .scanning: return isLan ? "正在搜索局域网显示器" : "正在搜索显示器"
         case .connecting: return isLan ? "正在连接局域网显示器" : "正在连接显示器"
         case .authenticating: return "正在验证 Token"
-        case .ready: return isLan ? "局域网直连已连接" : "蓝牙已连接"
+        case .ready: return isLan ? "局域网已连接" : "蓝牙已连接"
         case .retrying: return isLan ? "等待局域网重连" : "等待蓝牙重连"
         case .authFailed: return "Token 验证失败"
         case .invalidToken: return "Token 格式无效"

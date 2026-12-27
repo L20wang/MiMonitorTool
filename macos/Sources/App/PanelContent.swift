@@ -223,7 +223,7 @@ struct PanelContent: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("HDR 色调映射").font(.system(size: 12, weight: .semibold))
                     HStack(spacing: 6) {
-                        ForEach([(1, "HGIG"), (3, "层次"), (0, "动态"), (2, "明亮")], id: \.0) { val, name in
+                        ForEach([(0, "HGIG"), (1, "层次"), (2, "动态"), (3, "明亮")], id: \.0) { val, name in
                             optionButton(title: name, selected: state.monitor.hdrToneMapping == val) {
                                 state.setParam("hdr_tone_mapping", value: val)
                             }
@@ -449,7 +449,7 @@ struct PanelContent: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("照明色温").font(.system(size: 11)).foregroundStyle(.secondary)
                             HStack(spacing: 6) {
-                                ForEach([(0, "冷白"), (1, "标准"), (2, "暖光")], id: \.0) { t, name in
+                                ForEach([(2, "冷白"), (1, "标准"), (0, "暖光")], id: \.0) { t, name in
                                     optionButton(title: name, selected: state.monitor.lightTemp == t) {
                                         state.setScreenLight(
                                             mode: 0,

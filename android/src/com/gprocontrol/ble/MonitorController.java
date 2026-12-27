@@ -763,8 +763,13 @@ final class MonitorController {
 
             case "black_stretch": {
                 if (value < 0 || value > 3) return "invalid_argument";
-                if (!jniSet("g_video__vid_black_stretch", value, 3, true)) return "unavailable";
-                putGlobal("picture_black_stretch", value);
+                Map<String, Integer> cur = batchGetJni("g_video__vid_gamma_mode");
+                int gammaVal = cur.containsKey("g_video__vid_gamma_mode")
+                        ? cur.get("g_video__vid_gamma_mode") : setting("picture_gamma_mode", 0);
+                int gammaMode = gammaVal & 0xFF;
+                int packed = ((value & 0xFF) << 8) | gammaMode;
+                if (!jniSet("g_video__vid_gamma_mode", packed, 3, true)) return "unavailable";
+                putGlobal("picture_gamma_mode", packed);
                 return null;
             }
 
@@ -1363,7 +1368,7 @@ final class MonitorController {
                 "g_video__vid_gamut_mapping_mode",
                 "g_video__vid_hdr_tone_mapping_mode",
                 "g_video__light_sensor_switch",
-                "g_video__vid_black_stretch",
+                "g_video__vid_gamma_mode",
                 "g_video__vid_mjc_effect",
                 "g_video__vid_game_mode_with_memc_switch",
                 "g_fusion_picture__hdmi_edid_version",
@@ -1438,8 +1443,9 @@ final class MonitorController {
         body.put("greenGain", setting("picture_green_gain", 1024));
         body.put("blueGain", setting("picture_blue_gain", 1024));
         body.put("dynamicDefinition", setting("picture_dynamic_definition", 0));
-        int bs = jni.containsKey("g_video__vid_black_stretch")
-                ? jni.get("g_video__vid_black_stretch") : setting("picture_black_stretch", 0);
+        int gammaVal = jni.containsKey("g_video__vid_gamma_mode")
+                ? jni.get("g_video__vid_gamma_mode") : setting("picture_gamma_mode", 0);
+        int bs = (gammaVal >> 8) & 0xFF;
         body.put("blackStretch", Math.max(0, Math.min(3, bs)));
         body.put("responseTime", setting("picture_response_time", 2));
 

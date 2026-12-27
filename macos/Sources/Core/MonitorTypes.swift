@@ -155,10 +155,10 @@ enum MonitorMappings {
 
     static func hdrToneUiToMtk(_ ui: Int) -> Int {
         switch ui {
-        case 0: return 5  // 动态
-        case 1: return 0  // HGIG
-        case 2: return 2  // 明亮
-        case 3: return 1  // 层次
+        case 0: return 5  // HGIG
+        case 1: return 0  // 层次
+        case 2: return 2  // 动态
+        case 3: return 1  // 明亮
         default: return 0
         }
     }

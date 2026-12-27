@@ -141,7 +141,7 @@ wchar_t const* Ble::StatusText(Status status, bool isLan)
         case Status::Scanning: return L"正在发现显示器";
         case Status::Connecting: return L"正在连接局域网";
         case Status::Authenticating: return L"正在验证 Token";
-        case Status::Ready: return L"局域网直连已连接";
+        case Status::Ready: return L"局域网已连接";
         case Status::Retrying: return L"等待局域网重连";
         case Status::AuthFailed: return L"Token 验证失败";
         case Status::InvalidToken: return L"Token 格式无效";

@@ -82,7 +82,7 @@ namespace
     constexpr int kGamutValues[]     = { 0, 3, 6, 4, 5, 7 };
     constexpr int kResponseValues[]  = { 1, 2, 3 };
     constexpr int kMemcValues[]      = { 0, 1, 2, 3 };
-    constexpr int kHdrToneValues[]     = { 1, 3, 0, 2 };
+    constexpr int kHdrToneValues[]     = { 0, 1, 2, 3 };
     constexpr int kBlackStretchValues[] = { 0, 1, 2, 3 };
     constexpr int kCrosshairValues[]   = { 0, 1, 2, 3, 4, 5 };
     constexpr int kSniperValues[]    = { 0, 1, 3, 5, 7, 10 };
@@ -704,10 +704,15 @@ StackPanel MainWindow::BuildGameTab()
     StackPanel tab;
     tab.Spacing(10);
 
-    Grid syncRow;
-    syncRow.ColumnSpacing(8);
-    AddColumn(syncRow, GridUnitType::Star, 1);
-    AddColumn(syncRow, GridUnitType::Star, 1);
+    auto makeTwoColRow = [] {
+        Grid g;
+        g.ColumnSpacing(12);
+        AddColumn(g, GridUnitType::Star, 1);
+        AddColumn(g, GridUnitType::Star, 1);
+        return g;
+    };
+
+    Grid syncRow = makeTwoColRow();
 
     m_mode320Switch = ToggleSwitch();
     m_mode320Switch.Header(box_value(L"320Hz 竞技模式"));
@@ -737,10 +742,7 @@ StackPanel MainWindow::BuildGameTab()
         return cb;
     };
 
-    Grid chRow;
-    chRow.ColumnSpacing(8);
-    AddColumn(chRow, GridUnitType::Star, 1);
-    AddColumn(chRow, GridUnitType::Auto, 0);
+    Grid chRow = makeTwoColRow();
     m_crosshairCombo = makeCombo(L"游戏准星", { L"关", L"准星 1", L"准星 2", L"准星 3", L"准星 4", L"准星 5" });
     m_crosshairCombo.SelectionChanged([this](auto const&, auto const&) {
         int idx = m_crosshairCombo.SelectedIndex();
@@ -759,10 +761,7 @@ StackPanel MainWindow::BuildGameTab()
     chRow.Children().Append(m_dynCrosshairSwitch);
     tab.Children().Append(chRow);
 
-    Grid snRow;
-    snRow.ColumnSpacing(8);
-    AddColumn(snRow, GridUnitType::Star, 1);
-    AddColumn(snRow, GridUnitType::Auto, 0);
+    Grid snRow = makeTwoColRow();
     m_sniperCombo = makeCombo(L"狙击镜", { L"关", L"1.1x", L"1.3x", L"1.5x", L"1.7x", L"2.0x" });
     m_sniperCombo.SelectionChanged([this](auto const&, auto const&) {
         int idx = m_sniperCombo.SelectedIndex();
@@ -781,10 +780,7 @@ StackPanel MainWindow::BuildGameTab()
     snRow.Children().Append(m_sniperNightSwitch);
     tab.Children().Append(snRow);
 
-    Grid toolsRow;
-    toolsRow.ColumnSpacing(8);
-    AddColumn(toolsRow, GridUnitType::Star, 1);
-    AddColumn(toolsRow, GridUnitType::Star, 1);
+    Grid toolsRow = makeTwoColRow();
     m_fpsCombo = makeCombo(L"FPS 计数器", { L"关", L"刷新率", L"柱状图" });
     m_fpsCombo.SelectionChanged([this](auto const&, auto const&) {
         int idx = m_fpsCombo.SelectedIndex();
@@ -811,6 +807,14 @@ StackPanel MainWindow::BuildGameTab()
     toolsRow.Children().Append(m_timerCombo);
     tab.Children().Append(toolsRow);
 
+    Grid extraRow = makeTwoColRow();
+    m_blackStretchCombo = makeCombo(L"暗场增强 Pro", { L"关闭", L"低", L"中", L"高" });
+    m_blackStretchCombo.SelectionChanged([this](auto const&, auto const&) {
+        int idx = m_blackStretchCombo.SelectedIndex();
+        if (!m_syncingControls && idx >= 0 && idx < 4) m_sendParam("black_stretch", kBlackStretchValues[idx]);
+    });
+    extraRow.Children().Append(m_blackStretchCombo);
+
     m_stopwatchSwitch = ToggleSwitch();
     m_stopwatchSwitch.Header(box_value(L"屏幕秒表"));
     m_stopwatchSwitch.OnContent(box_value(L"开"));
@@ -818,14 +822,9 @@ StackPanel MainWindow::BuildGameTab()
     m_stopwatchSwitch.Toggled([this](auto const&, auto const&) {
         if (!m_syncingControls) m_sendParam("stopwatch", m_stopwatchSwitch.IsOn() ? 1 : 0);
     });
-    tab.Children().Append(m_stopwatchSwitch);
-
-    m_blackStretchCombo = makeCombo(L"暗场增强 Pro", { L"关闭", L"低", L"中", L"高" });
-    m_blackStretchCombo.SelectionChanged([this](auto const&, auto const&) {
-        int idx = m_blackStretchCombo.SelectedIndex();
-        if (!m_syncingControls && idx >= 0 && idx < 4) m_sendParam("black_stretch", kBlackStretchValues[idx]);
-    });
-    tab.Children().Append(m_blackStretchCombo);
+    Grid::SetColumn(m_stopwatchSwitch, 1);
+    extraRow.Children().Append(m_stopwatchSwitch);
+    tab.Children().Append(extraRow);
 
     return tab;
 }
@@ -885,7 +884,7 @@ StackPanel MainWindow::BuildLightRemoteTab()
     m_lightTempPanel.Spacing(6);
     m_lightTempPanel.Children().Append(label(L"照明色温"));
     m_lightTempPanel.Children().Append(BuildOptionRow(
-        { { 0, L"冷白" }, { 1, L"标准" }, { 2, L"暖光" } },
+        { { 2, L"冷白" }, { 1, L"标准" }, { 0, L"暖光" } },
         m_lightTempButtons,
         [this, applyLight](int t) {
             applyLight(0, m_state.monitor.lightBrightness, t, m_state.monitor.lightColor);
@@ -1243,7 +1242,7 @@ void MainWindow::UpdateStatusRow()
         {
             std::wstring text = Ble::Detail(m_state.bleStatus, m_state.bleError, m_state.bleCommand, true);
             if (m_state.online && m_state.bleError == Ble::Error::None)
-                text = std::wstring(L"局域网直连已连接 · ") + signalSummary();
+                text = std::wstring(L"局域网已连接 · ") + signalSummary();
             m_statusText.Text(hstring(text));
             m_statusText.Foreground(Ui::Brush(m_state.online ? m_palette.PrimaryText : m_palette.Offline));
             m_statusDot.Fill(Ui::Brush(m_state.online ? m_palette.Online : m_palette.Offline));
@@ -1274,10 +1273,9 @@ void MainWindow::UpdateStatusRow()
     }
     else
     {
-        auto addr = Config::DeviceAddress().value_or(L"");
         std::wstring text = m_state.online
-            ? (L"已连接 " + addr + L" · " + signalSummary())
-            : (L"未连接 " + addr);
+            ? (std::wstring(L"ADB 已连接 · ") + signalSummary())
+            : std::wstring(L"ADB 未连接");
         m_statusText.Text(hstring(text));
         m_statusText.Foreground(Ui::Brush(m_state.online ? m_palette.PrimaryText : m_palette.Offline));
         m_statusDot.Fill(Ui::Brush(m_state.online ? m_palette.Online : m_palette.Offline));

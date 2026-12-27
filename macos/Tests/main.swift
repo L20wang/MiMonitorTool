@@ -32,10 +32,10 @@ check(!MonitorModel.redmiGPro27U_2026.capabilities.hasBackRgbLight, "27U 2026 us
 check(MonitorModel.redmiGPro32U_2026.capabilities.hasEarc, "32U 2026 has eARC")
 check(MonitorModel.redmiGPro32U_2026.capabilities.hasBlackStretch, "32U 2026 has blackStretch")
 
-check(MonitorMappings.hdrToneUiToMtk(1) == 0, "HDR tone HGIG -> 0")
-check(MonitorMappings.hdrToneUiToMtk(3) == 1, "HDR tone 层次 -> 1")
-check(MonitorMappings.hdrToneUiToMtk(0) == 5, "HDR tone 动态 -> 5")
-check(MonitorMappings.hdrToneUiToMtk(2) == 2, "HDR tone 明亮 -> 2")
+check(MonitorMappings.hdrToneUiToMtk(0) == 5, "HDR tone HGIG -> 5")
+check(MonitorMappings.hdrToneUiToMtk(1) == 0, "HDR tone 层次 -> 0")
+check(MonitorMappings.hdrToneUiToMtk(2) == 2, "HDR tone 动态 -> 2")
+check(MonitorMappings.hdrToneUiToMtk(3) == 1, "HDR tone 明亮 -> 1")
 
 // 2. Endpoint normalization
 check(Config.normalizeLan("192.168.1.100") == "192.168.1.100:27892", "normalizeLan default port")

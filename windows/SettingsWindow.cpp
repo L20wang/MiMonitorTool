@@ -61,7 +61,7 @@ namespace
     constexpr int kGamuts[]          = { 0, 3, 6, 4, 5, 7 };
     constexpr int kResponses[]       = { 1, 2, 3 };
     constexpr int kMemcValues[]      = { 0, 1, 2, 3 };
-    constexpr int kHdrToneValues[]   = { 1, 3, 0, 2 };
+    constexpr int kHdrToneValues[]   = { 0, 1, 2, 3 };
     constexpr int kCrosshairValues[] = { 0, 1, 2, 3, 4, 5 };
     constexpr int kSniperValues[]    = { 0, 1, 3, 5, 7, 10 };
     constexpr int kFpsValues[]       = { 0, 1, 2 };
@@ -804,8 +804,8 @@ StackPanel SettingsWindow::BuildPresetsTab()
     lightBody.Children().Append(m_edLightMode);
     lightBody.Children().Append(makeSliderRow(L"灯效亮度", 1, 15, 10, m_edLightBright, m_edLightBrightText));
     Grid lRow; lRow.ColumnSpacing(8); AddCol(lRow, GridUnitType::Star, 1); AddCol(lRow, GridUnitType::Star, 1);
-    m_edLightTemp = makeCombo(L"照明色温", { L"冷白", L"标准", L"暖光" });
-    m_edLightColor = makeCombo(L"纯色预设", { L"青", L"红", L"蓝", L"绿", L"紫" });
+    m_edLightTemp = makeCombo(L"照明色温", { L"暖光", L"标准", L"冷白" });
+    m_edLightColor = makeCombo(L"纯色预设", { L"青", L"橙", L"绿", L"黄", L"红" });
     lRow.Children().Append(m_edLightTemp);
     Grid::SetColumn(m_edLightColor, 1); lRow.Children().Append(m_edLightColor);
     lightBody.Children().Append(lRow);
