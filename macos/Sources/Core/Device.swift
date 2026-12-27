@@ -243,6 +243,9 @@ enum Device {
             "-a \(pkg).ACTION_CONFIGURE --es token \(token) --ez lan_enabled true --ez ble_enabled true"
         )
         _ = Adb.shellOn(adbAddress, "am start -n \(pkg)/\(pkg).MainActivity")
+        if Config.connectionMode != .adb {
+            Adb.killBundledServer()
+        }
 
         onProgress("安装完成，正在自动连接...")
         return .success(())

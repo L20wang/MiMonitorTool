@@ -49,13 +49,32 @@ Name: "{autodesktop}\GProControl"; Filename: "{app}\GProControl.exe"; Tasks: des
 Filename: "{app}\GProControl.exe"; Description: "Launch GProControl"; Flags: nowait postinstall skipifsilent
 
 [Code]
+procedure StopBundledAdb;
+var
+  AdbPath: String;
+  ResultCode: Integer;
+begin
+  AdbPath := ExpandConstant('{app}\Assets\adb.exe');
+  if FileExists(AdbPath) then
+    Exec(AdbPath, 'kill-server', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  StopBundledAdb;
+  Result := '';
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   StartupCommand: String;
 begin
-  if (CurUninstallStep = usUninstall) and
-     RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run',
-       'GProControl', StartupCommand) and
-     (CompareText(StartupCommand, '"' + ExpandConstant('{app}\GProControl.exe') + '"') = 0) then
-    RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'GProControl');
+  if CurUninstallStep = usUninstall then
+  begin
+    StopBundledAdb;
+    if RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run',
+         'GProControl', StartupCommand) and
+       (CompareText(StartupCommand, '"' + ExpandConstant('{app}\GProControl.exe') + '"') = 0) then
+      RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'GProControl');
+  end;
 end;

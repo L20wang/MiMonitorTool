@@ -1,5 +1,6 @@
 #include "pch.h"
 
+#include "Adb.h"
 #include "AppState.h"
 #include "Config.h"
 #include "Hotkeys.h"
@@ -547,6 +548,7 @@ int RunTray()
         return window ? 0 : 1;
     }
     int result = TrayHost().Run();
+    Adb::KillBundledServer();
     CloseHandle(instance);
     return result;
 }

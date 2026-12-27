@@ -109,6 +109,25 @@ std::optional<std::wstring> Adb::Binary()
     return found;
 }
 
+bool Adb::UsesBundledBinary()
+{
+    auto bin = Binary();
+    if (!bin) return false;
+    auto dir = Util::ExeDirectory();
+    if (dir.empty()) return false;
+    if (dir.back() != L'\\' && dir.back() != L'/') dir.push_back(L'\\');
+    if (bin->size() <= dir.size()) return false;
+    return _wcsnicmp(bin->c_str(), dir.c_str(), dir.size()) == 0;
+}
+
+void Adb::KillBundledServer()
+{
+    if (!UsesBundledBinary()) return;
+    auto bin = Binary();
+    if (!bin) return;
+    Run(*bin, { L"kill-server" }, 2000);
+}
+
 void Adb::InvalidateBinary()
 {
     std::lock_guard<std::mutex> lock(g_binaryMutex);
