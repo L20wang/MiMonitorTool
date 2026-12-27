@@ -137,39 +137,58 @@ struct PanelContent: View {
                 }
             }
 
-            sliderRow(
-                title: "背光亮度",
-                icon: "sun.max.fill",
-                value: Binding(
-                    get: { Double(state.monitor.backlight) },
-                    set: { state.setBacklight(Int($0.rounded())) }
-                ),
-                range: 1...100,
-                display: "\(state.monitor.backlight)%"
-            )
+            VStack(alignment: .leading, spacing: 6) {
+                Text("背光亮度").font(.system(size: 12, weight: .semibold))
+                HStack(spacing: 8) {
+                    Image(systemName: "sun.max.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 20)
 
-            HStack(spacing: 8) {
-                Button {
-                    state.toggleMute()
-                } label: {
-                    Image(systemName: state.monitor.muted || state.monitor.volume == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                        .frame(width: 22)
+                    Slider(
+                        value: Binding(
+                            get: { Double(state.monitor.backlight) },
+                            set: { state.setBacklight(Int($0.rounded())) }
+                        ),
+                        in: 1...100
+                    )
+                    .disabled(!state.online)
+
+                    Text("\(state.monitor.backlight)%")
+                        .font(.system(size: 11).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .frame(width: 36, alignment: .trailing)
                 }
-                .buttonStyle(.borderless)
-                .disabled(!state.online)
+            }
 
-                Slider(
-                    value: Binding(
-                        get: { Double(state.monitor.volume) },
-                        set: { state.setVolume(Int($0.rounded())) }
-                    ),
-                    in: 0...100
-                )
-                .disabled(!state.online)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("音量").font(.system(size: 12, weight: .semibold))
+                HStack(spacing: 8) {
+                    Button {
+                        state.toggleMute()
+                    } label: {
+                        Image(systemName: state.monitor.muted || state.monitor.volume == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 20)
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(!state.online)
 
-                Text("\(state.monitor.volume)%")
-                    .font(.system(size: 11).monospacedDigit())
-                    .frame(width: 34, alignment: .trailing)
+                    Slider(
+                        value: Binding(
+                            get: { Double(state.monitor.volume) },
+                            set: { state.setVolume(Int($0.rounded())) }
+                        ),
+                        in: 0...100
+                    )
+                    .disabled(!state.online)
+
+                    Text("\(state.monitor.volume)%")
+                        .font(.system(size: 11).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .frame(width: 36, alignment: .trailing)
+                }
             }
 
             VStack(alignment: .leading, spacing: 6) {
@@ -250,27 +269,17 @@ struct PanelContent: View {
                 }
             }
 
-            pickerRow(title: "色域", selection: Binding(
-                get: { state.monitor.gamut },
-                set: { state.setParam("gamut", value: $0) }
-            )) {
-                Text("自动").tag(0)
-                Text("sRGB").tag(3)
-                Text("DCI-P3").tag(6)
-                Text("AdobeRGB").tag(4)
-                Text("BT2020").tag(5)
-                Text("BT709").tag(7)
-            }
+            pickerRow(
+                title: "色域",
+                selection: Binding(get: { state.monitor.gamut }, set: { state.setParam("gamut", value: $0) }),
+                options: [(0, "自动"), (3, "sRGB"), (6, "DCI-P3"), (4, "AdobeRGB"), (5, "BT2020"), (7, "BT709")]
+            )
 
-            pickerRow(title: "运动补偿 (MEMC)", selection: Binding(
-                get: { state.monitor.memc },
-                set: { state.setParam("memc", value: $0) }
-            )) {
-                Text("关").tag(0)
-                Text("低").tag(1)
-                Text("中").tag(2)
-                Text("高").tag(3)
-            }
+            pickerRow(
+                title: "运动补偿 (MEMC)",
+                selection: Binding(get: { state.monitor.memc }, set: { state.setParam("memc", value: $0) }),
+                options: [(0, "关"), (1, "低"), (2, "中"), (3, "高")]
+            )
 
             switchRow(title: "自动光感", isOn: Binding(
                 get: { state.monitor.lightSensor == 1 },
@@ -336,34 +345,22 @@ struct PanelContent: View {
 
             Divider()
 
-            pickerRow(title: "游戏准星", selection: Binding(
-                get: { state.monitor.crosshair },
-                set: { state.setParam("crosshair", value: $0) }
-            )) {
-                Text("关").tag(0)
-                Text("准星 1").tag(1)
-                Text("准星 2").tag(2)
-                Text("准星 3").tag(3)
-                Text("准星 4").tag(4)
-                Text("准星 5").tag(5)
-            }
+            pickerRow(
+                title: "游戏准星",
+                selection: Binding(get: { state.monitor.crosshair }, set: { state.setParam("crosshair", value: $0) }),
+                options: [(0, "关"), (1, "准星 1"), (2, "准星 2"), (3, "准星 3"), (4, "准星 4"), (5, "准星 5")]
+            )
 
             switchRow(title: "动态准星", isOn: Binding(
                 get: { state.monitor.dynamicCrosshair == 1 },
                 set: { state.setParam("dynamic_crosshair", value: $0 ? 1 : 0) }
             ))
 
-            pickerRow(title: "狙击镜", selection: Binding(
-                get: { state.monitor.sniperScope },
-                set: { state.setParam("sniper_scope", value: $0) }
-            )) {
-                Text("关").tag(0)
-                Text("1.1x").tag(1)
-                Text("1.3x").tag(3)
-                Text("1.5x").tag(5)
-                Text("1.7x").tag(7)
-                Text("2.0x").tag(10)
-            }
+            pickerRow(
+                title: "狙击镜",
+                selection: Binding(get: { state.monitor.sniperScope }, set: { state.setParam("sniper_scope", value: $0) }),
+                options: [(0, "关"), (1, "1.1x"), (3, "1.3x"), (5, "1.5x"), (7, "1.7x"), (10, "2.0x")]
+            )
 
             switchRow(title: "狙击夜视", isOn: Binding(
                 get: { state.monitor.sniperNight == 1 },
@@ -378,39 +375,27 @@ struct PanelContent: View {
                     set: { state.setParam("fps_counter_legacy", value: $0 ? 1 : 0) }
                 ))
             } else {
-                pickerRow(title: "FPS 计数器", selection: Binding(
-                    get: { state.monitor.fpsCounter },
-                    set: { state.setParam("fps_counter", value: $0) }
-                )) {
-                    Text("关").tag(0)
-                    Text("刷新率").tag(1)
-                    Text("柱状图").tag(2)
-                }
+                pickerRow(
+                    title: "FPS 计数器",
+                    selection: Binding(get: { state.monitor.fpsCounter }, set: { state.setParam("fps_counter", value: $0) }),
+                    options: [(0, "关"), (1, "刷新率"), (2, "柱状图")]
+                )
             }
 
             if state.capabilities.hasGameTimer {
-                pickerRow(title: "游戏定时器", selection: Binding(
-                    get: { state.monitor.gameTimer },
-                    set: { state.setParam("game_timer", value: $0) }
-                )) {
-                    Text("关").tag(0)
-                    Text("1 分钟").tag(1)
-                    Text("5 分钟").tag(5)
-                    Text("30 分钟").tag(30)
-                    Text("60 分钟").tag(60)
-                }
+                pickerRow(
+                    title: "游戏定时器",
+                    selection: Binding(get: { state.monitor.gameTimer }, set: { state.setParam("game_timer", value: $0) }),
+                    options: [(0, "关"), (1, "1 分钟"), (5, "5 分钟"), (30, "30 分钟"), (60, "60 分钟")]
+                )
             }
 
             if state.capabilities.hasBlackStretch {
-                pickerRow(title: "暗场增强 Pro", selection: Binding(
-                    get: { state.monitor.blackStretch },
-                    set: { state.setParam("black_stretch", value: $0) }
-                )) {
-                    Text("关闭").tag(0)
-                    Text("低").tag(1)
-                    Text("中").tag(2)
-                    Text("高").tag(3)
-                }
+                pickerRow(
+                    title: "暗场增强 Pro",
+                    selection: Binding(get: { state.monitor.blackStretch }, set: { state.setParam("black_stretch", value: $0) }),
+                    options: [(0, "关闭"), (1, "低"), (2, "中"), (3, "高")]
+                )
             }
 
             if state.capabilities.hasStopwatch {
@@ -635,19 +620,48 @@ struct PanelContent: View {
         }
     }
 
-    private func pickerRow<Content: View>(
+    private func pickerRow(
         title: String,
         selection: Binding<Int>,
-        @ViewBuilder content: () -> Content
+        options: [(Int, String)]
     ) -> some View {
         HStack {
             Text(title).font(.system(size: 12))
             Spacer()
-            Picker("", selection: selection, content: content)
-                .labelsHidden()
-                .controlSize(.small)
-                .frame(width: 112)
-                .disabled(!state.online)
+            Menu {
+                ForEach(options, id: \.0) { val, name in
+                    Button {
+                        selection.wrappedValue = val
+                    } label: {
+                        if selection.wrappedValue == val {
+                            Label(name, systemImage: "checkmark")
+                        } else {
+                            Text(name)
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(options.first(where: { $0.0 == selection.wrappedValue })?.1 ?? "")
+                        .font(.system(size: 11))
+                        .lineLimit(1)
+                    Spacer(minLength: 2)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .frame(width: 96)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(Color.primary.opacity(0.08))
+                )
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .disabled(!state.online)
         }
     }
 
