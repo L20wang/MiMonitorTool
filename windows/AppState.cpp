@@ -71,6 +71,7 @@ TrayProtocol::Snapshot AppState::Snapshot() const
     snap.hasStopwatch = m_capabilities.hasStopwatch;
     snap.fpsBinaryOnly = m_capabilities.fpsBinaryOnly;
     snap.hasBackRgbLight = m_capabilities.hasBackRgbLight;
+    snap.hasDynamicDefinition = m_capabilities.hasDynamicDefinition;
     snap.hudIsVolume = m_hudIsVolume;
     return snap;
 }

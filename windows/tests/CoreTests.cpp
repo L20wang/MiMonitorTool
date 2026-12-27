@@ -286,13 +286,13 @@ static int TestMonitorModelDetection()
     CHECK(DetectMonitorModel("", "", "", "", "", "") == MonitorModel::Auto);
 
     auto cap25 = CapabilitiesFor(MonitorModel::RedmiGPro27U_2025);
-    CHECK(!cap25.hasUsbC && !cap25.hasEarc && !cap25.hasGameTimer && !cap25.hasStopwatch);
+    CHECK(!cap25.hasUsbC && !cap25.hasEarc && !cap25.hasGameTimer && !cap25.hasStopwatch && !cap25.hasDynamicDefinition);
     CHECK(cap25.fpsBinaryOnly && cap25.hasBackRgbLight);
     auto cap26 = CapabilitiesFor(MonitorModel::RedmiGPro27U_2026);
-    CHECK(cap26.hasUsbC && cap26.hasEarc && cap26.hasGameTimer && cap26.hasStopwatch);
+    CHECK(cap26.hasUsbC && cap26.hasEarc && cap26.hasGameTimer && cap26.hasStopwatch && cap26.hasDynamicDefinition);
     CHECK(!cap26.fpsBinaryOnly && !cap26.hasBackRgbLight);
     auto cap32 = CapabilitiesFor(MonitorModel::RedmiGPro32U_2026);
-    CHECK(cap32.hasUsbC && cap32.hasEarc && cap32.hasGameTimer && cap32.hasStopwatch);
+    CHECK(cap32.hasUsbC && cap32.hasEarc && cap32.hasGameTimer && cap32.hasStopwatch && cap32.hasDynamicDefinition);
     CHECK(!cap32.fpsBinaryOnly && !cap32.hasBackRgbLight);
 
     CHECK(ParseMonitorModel(MonitorModelKey(MonitorModel::RedmiGPro27U_2025)) == MonitorModel::RedmiGPro27U_2025);

@@ -1323,6 +1323,7 @@ void SettingsWindow::LoadSlotFieldsToEditor(bool hdrSlot)
     m_edHdrTone.SelectedIndex(IndexOf(kHdrToneValues, getOr("hdr_tone_mapping", 0), 0));
 
     m_edLightSensor.IsOn(getOr("light_sensor", 0) == 1);
+    m_edDynDef.Visibility(m_state.hasDynamicDefinition ? Visibility::Visible : Visibility::Collapsed);
     m_edDynDef.IsOn(getOr("dynamic_definition", 0) == 1);
 
     auto setSlider = [](Slider const& s, TextBlock const& t, int v) {

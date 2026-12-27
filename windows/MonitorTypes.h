@@ -325,6 +325,7 @@ namespace GPro
         bool hasStopwatch{ true };
         bool fpsBinaryOnly{ false };
         bool hasBackRgbLight{ false };
+        bool hasDynamicDefinition{ true };
     };
 
     inline MonitorCapabilities CapabilitiesFor(MonitorModel model)
@@ -332,13 +333,13 @@ namespace GPro
         switch (model)
         {
         case MonitorModel::RedmiGPro27U_2025:
-            // 2025 27U: no USB-C 90W, no eARC, no timer/stopwatch, binary FPS (key_free_sync_frame_enable), back RGB light
-            return { false, false, false, false, true, true };
+            // 2025 27U: no USB-C 90W, no eARC, no timer/stopwatch, binary FPS, back RGB light, no dynamic definition
+            return { false, false, false, false, true, true, false };
         case MonitorModel::RedmiGPro27U_2026:
         case MonitorModel::RedmiGPro32U_2026:
         case MonitorModel::Auto:
         default:
-            return { true, true, true, true, false, false };
+            return { true, true, true, true, false, false, true };
         }
     }
 

@@ -59,7 +59,8 @@ enum MonitorModel: String, CaseIterable, Identifiable, Equatable {
                 hasGameTimer: false,
                 hasStopwatch: false,
                 fpsBinaryOnly: true,
-                hasBackRgbLight: true
+                hasBackRgbLight: true,
+                hasDynamicDefinition: false
             )
         case .redmiGPro27U_2026, .redmiGPro32U_2026, .auto:
             return MonitorCapabilities()
@@ -113,6 +114,7 @@ struct MonitorCapabilities: Equatable {
     var hasStopwatch: Bool = true
     var fpsBinaryOnly: Bool = false
     var hasBackRgbLight: Bool = false
+    var hasDynamicDefinition: Bool = true
 }
 
 enum MonitorMappings {

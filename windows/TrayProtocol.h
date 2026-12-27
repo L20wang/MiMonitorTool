@@ -106,6 +106,7 @@ namespace TrayProtocol
         bool hasStopwatch{ true };
         bool fpsBinaryOnly{ false };
         bool hasBackRgbLight{ false };
+        bool hasDynamicDefinition{ true };
         bool hudIsVolume{ true };
     };
 }

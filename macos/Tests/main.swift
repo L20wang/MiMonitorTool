@@ -23,7 +23,9 @@ check(!MonitorModel.redmiGPro27U_2025.capabilities.hasGameTimer, "27U 2025 has n
 check(!MonitorModel.redmiGPro27U_2025.capabilities.hasStopwatch, "27U 2025 has no stopwatch")
 check(MonitorModel.redmiGPro27U_2025.capabilities.fpsBinaryOnly, "27U 2025 uses binary FPS")
 check(MonitorModel.redmiGPro27U_2025.capabilities.hasBackRgbLight, "27U 2025 uses back RGB light")
+check(!MonitorModel.redmiGPro27U_2025.capabilities.hasDynamicDefinition, "27U 2025 has no dynamic definition")
 check(MonitorModel.redmiGPro27U_2026.capabilities.hasUsbC, "27U 2026 has USB-C")
+check(MonitorModel.redmiGPro27U_2026.capabilities.hasDynamicDefinition, "27U 2026 has dynamic definition")
 check(!MonitorModel.redmiGPro27U_2026.capabilities.hasBackRgbLight, "27U 2026 uses bottom screen light")
 check(MonitorModel.redmiGPro32U_2026.capabilities.hasEarc, "32U 2026 has eARC")
 

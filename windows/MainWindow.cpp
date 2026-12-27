@@ -1302,6 +1302,7 @@ void MainWindow::UpdatePictureControls()
     m_hdrToneCombo.SelectedIndex(IndexOfValue(kHdrToneValues, m.hdrToneMapping)); m_hdrToneCombo.IsEnabled(online);
 
     m_lightSensorSwitch.IsOn(m.lightSensor == 1); m_lightSensorSwitch.IsEnabled(online);
+    m_dynDefSwitch.Visibility(m_state.hasDynamicDefinition ? Visibility::Visible : Visibility::Collapsed);
     m_dynDefSwitch.IsOn(m.dynamicDefinition == 1); m_dynDefSwitch.IsEnabled(online);
 
     auto setFine = [&](std::string const& k, int v) {
