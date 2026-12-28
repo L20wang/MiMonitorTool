@@ -1,4 +1,4 @@
-﻿#Requires -Version 5.1
+#Requires -Version 5.1
 <#
   GProControl 显示器只读诊断脚本（适配 25款 / 26款 / 32U 等红米显示器排查）
   全程只读，不会修改显示器任何设置；自动查找或下载 ADB、扫描局域网并生成诊断报告到桌面。
@@ -227,37 +227,56 @@ $sysInfo = (& $adb -s $target shell "echo model=`$(getprop ro.product.model); ec
 Add-Section "1. MONITOR SYSTEM PROPS" $sysInfo
 
 Write-Step "第 2/3 步：采集显示器现有灯光/游戏/画质键值与系统服务..."
-$keysOut = (& $adb -s $target shell "settings list global | grep -iE 'light|led|atmos|fps|timer|stopwatch|game|sight|scope|monitor_menu|sound|output|picture_mode|edid|freesync' | sort" 2>&1) -join "`n"
+$keysOut = (& $adb -s $target shell "settings list global | grep -iE 'light|led|atmos|fps|free_sync|timer|stopwatch|game|sight|scope|monitor_menu|sound|output|picture_mode|gamma|black_stretch|edid|freesync' | sort" 2>&1) -join "`n"
 Add-Section "2. EXISTING SETTINGS KEYS" $keysOut
 
-$svcOut = (& $adb -s $target shell "service list | grep -iE 'led|light|lamp|atmos|mitv|tvservice|game'" 2>&1) -join "`n"
+$svcOut = (& $adb -s $target shell "service list | grep -iE 'led|light|lamp|atmos|mitv|tvservice|game|refresh'" 2>&1) -join "`n"
 Add-Section "3. SYSTEM SERVICES" $svcOut
 
-Write-Step "第 3/3 步：交互式抓包（定位灯效 / FPS 计数器 / 游戏定时器的真实键值）"
-$before = & $adb -s $target shell "settings list global | sort" 2>$null
+Write-Step "第 3/3 步：交互式抓包（定位灯效 / FPS 计数器 / 游戏定时器的真实键值与触发方式）"
+$beforeGlobal = & $adb -s $target shell "settings list global | sort" 2>$null
+$beforeSystem = & $adb -s $target shell "settings list system | sort" 2>$null
+$beforeSecure = & $adb -s $target shell "settings list secure | sort" 2>$null
 & $adb -s $target logcat -c 2>$null
 
 Write-Host ""
 Write-Host "【请按下面步骤操作显示器遥控器】" -ForegroundColor Yellow
-Write-Host "  1. 打开显示器菜单，手动开关或切换一次【灯效 / 屏幕灯】" -ForegroundColor Yellow
-Write-Host "  2. 手动开启一次【FPS 计数器】" -ForegroundColor Yellow
-Write-Host "  3. 手动开启一次【游戏定时器】（及秒表，如有）" -ForegroundColor Yellow
+Write-Host "  1. 打开显示器菜单，手动开关或切换一次需要排查的功能（如 FPS 帧率显示 / 灯效 / 定时器）" -ForegroundColor Yellow
+Write-Host "  2. 保持该功能处于【开启】状态，然后立刻回到电脑按回车" -ForegroundColor Yellow
 Write-Host ""
-Read-Host "以上三项操作完成后，请按回车键继续采集"
+Read-Host "操作完成后，请按回车键继续采集"
 
-$after = & $adb -s $target shell "settings list global | sort" 2>$null
-$diffLines = New-Object System.Collections.Generic.List[string]
-if ($before -and $after) {
-    $diffs = Compare-Object -ReferenceObject $before -DifferenceObject $after
-    foreach ($d in $diffs) {
-        $mark = if ($d.SideIndicator -eq '=>') { '[AFTER ]' } else { '[BEFORE]' }
-        $diffLines.Add("$mark $($d.InputObject)")
+function Diff-Settings([string]$ns, $beforeArr, $afterArr) {
+    $out = New-Object System.Collections.Generic.List[string]
+    if ($beforeArr -and $afterArr) {
+        $diffs = Compare-Object -ReferenceObject $beforeArr -DifferenceObject $afterArr
+        foreach ($d in $diffs) {
+            $mark = if ($d.SideIndicator -eq '=>') { "[$ns AFTER ]" } else { "[$ns BEFORE]" }
+            $out.Add("$mark $($d.InputObject)")
+        }
     }
+    return $out
 }
-Add-Section "4. SETTINGS DIFF (BEFORE vs AFTER OSD TOGGLE)" ($(if ($diffLines.Count -gt 0) { $diffLines -join "`n" } else { "(无 Settings.Global 键值变化)" }))
 
-$logOut = (& $adb -s $target logcat -d 2>$null | Select-String -Pattern "MonitorGame|fps|timer|stopwatch|light|led|atmos|ColorfulLed|picmode|TvService|FrontSight|mt_game|monitor_menu" | Select-Object -Last 120) -join "`n"
-Add-Section "5. LOGCAT MATCHES" $logOut
+$afterGlobal = & $adb -s $target shell "settings list global | sort" 2>$null
+$afterSystem = & $adb -s $target shell "settings list system | sort" 2>$null
+$afterSecure = & $adb -s $target shell "settings list secure | sort" 2>$null
+
+$diffLines = New-Object System.Collections.Generic.List[string]
+foreach ($l in (Diff-Settings "GLOBAL" $beforeGlobal $afterGlobal)) { $diffLines.Add($l) }
+foreach ($l in (Diff-Settings "SYSTEM" $beforeSystem $afterSystem)) { $diffLines.Add($l) }
+foreach ($l in (Diff-Settings "SECURE" $beforeSecure $afterSecure)) { $diffLines.Add($l) }
+Add-Section "4. SETTINGS DIFF (BEFORE vs AFTER OSD TOGGLE)" ($(if ($diffLines.Count -gt 0) { $diffLines -join "`n" } else { "(无 Settings 键值变化)" }))
+
+$rawLog = & $adb -s $target logcat -d 2>$null | Select-String -NotMatch "AmbientLight|audioserver|MTGVDECEX_Callb|FGS Logger"
+$logMatches = ($rawLog | Select-String -Pattern "MonitorGame|fps|free_sync|timer|stopwatch|light|led|atmos|ColorfulLed|picmode|TvService|TvMiddleWare|SystemControl|FrontSight|mt_game|monitor_menu|mitv\.settings|mitv\.tvplayer|broadcast|ActivityManager|refresh|overlay|osd" | Select-Object -Last 160) -join "`n"
+Add-Section "5. LOGCAT MATCHES" $logMatches
+
+$recentLog = ($rawLog | Select-Object -Last 250) -join "`n"
+Add-Section "6. RECENT LOGCAT (DE-NOISED)" $recentLog
+
+$winOut = (& $adb -s $target shell "dumpsys window windows | grep -iE 'Window #|mCurrentFocus|mFocusedApp|fps|game|osd|overlay|mitv|settings|tvplayer'" 2>&1) -join "`n"
+Add-Section "7. ACTIVE WINDOWS & OVERLAYS" $winOut
 
 $desktop = [Environment]::GetFolderPath('Desktop')
 $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
