@@ -48,6 +48,8 @@ namespace TrayProtocol
         CyclePreset,
         RestoreBaseline,
         ReloadSettings,
+        CheckForUpdates,
+        IgnoreUpdate,
         Exit
     };
 
@@ -111,5 +113,13 @@ namespace TrayProtocol
         int displayHeight{ 0 };
         int displayRefreshHz{ 0 };
         bool hudIsVolume{ true };
+
+        // App update check state (stable releases only)
+        int updateStatus{ 0 }; // GProUpdate::Status
+        bool updateBannerVisible{ false };
+        wchar_t currentVersion[32]{};
+        wchar_t latestVersion[32]{};
+        wchar_t updateUrl[256]{};
+        wchar_t updateMessage[128]{};
     };
 }

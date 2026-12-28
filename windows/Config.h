@@ -41,6 +41,12 @@ namespace Config
     std::string MonitorModelOverride();
     bool SetMonitorModelOverride(std::string const& modelKey);
 
+    bool AutoCheckUpdates();
+    bool SetAutoCheckUpdates(bool enabled);
+
+    std::string IgnoredUpdateVersion();
+    bool SetIgnoredUpdateVersion(std::string const& version);
+
     // Paths under %LOCALAPPDATA%\GProControl
     std::wstring AppDataDirectory();
     std::string PresetsFilePathUtf8();

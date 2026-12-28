@@ -100,4 +100,28 @@ check(acc.nextStep(direction: 1, isRepeat: false, now: 1.0) == 1, "step 1")
 check(acc.nextStep(direction: 1, isRepeat: false, now: 1.1) == 1, "step 2")
 check(acc.nextStep(direction: 1, isRepeat: false, now: 1.2) == 2, "step 3 accelerates")
 
+// 6. SemVer & UpdateChecker
+check(SemVer.isNewer(current: "1.2.1", candidate: "1.2.2"), "1.2.2 > 1.2.1")
+check(SemVer.isNewer(current: "1.2.2-beta.1", candidate: "1.2.2"), "stable > beta")
+check(!SemVer.isNewer(current: "1.2.2-beta.1", candidate: "1.2.1"), "beta not downgraded to older stable")
+check(!SemVer.isNewer(current: "1.2.2", candidate: "1.2.2-beta.1"), "stable not downgraded to beta")
+check(SemVer.isNewer(current: "1.2.2-beta.2", candidate: "1.2.2-beta.10"), "numeric prerelease ordering")
+
+let sampleReleaseJSON = """
+{
+  "tag_name": "v1.2.2",
+  "name": "GProControl v1.2.2",
+  "html_url": "https://github.com/lingjiameng/MiMonitorTool/releases/tag/v1.2.2",
+  "prerelease": false,
+  "draft": false
+}
+""".data(using: .utf8)!
+if let parsedRel = UpdateChecker.parseReleaseJSON(sampleReleaseJSON) {
+    check(parsedRel.version == "1.2.2", "parsed release version")
+    check(!parsedRel.prerelease && !parsedRel.draft, "release is stable")
+    check(parsedRel.htmlUrl == "https://github.com/lingjiameng/MiMonitorTool/releases/tag/v1.2.2", "parsed release url")
+} else {
+    check(false, "failed to parse GitHub release JSON")
+}
+
 print("ALL MACOS CORE TESTS PASSED (\(passed) assertions)")

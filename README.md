@@ -183,7 +183,7 @@ cd windows
 ```bash
 g++ -std=c++17 -O2 -Wall -Wextra \
   windows/tests/CoreTests.cpp windows/PresetEngine.cpp \
-  windows/BleProtocolCore.cpp windows/VolumeSyncQueue.cpp \
+  windows/BleProtocolCore.cpp windows/VolumeSyncQueue.cpp windows/UpdateCore.cpp \
   -pthread -o /tmp/CoreTests && /tmp/CoreTests
 ```
 </details>

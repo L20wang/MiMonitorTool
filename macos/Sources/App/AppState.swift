@@ -30,6 +30,19 @@ final class AppState: ObservableObject {
     @Published var installingCompanion = false
     @Published var installStatus = ""
 
+    @Published var updateStatus: UpdateCheckStatus = .idle
+    @Published var latestVersion = ""
+    @Published var updateUrl = UpdateChecker.releasesPageURL.absoluteString
+    @Published var updateMessage = ""
+    @Published var updateBannerVisible = false
+
+    var currentVersion: String {
+        if let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String, !v.isEmpty {
+            return v
+        }
+        return "0.0.0"
+    }
+
     private let lanClient = LanClient()
     private let bleClient = BleClient()
     private let presetStore = PresetStore()
@@ -48,6 +61,7 @@ final class AppState: ObservableObject {
     private var volumeDebounceWork: DispatchWorkItem?
     private var backlightDebounceWork: DispatchWorkItem?
     private var jarsDeployed = false
+    private var updateCheckInFlight = false
 
     init() {
         presetStore.load(from: Config.presetsFileURL())
@@ -91,6 +105,14 @@ final class AppState: ObservableObject {
         }
         hdrTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.pollHostDisplay() }
+        }
+
+        if Config.autoCheckUpdates {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 6_000_000_000)
+                guard let self, Config.autoCheckUpdates else { return }
+                self.checkForUpdates(manual: false)
+            }
         }
     }
 
@@ -584,5 +606,56 @@ final class AppState: ObservableObject {
                 }
             }
         }
+    }
+
+    func checkForUpdates(manual: Bool) {
+        guard !updateCheckInFlight else { return }
+        updateCheckInFlight = true
+        updateStatus = .checking
+        updateMessage = "正在检查更新..."
+
+        let current = currentVersion
+        Task { @MainActor [weak self] in
+            let result = await UpdateChecker.fetchLatestRelease(currentVersion: current)
+            guard let self else { return }
+            self.updateCheckInFlight = false
+            switch result {
+            case .failure(let err):
+                if manual {
+                    self.updateStatus = .failed
+                    self.updateMessage = err.localizedDescription
+                } else {
+                    self.updateStatus = .idle
+                    self.updateMessage = ""
+                }
+            case .success(let release):
+                if !release.draft && !release.prerelease &&
+                    SemVer.isNewer(current: current, candidate: release.version) {
+                    self.updateStatus = .available
+                    self.latestVersion = release.version
+                    self.updateUrl = release.htmlUrl
+                    self.updateMessage = "发现新版本 v\(release.version)"
+                    self.updateBannerVisible = manual || (Config.ignoredUpdateVersion != release.version)
+                } else {
+                    self.updateStatus = .upToDate
+                    self.latestVersion = release.version
+                    self.updateUrl = UpdateChecker.releasesPageURL.absoluteString
+                    self.updateMessage = "当前已是最新版本"
+                    self.updateBannerVisible = false
+                }
+            }
+        }
+    }
+
+    func ignoreAvailableUpdate() {
+        if !latestVersion.isEmpty {
+            Config.ignoredUpdateVersion = latestVersion
+        }
+        updateBannerVisible = false
+    }
+
+    func openUpdateReleasePage() {
+        let target = URL(string: updateUrl) ?? UpdateChecker.releasesPageURL
+        NSWorkspace.shared.open(target)
     }
 }

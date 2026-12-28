@@ -42,6 +42,7 @@ public:
     std::function<void(std::string const&)> OnSavePresetsJson;
     std::function<void(std::string const&)> OnCapturePreset;
     std::function<void(std::string const&)> OnUpdatePresetSlot;
+    std::function<void()> OnCheckForUpdates;
 
 private:
     void BuildUi();
@@ -202,5 +203,10 @@ private:
     winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_hdrAutoPresetSwitch{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ComboBox m_volumeKeyModeCombo{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_startupSwitch{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_autoUpdateSwitch{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::TextBlock m_versionText{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::Button m_checkUpdateBtn{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::Button m_downloadUpdateBtn{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::TextBlock m_updateStatusText{ nullptr };
     bool m_syncingSystem{ false };
 };

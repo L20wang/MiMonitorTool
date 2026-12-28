@@ -235,6 +235,43 @@ void MainWindow::BuildUi()
     header.Children().Append(m_configureButton);
     m_topArea.Children().Append(header);
 
+    // Compact Update Banner (shown only when a newer stable release is available and not ignored)
+    m_updateBanner = Border();
+    m_updateBanner.CornerRadius(CornerRadius{ 6, 6, 6, 6 });
+    m_updateBanner.Padding(Thickness{ 10, 6, 8, 6 });
+    m_updateBanner.Visibility(Visibility::Collapsed);
+
+    Grid bannerGrid;
+    bannerGrid.ColumnSpacing(6);
+    AddColumn(bannerGrid, GridUnitType::Star, 1);
+    AddColumn(bannerGrid, GridUnitType::Auto, 0);
+    AddColumn(bannerGrid, GridUnitType::Auto, 0);
+
+    m_updateBannerText = TextBlock();
+    m_updateBannerText.FontSize(12);
+    m_updateBannerText.VerticalAlignment(VerticalAlignment::Center);
+    m_updateBannerText.TextTrimming(TextTrimming::CharacterEllipsis);
+    bannerGrid.Children().Append(m_updateBannerText);
+
+    auto downloadBtn = CreateSmallButton(L"前往下载");
+    downloadBtn.Click([this](auto const&, auto const&) {
+        std::wstring url = m_state.updateUrl[0] ? std::wstring(m_state.updateUrl)
+                                                : L"https://github.com/lingjiameng/MiMonitorTool/releases";
+        ShellExecuteW(nullptr, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    });
+    Grid::SetColumn(downloadBtn, 1);
+    bannerGrid.Children().Append(downloadBtn);
+
+    auto ignoreBtn = CreateSmallButton(L"忽略");
+    ignoreBtn.Click([this](auto const&, auto const&) {
+        if (m_send) m_send(TrayProtocol::Command::IgnoreUpdate, 0);
+    });
+    Grid::SetColumn(ignoreBtn, 2);
+    bannerGrid.Children().Append(ignoreBtn);
+
+    m_updateBanner.Child(bannerGrid);
+    m_topArea.Children().Append(m_updateBanner);
+
     // 4-Tab Segmented Bar
     Grid tabBar;
     tabBar.ColumnSpacing(6);
@@ -1210,6 +1247,20 @@ void MainWindow::ApplyState(std::string const& presetsJson)
 void MainWindow::UpdateStatusRow()
 {
     if (!m_statusText) return;
+    if (m_updateBanner && m_updateBannerText)
+    {
+        if (m_state.updateBannerVisible && m_state.latestVersion[0] != L'\0')
+        {
+            m_updateBanner.Background(Ui::Brush(m_palette.AccentFill));
+            m_updateBannerText.Foreground(Ui::Brush(m_palette.PrimaryText));
+            m_updateBannerText.Text(hstring(L"发现新版本 v" + std::wstring(m_state.latestVersion)));
+            m_updateBanner.Visibility(Visibility::Visible);
+        }
+        else
+        {
+            m_updateBanner.Visibility(Visibility::Collapsed);
+        }
+    }
     bool isHdr = m_state.monitor.EffectiveHdr();
     m_hdrBadgeText.Text(isHdr ? L"HDR" : L"SDR");
     m_hdrBadge.Background(Ui::Brush(isHdr ? m_palette.Accent : m_palette.AccentFill));

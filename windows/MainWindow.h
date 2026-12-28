@@ -148,6 +148,8 @@ private:
     winrt::Microsoft::UI::Xaml::Controls::Border m_hdrBadge{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::TextBlock m_hdrBadgeText{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::Button m_configureButton{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::Border m_updateBanner{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::TextBlock m_updateBannerText{ nullptr };
 
     std::vector<winrt::Microsoft::UI::Xaml::Controls::Primitives::ToggleButton> m_tabButtons;
     std::vector<winrt::Microsoft::UI::Xaml::Controls::StackPanel> m_tabPanels;

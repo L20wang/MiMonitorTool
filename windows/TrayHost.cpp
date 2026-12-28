@@ -22,6 +22,7 @@ namespace
     constexpr UINT_PTR UiExitTimer       = 4;
     constexpr UINT_PTR BluetoothTimer    = 5;
     constexpr UINT_PTR HdrPollTimer      = 6;
+    constexpr UINT_PTR UpdateCheckTimer  = 7;
     constexpr ULONGLONG UiStartupTimeoutMs = 15000;
 
     struct CallbackQueue
@@ -100,6 +101,8 @@ namespace
 
             SetTimer(tray.Window(), PollTimer, 10000, nullptr);
             SetTimer(tray.Window(), HdrPollTimer, 3000, nullptr);
+            if (Config::AutoCheckUpdates())
+                SetTimer(tray.Window(), UpdateCheckTimer, 6000, nullptr);
             if (!Config::DeviceAddress() && !Config::HasSavedMode())
                 SetTimer(tray.Window(), FirstRunTimer, 800, nullptr);
 
@@ -208,6 +211,10 @@ namespace
                 case PublishRetryTimer:
                     KillTimer(hwnd, PublishRetryTimer);
                     host.QueuePublish();
+                    return 0;
+                case UpdateCheckTimer:
+                    KillTimer(hwnd, UpdateCheckTimer);
+                    if (Config::AutoCheckUpdates()) host.state->CheckForUpdates(false);
                     return 0;
                 }
             }
@@ -331,6 +338,8 @@ namespace
             case Command::CyclePreset: state->CyclePreset(); break;
             case Command::RestoreBaseline: state->RestoreBaseline(); break;
             case Command::ReloadSettings: state->ReloadSettings(); break;
+            case Command::CheckForUpdates: state->CheckForUpdates(value != 0); break;
+            case Command::IgnoreUpdate: state->IgnoreAvailableUpdate(); break;
             case Command::Exit: PostQuitMessage(0); break;
             }
             return 1;

@@ -12,6 +12,7 @@
 #include "LanClient.h"
 #include "PresetEngine.h"
 #include "TrayProtocol.h"
+#include "UpdateCore.h"
 #include "VolumeKeyPolicy.h"
 #include "VolumeSyncQueue.h"
 
@@ -86,6 +87,10 @@ public:
     void StartLanScan();
     void StartLanDiscovery();
     void InstallCompanionApp(std::wstring const& adbAddress);
+
+    // Stable release update check
+    void CheckForUpdates(bool manual);
+    void IgnoreAvailableUpdate();
 
 private:
     void Post(std::function<void()> callback);
@@ -179,4 +184,12 @@ private:
     unsigned m_bleMutePending{};
     uint64_t m_bleAudioRevision{}, m_bleBacklightRevision{};
     Ble::Client::Clock::time_point m_bleVolumeDue = Ble::Client::Clock::time_point::max();
+
+    bool m_updateCheckInFlight{ false };
+    GProUpdate::Status m_updateStatus{ GProUpdate::Status::Idle };
+    bool m_updateBannerVisible{ false };
+    std::string m_currentVersion{ GPRO_APP_VERSION };
+    std::string m_latestVersion;
+    std::wstring m_updateUrl;
+    std::wstring m_updateMessage;
 };

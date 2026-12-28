@@ -7,6 +7,7 @@
 #include "HdrMonitor.h"
 #include "Log.h"
 #include "NetworkScan.h"
+#include "UpdateChecker.h"
 #include "Util.h"
 
 #include <algorithm>
@@ -77,6 +78,13 @@ TrayProtocol::Snapshot AppState::Snapshot() const
     snap.displayHeight = m_displayHeight;
     snap.displayRefreshHz = m_displayRefreshHz;
     snap.hudIsVolume = m_hudIsVolume;
+
+    snap.updateStatus = static_cast<int>(m_updateStatus);
+    snap.updateBannerVisible = m_updateBannerVisible;
+    wcsncpy_s(snap.currentVersion, Config::Utf8ToWide(m_currentVersion).c_str(), _TRUNCATE);
+    wcsncpy_s(snap.latestVersion, Config::Utf8ToWide(m_latestVersion).c_str(), _TRUNCATE);
+    wcsncpy_s(snap.updateUrl, m_updateUrl.c_str(), _TRUNCATE);
+    wcsncpy_s(snap.updateMessage, m_updateMessage.c_str(), _TRUNCATE);
     return snap;
 }
 
@@ -1593,4 +1601,65 @@ Ble::Client::Clock::time_point AppState::BluetoothDeadline() const
 {
     auto due = m_bleVolumeInFlight ? Ble::Client::Clock::time_point::max() : m_bleVolumeDue;
     return m_ble ? std::min(due, m_ble->Deadline()) : due;
+}
+
+void AppState::CheckForUpdates(bool manual)
+{
+    if (m_updateCheckInFlight) return;
+    m_updateCheckInFlight = true;
+    m_updateStatus = GProUpdate::Status::Checking;
+    m_updateMessage = L"正在检查更新...";
+    if (manual) Notify();
+
+    auto self = shared_from_this();
+    UpdateChecker::FetchLatestReleaseAsync(m_currentVersion, [self, manual](UpdateChecker::Result result) mutable {
+        self->Post([self, manual, result = std::move(result)]() mutable {
+            self->m_updateCheckInFlight = false;
+            if (!result.ok)
+            {
+                if (manual)
+                {
+                    self->m_updateStatus = GProUpdate::Status::Failed;
+                    self->m_updateMessage = result.error.empty() ? L"检查失败，请检查网络" : result.error;
+                    self->Notify();
+                }
+                else
+                {
+                    self->m_updateStatus = GProUpdate::Status::Idle;
+                    self->m_updateMessage.clear();
+                }
+                return;
+            }
+
+            // /releases/latest returns the latest stable release; double-check flags for safety.
+            if (!result.release.draft && !result.release.prerelease &&
+                GProUpdate::IsNewerVersion(self->m_currentVersion, result.release.version))
+            {
+                self->m_updateStatus = GProUpdate::Status::Available;
+                self->m_latestVersion = result.release.version;
+                self->m_updateUrl = Config::Utf8ToWide(result.release.htmlUrl);
+                self->m_updateMessage = L"发现新版本 v" + Config::Utf8ToWide(result.release.version);
+                auto ignored = Config::IgnoredUpdateVersion();
+                self->m_updateBannerVisible = manual || (ignored != result.release.version);
+                self->Notify();
+            }
+            else
+            {
+                self->m_updateStatus = GProUpdate::Status::UpToDate;
+                self->m_latestVersion = result.release.version;
+                self->m_updateUrl = Config::Utf8ToWide(GProUpdate::kReleasesPageUrl);
+                self->m_updateMessage = L"当前已是最新版本";
+                self->m_updateBannerVisible = false;
+                if (manual) self->Notify();
+            }
+        });
+    });
+}
+
+void AppState::IgnoreAvailableUpdate()
+{
+    if (!m_latestVersion.empty())
+        Config::SetIgnoredUpdateVersion(m_latestVersion);
+    m_updateBannerVisible = false;
+    Notify();
 }

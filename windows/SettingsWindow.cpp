@@ -11,6 +11,7 @@
 #include "Log.h"
 #include "Startup.h"
 #include "UiTheme.h"
+#include "UpdateCore.h"
 
 using namespace winrt;
 using namespace winrt::Microsoft::UI::Windowing;
@@ -926,6 +927,54 @@ StackPanel SettingsWindow::BuildSystemTab()
     });
     tab.Children().Append(m_startupSwitch);
 
+    m_autoUpdateSwitch = makeSwitch(L"启动时自动检查新版本（仅正式版）");
+    m_autoUpdateSwitch.Toggled([this](auto const&, auto const&) {
+        if (m_syncingSystem) return;
+        Config::SetAutoCheckUpdates(m_autoUpdateSwitch.IsOn());
+    });
+    tab.Children().Append(m_autoUpdateSwitch);
+
+    StackPanel updateCard;
+    updateCard.Spacing(6);
+
+    StackPanel versionRow;
+    versionRow.Orientation(Orientation::Horizontal);
+    versionRow.Spacing(8);
+
+    m_versionText = TextBlock();
+    m_versionText.Text(hstring(L"当前版本 v" + Config::Utf8ToWide(GPRO_APP_VERSION)));
+    m_versionText.FontSize(13);
+    m_versionText.VerticalAlignment(VerticalAlignment::Center);
+    versionRow.Children().Append(m_versionText);
+
+    m_checkUpdateBtn = Button();
+    m_checkUpdateBtn.Content(box_value(L"检查更新"));
+    m_checkUpdateBtn.Click([this](auto const&, auto const&) {
+        if (OnCheckForUpdates) OnCheckForUpdates();
+    });
+    versionRow.Children().Append(m_checkUpdateBtn);
+
+    m_downloadUpdateBtn = Button();
+    m_downloadUpdateBtn.Content(box_value(L"前往下载"));
+    m_downloadUpdateBtn.Visibility(Visibility::Collapsed);
+    m_downloadUpdateBtn.Click([this](auto const&, auto const&) {
+        std::wstring url = m_lastSnapshot.updateUrl[0] ? std::wstring(m_lastSnapshot.updateUrl)
+                                                       : L"https://github.com/lingjiameng/MiMonitorTool/releases";
+        ShellExecuteW(nullptr, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    });
+    versionRow.Children().Append(m_downloadUpdateBtn);
+
+    updateCard.Children().Append(versionRow);
+
+    m_updateStatusText = TextBlock();
+    m_updateStatusText.FontSize(12);
+    m_updateStatusText.Opacity(0.75);
+    m_updateStatusText.TextWrapping(TextWrapping::Wrap);
+    m_updateStatusText.Visibility(Visibility::Collapsed);
+    updateCard.Children().Append(m_updateStatusText);
+
+    tab.Children().Append(updateCard);
+
     Button openLogsBtn;
     openLogsBtn.Content(box_value(L"打开操作日志目录"));
     openLogsBtn.Click([](auto const&, auto const&) {
@@ -1017,6 +1066,34 @@ void SettingsWindow::ApplyState(
         std::wstring detail(state.detectedModelDetail);
         if (detail.empty()) detail = L"检测中...";
         m_detectedModelText.Text(hstring(L"当前自动识别：" + detail));
+    }
+    if (m_versionText && state.currentVersion[0] != L'\0')
+    {
+        m_versionText.Text(hstring(L"当前版本 v" + std::wstring(state.currentVersion)));
+    }
+    if (m_checkUpdateBtn)
+    {
+        bool checking = (state.updateStatus == static_cast<int>(GProUpdate::Status::Checking));
+        m_checkUpdateBtn.IsEnabled(!checking);
+        m_checkUpdateBtn.Content(box_value(checking ? L"检查中…" : L"检查更新"));
+    }
+    if (m_downloadUpdateBtn)
+    {
+        bool available = (state.updateStatus == static_cast<int>(GProUpdate::Status::Available));
+        m_downloadUpdateBtn.Visibility(available ? Visibility::Visible : Visibility::Collapsed);
+    }
+    if (m_updateStatusText)
+    {
+        std::wstring msg(state.updateMessage);
+        if (msg.empty())
+        {
+            m_updateStatusText.Visibility(Visibility::Collapsed);
+        }
+        else
+        {
+            m_updateStatusText.Text(hstring(msg));
+            m_updateStatusText.Visibility(Visibility::Visible);
+        }
     }
     if (m_bleDetail)
     {
@@ -1440,6 +1517,7 @@ void SettingsWindow::SyncSystemSwitches()
     m_hdrAutoPresetSwitch.IsOn(Config::HdrAutoFollowPreset());
     m_volumeKeyModeCombo.SelectedIndex(Config::VolumeKeyCaptureMode());
     m_startupSwitch.IsOn(Startup::IsEnabled().value_or(false));
+    if (m_autoUpdateSwitch) m_autoUpdateSwitch.IsOn(Config::AutoCheckUpdates());
     m_syncingSystem = false;
     RefreshDisplaysList();
 }

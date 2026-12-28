@@ -44,7 +44,7 @@ jobs:
         shell: cmd
         run: |
           call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
-          cl /std:c++17 /EHsc /utf-8 /W3 windows\tests\CoreTests.cpp windows\PresetEngine.cpp windows\BleProtocolCore.cpp windows\VolumeSyncQueue.cpp /Fe:CoreTests.exe
+          cl /std:c++17 /EHsc /utf-8 /W3 windows\tests\CoreTests.cpp windows\PresetEngine.cpp windows\BleProtocolCore.cpp windows\VolumeSyncQueue.cpp windows\UpdateCore.cpp /Fe:CoreTests.exe
           CoreTests.exe
 
       - name: Build GProControl (WinUI 3, Release x64)

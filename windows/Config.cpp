@@ -220,6 +220,22 @@ bool Config::SetMonitorModelOverride(std::string const& modelKey)
     return WriteString(L"MonitorModelOverride", Utf8ToWide(modelKey));
 }
 
+bool Config::AutoCheckUpdates() { return ReadDword(L"AutoCheckUpdates").value_or(1) != 0; }
+bool Config::SetAutoCheckUpdates(bool enabled) { return WriteDword(L"AutoCheckUpdates", enabled ? 1 : 0); }
+
+std::string Config::IgnoredUpdateVersion()
+{
+    auto raw = ReadString(L"IgnoredUpdateVersion");
+    if (!raw || raw->empty()) return {};
+    return WideToUtf8(*raw);
+}
+
+bool Config::SetIgnoredUpdateVersion(std::string const& version)
+{
+    if (version.empty()) return WriteString(L"IgnoredUpdateVersion", std::nullopt);
+    return WriteString(L"IgnoredUpdateVersion", Utf8ToWide(version));
+}
+
 std::optional<std::wstring> Config::Normalize(std::wstring const& raw)
 {
     auto address = Util::Trim(raw);

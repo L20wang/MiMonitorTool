@@ -213,6 +213,35 @@ struct SettingsView: View {
                 get: { state.launchAtLogin },
                 set: { state.setLaunchAtLogin($0) }
             ))
+
+            Toggle("启动时自动检查新版本（仅正式版）", isOn: Binding(
+                get: { Config.autoCheckUpdates },
+                set: { Config.autoCheckUpdates = $0; state.objectWillChange.send() }
+            ))
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    Text("当前版本 v\(state.currentVersion)")
+                        .font(.system(size: 13))
+                    Spacer()
+                    if state.updateStatus == .available {
+                        Button("前往下载") {
+                            state.openUpdateReleasePage()
+                        }
+                    }
+                    Button(state.updateStatus == .checking ? "检查中…" : "检查更新") {
+                        state.checkForUpdates(manual: true)
+                    }
+                    .disabled(state.updateStatus == .checking)
+                }
+                if !state.updateMessage.isEmpty {
+                    Text(state.updateMessage)
+                        .font(.system(size: 11))
+                        .foregroundStyle(state.updateStatus == .failed ? .red : .secondary)
+                }
+            }
         }
     }
 

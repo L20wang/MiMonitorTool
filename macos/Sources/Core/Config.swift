@@ -107,6 +107,28 @@ enum Config {
         set { UserDefaults.standard.set(newValue, forKey: hdrAutoFollowKey) }
     }
 
+    private static let autoCheckUpdatesKey = "GProControl.autoCheckUpdates"
+    private static let ignoredUpdateVersionKey = "GProControl.ignoredUpdateVersion"
+
+    static var autoCheckUpdates: Bool {
+        get {
+            if UserDefaults.standard.object(forKey: autoCheckUpdatesKey) == nil { return true }
+            return UserDefaults.standard.bool(forKey: autoCheckUpdatesKey)
+        }
+        set { UserDefaults.standard.set(newValue, forKey: autoCheckUpdatesKey) }
+    }
+
+    static var ignoredUpdateVersion: String {
+        get { UserDefaults.standard.string(forKey: ignoredUpdateVersionKey) ?? "" }
+        set {
+            if newValue.isEmpty {
+                UserDefaults.standard.removeObject(forKey: ignoredUpdateVersionKey)
+            } else {
+                UserDefaults.standard.set(newValue, forKey: ignoredUpdateVersionKey)
+            }
+        }
+    }
+
     static func appSupportDirectory() -> URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")

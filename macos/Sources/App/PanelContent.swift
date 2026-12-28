@@ -17,6 +17,10 @@ struct PanelContent: View {
         VStack(spacing: 10) {
             headerBar
 
+            if state.updateBannerVisible && !state.latestVersion.isEmpty {
+                updateBanner
+            }
+
             Picker("", selection: $selectedTab) {
                 Text("快捷").tag(0)
                 Text("画面").tag(1)
@@ -94,6 +98,29 @@ struct PanelContent: View {
             .buttonStyle(.borderless)
             .help("刷新显示器状态")
         }
+    }
+
+    private var updateBanner: some View {
+        HStack(spacing: 6) {
+            Text("发现新版本 v\(state.latestVersion)")
+                .font(.system(size: 11, weight: .medium))
+                .lineLimit(1)
+            Spacer()
+            Button("前往下载") {
+                state.openUpdateReleasePage()
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.mini)
+            Button("忽略") {
+                state.ignoreAvailableUpdate()
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.mini)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(Color.accentColor.opacity(0.12))
+        .clipShape(RoundedRectangle(cornerRadius: 6))
     }
 
     // MARK: - Tab 0: Quick

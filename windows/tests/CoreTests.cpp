@@ -2,6 +2,7 @@
 #include "../MonitorTypes.h"
 #include "../PanelPlacement.h"
 #include "../PresetEngine.h"
+#include "../UpdateCore.h"
 #include "../VolumeKeyPolicy.h"
 #include "../VolumeSyncQueue.h"
 
@@ -341,6 +342,54 @@ static int TestMonitorModelDetection()
     return 0;
 }
 
+static int TestUpdateCore()
+{
+    using namespace GProUpdate;
+
+    auto v1 = ParseSemVer("v1.2.1");
+    CHECK(v1.valid && v1.major == 1 && v1.minor == 2 && v1.patch == 1 && v1.prerelease.empty());
+
+    auto vb1 = ParseSemVer("1.2.2-beta.1");
+    CHECK(vb1.valid && vb1.major == 1 && vb1.minor == 2 && vb1.patch == 2 && vb1.prerelease == "beta.1");
+
+    // Stable release > beta of same version; beta > previous stable
+    CHECK(IsNewerVersion("1.2.1", "1.2.2"));
+    CHECK(IsNewerVersion("1.2.2-beta.1", "1.2.2"));
+    CHECK(!IsNewerVersion("1.2.2-beta.1", "1.2.1"));
+    CHECK(!IsNewerVersion("1.2.2", "1.2.2"));
+    CHECK(!IsNewerVersion("1.2.2", "1.2.2-beta.1"));
+    CHECK(IsNewerVersion("1.2.2-beta.2", "1.2.2-beta.10"));
+    CHECK(IsNewerVersion("1.2.2-beta.1", "1.2.2-rc.1"));
+    CHECK(!IsNewerVersion("invalid", "1.2.2"));
+    CHECK(!IsNewerVersion("1.2.1", "v1.2.1+build.1"));
+
+    // Top-level JSON parsing must ignore nested author/assets "name" and "html_url"
+    const char* sampleJson = R"json({
+        "url": "https://api.github.com/repos/lingjiameng/MiMonitorTool/releases/1",
+        "author": {
+            "login": "lingjiameng",
+            "html_url": "https://github.com/lingjiameng"
+        },
+        "tag_name": "v1.2.2",
+        "name": "GProControl v1.2.2",
+        "draft": false,
+        "prerelease": false,
+        "assets": [
+            { "name": "GProControl.exe", "html_url": "https://example.com/asset" }
+        ],
+        "html_url": "https://github.com/lingjiameng/MiMonitorTool/releases/tag/v1.2.2"
+    })json";
+
+    auto rel = ParseGitHubReleaseJson(sampleJson);
+    CHECK(rel.valid);
+    CHECK(rel.tagName == "v1.2.2");
+    CHECK(rel.version == "1.2.2");
+    CHECK(rel.name == "GProControl v1.2.2");
+    CHECK(rel.htmlUrl == "https://github.com/lingjiameng/MiMonitorTool/releases/tag/v1.2.2");
+    CHECK(!rel.draft && !rel.prerelease);
+    return 0;
+}
+
 int main()
 {
     if (TestMonitorMappings() != 0) return 1;
@@ -348,6 +397,7 @@ int main()
     if (TestBleProtocol() != 0) return 1;
     if (TestVolumeAndPlacement() != 0) return 1;
     if (TestMonitorModelDetection() != 0) return 1;
+    if (TestUpdateCore() != 0) return 1;
     std::cout << "ALL CORE TESTS PASSED (" << g_passed << " assertions)\n";
     return 0;
 }
