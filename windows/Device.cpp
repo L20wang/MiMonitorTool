@@ -456,13 +456,6 @@ bool Device::SetParamAdb(std::string const& key, int value, GPro::MonitorState c
     if (key == "sound_output") return Mtk::SetSoundOutput(value);
     if (key == "volume") return VolDirect::Set(value);
     if (key == "muted") return Adb::Shell(L"input keyevent KEYCODE_VOLUME_MUTE").has_value();
-    if (key == "ui_4k")
-    {
-        bool enable = value == 1;
-        bool a = Adb::Shell(enable ? L"wm size 3840x2160" : L"wm size 1920x1080").has_value();
-        bool b = Adb::Shell(enable ? L"wm density 640" : L"wm density 320").has_value();
-        return a && b;
-    }
     return false;
 }
 
@@ -627,10 +620,6 @@ bool Device::QueryFullStateAdb(GPro::MonitorState& s)
         s.soundOutput = (so == 3) ? 8 : so;
     }
 
-    if (auto wm = Adb::Shell(L"wm size"))
-    {
-        s.ui4k = (wm->find(L"3840x2160") != std::wstring::npos);
-    }
     s.fullStateLoaded = true;
     return true;
 }
@@ -831,27 +820,6 @@ Device::PresetApplySummary Device::ApplyPresetAdb(
             record(SetParamAdb("muted", it->second, working));
     }
     return summary;
-}
-
-bool Device::DeployAdbGuardian()
-{
-    auto apk = FindAsset(L"adbguardian-signed.apk");
-    if (apk.empty()) return false;
-    if (!Adb::InstallApk(apk)) return false;
-    constexpr wchar_t kPkg[] = L"com.yihoooong.monitorguardian";
-    constexpr wchar_t kAcc[] = L"com.yihoooong.monitorguardian/com.yihoooong.monitorguardian.AdbGuardianAccessibilityService";
-    Adb::Shell(std::wstring(L"pm grant ") + kPkg + L" android.permission.WRITE_SECURE_SETTINGS");
-    Adb::Shell(std::wstring(L"cmd deviceidle whitelist +") + kPkg);
-    auto enabled = Adb::Shell(L"settings get secure enabled_accessibility_services").value_or(L"");
-    if (enabled == L"null") enabled.clear();
-    if (enabled.find(kAcc) == std::wstring::npos)
-    {
-        std::wstring next = enabled.empty() ? std::wstring(kAcc) : (enabled + L":" + kAcc);
-        Adb::Shell(L"settings put secure enabled_accessibility_services '" + next + L"'");
-    }
-    Adb::Shell(L"settings put secure accessibility_enabled 1");
-    Adb::Shell(std::wstring(L"am start -n ") + kPkg + L"/.MainActivity");
-    return true;
 }
 
 std::wstring Device::GenerateRandomToken(size_t length)

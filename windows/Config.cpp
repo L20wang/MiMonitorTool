@@ -196,28 +196,8 @@ bool Config::SetVolumeKeyCaptureMode(int mode)
     return WriteDword(L"CaptureVolumeKeys", static_cast<DWORD>(clamped));
 }
 
-bool Config::CrosshairGameModeOnly() { return ReadDword(L"CrosshairGameModeOnly").value_or(1) != 0; }
-bool Config::SetCrosshairGameModeOnly(bool enabled) { return WriteDword(L"CrosshairGameModeOnly", enabled ? 1 : 0); }
-
 bool Config::HdrAutoFollowPreset() { return ReadDword(L"HdrAutoFollowPreset").value_or(1) != 0; }
 bool Config::SetHdrAutoFollowPreset(bool enabled) { return WriteDword(L"HdrAutoFollowPreset", enabled ? 1 : 0); }
-
-bool Config::HdrLocalDimmingMemoryEnabled() { return ReadDword(L"HdrLocalDimmingMemory").value_or(0) != 0; }
-bool Config::SetHdrLocalDimmingMemoryEnabled(bool enabled) { return WriteDword(L"HdrLocalDimmingMemory", enabled ? 1 : 0); }
-
-std::optional<int> Config::SavedSdrLocalDimming()
-{
-    auto v = ReadDword(L"SdrLocalDimming");
-    return v && *v <= 3 ? std::optional<int>(static_cast<int>(*v)) : std::nullopt;
-}
-bool Config::SetSavedSdrLocalDimming(int level) { return WriteDword(L"SdrLocalDimming", static_cast<DWORD>(std::clamp(level, 0, 3))); }
-
-std::optional<int> Config::SavedHdrLocalDimming()
-{
-    auto v = ReadDword(L"HdrLocalDimming");
-    return v && *v <= 3 ? std::optional<int>(static_cast<int>(*v)) : std::nullopt;
-}
-bool Config::SetSavedHdrLocalDimming(int level) { return WriteDword(L"HdrLocalDimming", static_cast<DWORD>(std::clamp(level, 0, 3))); }
 
 std::wstring Config::HdrTargetDisplayId() { return ReadString(L"HdrTargetDisplayId").value_or(L""); }
 bool Config::SetHdrTargetDisplayId(std::wstring const& deviceId)

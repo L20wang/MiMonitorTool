@@ -82,10 +82,9 @@ public:
     void UpdatePresetSlot(std::string const& id);
     void ReplacePresetsFromJson(std::string const& jsonText);
 
-    // LAN Scan, Companion Discovery, Guardian & One-Click Companion APK Install
+    // LAN Scan, Companion Discovery & One-Click Companion APK Install
     void StartLanScan();
     void StartLanDiscovery();
-    void DeployGuardian();
     void InstallCompanionApp(std::wstring const& adbAddress);
 
 private:
@@ -114,7 +113,6 @@ private:
     void ApplyVolume(int target, std::chrono::milliseconds debounce = {});
     void EnqueueVolume(int target, std::chrono::milliseconds debounce);
     void ApplyPresetPayload(std::map<std::string, int> const& payload, std::string const& presetName, bool isHdr, bool showHud);
-    void HandlePictureModeCrosshairLinkage(int previousMode, int newMode);
     bool UpdateResolvedModel();
 
     Dispatch m_dispatch;
@@ -136,7 +134,6 @@ private:
     bool m_draggingBacklight{ false };
     bool m_jarReady{ false };
     int m_restoreVolume{ 1 };
-    int m_savedCrosshair{ 0 };
     uint64_t m_volumeRevision{ 0 };
     uint64_t m_paramWriteRevision{ 0 };
     std::map<std::string, std::chrono::steady_clock::time_point> m_paramHoldUntil;
@@ -169,6 +166,7 @@ private:
 
     std::atomic<bool> m_polling{ false };
     std::atomic<uint64_t> m_connection{ 0 };
+    std::atomic<uint64_t> m_presetApplyGeneration{ 0 };
     bool m_bluetooth{ false };
     bool m_lan{ false };
     Ble::Status m_bleStatus{};

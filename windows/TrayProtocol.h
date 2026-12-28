@@ -45,7 +45,6 @@ namespace TrayProtocol
         SetCapture,
         StartLanScan,
         StartLanDiscovery,
-        DeployGuardian,
         CyclePreset,
         RestoreBaseline,
         ReloadSettings,

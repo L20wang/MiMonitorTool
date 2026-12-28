@@ -196,11 +196,9 @@ void App::Show(View view)
             m_settings->OnReloadSettings = [this] { Request(UINT(Command::ReloadSettings)); };
             m_settings->OnStartLanScan = [this] { Request(UINT(Command::StartLanScan)); };
             m_settings->OnStartLanDiscovery = [this] { Request(UINT(Command::StartLanDiscovery)); };
-            m_settings->OnDeployGuardian = [this] { Request(UINT(Command::DeployGuardian)); };
             m_settings->OnInstallCompanion = [this](std::string const& adbAddrUtf8) {
                 SendCopyData(InstallCompanionId, adbAddrUtf8.data(), adbAddrUtf8.size());
             };
-            m_settings->OnSetParam = sendParam;
             m_settings->OnApplyPreset = [this](std::string const& id) {
                 SendCopyData(ApplyPresetId, id.data(), id.size());
             };

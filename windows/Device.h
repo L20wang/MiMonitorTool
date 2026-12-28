@@ -46,7 +46,6 @@ namespace Device
     };
 
     PresetApplySummary ApplyPresetAdb(std::map<std::string, int> const& payload, GPro::MonitorState const& currentState);
-    bool DeployAdbGuardian();
     std::wstring GenerateRandomToken(size_t length = 10);
     bool InstallCompanionApp(
         std::wstring const& adbAddress,

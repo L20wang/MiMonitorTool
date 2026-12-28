@@ -328,7 +328,6 @@ namespace
             case Command::SetCapture: return SetCaptureMode(static_cast<VolumeKeyMode>(std::clamp(value, 0, 2)));
             case Command::StartLanScan: state->StartLanScan(); break;
             case Command::StartLanDiscovery: state->StartLanDiscovery(); break;
-            case Command::DeployGuardian: state->DeployGuardian(); break;
             case Command::CyclePreset: state->CyclePreset(); break;
             case Command::RestoreBaseline: state->RestoreBaseline(); break;
             case Command::ReloadSettings: state->ReloadSettings(); break;

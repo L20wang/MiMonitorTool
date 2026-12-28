@@ -32,19 +32,8 @@ namespace Config
     int VolumeKeyCaptureMode(); // 0=Off, 1=Direct (Alt->System), 2=AltForMonitor (Direct->System)
     bool SetVolumeKeyCaptureMode(int mode);
 
-    bool CrosshairGameModeOnly();
-    bool SetCrosshairGameModeOnly(bool enabled);
-
     bool HdrAutoFollowPreset();
     bool SetHdrAutoFollowPreset(bool enabled);
-
-    bool HdrLocalDimmingMemoryEnabled();
-    bool SetHdrLocalDimmingMemoryEnabled(bool enabled);
-
-    std::optional<int> SavedSdrLocalDimming();
-    bool SetSavedSdrLocalDimming(int level);
-    std::optional<int> SavedHdrLocalDimming();
-    bool SetSavedHdrLocalDimming(int level);
 
     std::wstring HdrTargetDisplayId();
     bool SetHdrTargetDisplayId(std::wstring const& deviceId);

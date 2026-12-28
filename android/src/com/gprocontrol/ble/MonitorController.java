@@ -851,13 +851,6 @@ final class MonitorController {
             case "muted":
                 return setMuted(value == 1);
 
-            case "ui_4k": {
-                boolean enable = value == 1;
-                boolean okSize = TvServiceBridge.runArgs("wm", "size", enable ? "3840x2160" : "1920x1080");
-                boolean okDensity = TvServiceBridge.runArgs("wm", "density", enable ? "640" : "320");
-                return (okSize && okDensity) ? null : "unavailable";
-            }
-
             default:
                 return "unknown_command";
         }

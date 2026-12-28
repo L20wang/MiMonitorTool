@@ -301,7 +301,6 @@ namespace GPro
 
         // Audio & System
         int soundOutput{ 0 }; // 0=扬声器 8=eARC 5=耳机孔
-        bool ui4k{ false };
         bool fullStateLoaded{ false };
 
         bool EffectiveHdr() const

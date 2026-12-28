@@ -226,7 +226,6 @@ struct MonitorState: Equatable {
 
     // Audio & System
     var soundOutput: Int = 0
-    var ui4k: Bool = false
     var fullStateLoaded: Bool = false
 
     var effectiveHdr: Bool {

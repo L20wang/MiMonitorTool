@@ -393,11 +393,6 @@ StackPanel SettingsWindow::BuildConnectionTab()
     adbHint.Text(L"在显示器开启「网络 ADB 调试」，端口默认 5555。首次连接请在显示器遥控器上选「始终允许」。");
     adbHint.FontSize(12); adbHint.TextWrapping(TextWrapping::Wrap); adbHint.Foreground(secondaryBrush);
     m_adbSection.Children().Append(adbHint);
-
-    m_guardianBtn = Button();
-    m_guardianBtn.Content(box_value(L"一键部署显示器端 ADB 保活守护 (AdbGuardian)"));
-    m_guardianBtn.Click([this](auto const&, auto const&) { if (OnDeployGuardian) OnDeployGuardian(); });
-    m_adbSection.Children().Append(m_guardianBtn);
     tab.Children().Append(m_adbSection);
 
     m_errorInfo = InfoBar();
@@ -904,21 +899,6 @@ StackPanel SettingsWindow::BuildSystemTab()
     });
     tab.Children().Append(m_hdrAutoPresetSwitch);
 
-    m_hdrLdMemSwitch = makeSwitch(L"无预设时启用 Windows SDR / HDR 分区控光记忆");
-    m_hdrLdMemSwitch.Toggled([this](auto const&, auto const&) {
-        if (m_syncingSystem) return;
-        Config::SetHdrLocalDimmingMemoryEnabled(m_hdrLdMemSwitch.IsOn());
-        if (OnReloadSettings) OnReloadSettings();
-    });
-    tab.Children().Append(m_hdrLdMemSwitch);
-
-    m_crosshairLinkSwitch = makeSwitch(L"准星仅在游戏模式下生效（切离游戏模式自动隐藏并记忆）");
-    m_crosshairLinkSwitch.Toggled([this](auto const&, auto const&) {
-        if (m_syncingSystem) return;
-        Config::SetCrosshairGameModeOnly(m_crosshairLinkSwitch.IsOn());
-    });
-    tab.Children().Append(m_crosshairLinkSwitch);
-
     m_volumeKeyModeCombo = ComboBox();
     m_volumeKeyModeCombo.Header(box_value(L"键盘音量键控制模式"));
     m_volumeKeyModeCombo.HorizontalAlignment(HorizontalAlignment::Stretch);
@@ -945,13 +925,6 @@ StackPanel SettingsWindow::BuildSystemTab()
         Startup::SetEnabled(m_startupSwitch.IsOn());
     });
     tab.Children().Append(m_startupSwitch);
-
-    m_ui4kSwitch = makeSwitch(L"显示器 4K UI 模式（3840×2160 / DPI 640，需重启显示器生效）");
-    m_ui4kSwitch.Toggled([this](auto const&, auto const&) {
-        if (m_syncingSystem) return;
-        if (OnSetParam) OnSetParam("ui_4k", m_ui4kSwitch.IsOn() ? 1 : 0);
-    });
-    tab.Children().Append(m_ui4kSwitch);
 
     Button openLogsBtn;
     openLogsBtn.Content(box_value(L"打开操作日志目录"));
@@ -1094,8 +1067,6 @@ void SettingsWindow::ApplyState(
             ResizeToContent();
         }
     }
-    if (m_guardianBtn) m_guardianBtn.IsEnabled(!state.bluetooth && !state.lan && state.online);
-
     if (!presetsJson.empty() && presetsJson != m_lastPresetsJson)
     {
         m_lastPresetsJson = presetsJson;
@@ -1106,13 +1077,6 @@ void SettingsWindow::ApplyState(
     {
         m_lastScanJson = scanResultsJson;
         RebuildScanResults(scanResultsJson);
-    }
-    if (m_ui4kSwitch)
-    {
-        m_syncingSystem = true;
-        m_ui4kSwitch.IsOn(state.monitor.ui4k);
-        m_ui4kSwitch.IsEnabled(state.online);
-        m_syncingSystem = false;
     }
 }
 
@@ -1474,12 +1438,8 @@ void SettingsWindow::SyncSystemSwitches()
         m_detectedModelText.Text(hstring(L"当前自动识别：" + std::wstring(m_lastSnapshot.detectedModelDetail)));
     }
     m_hdrAutoPresetSwitch.IsOn(Config::HdrAutoFollowPreset());
-    m_hdrLdMemSwitch.IsOn(Config::HdrLocalDimmingMemoryEnabled());
-    m_crosshairLinkSwitch.IsOn(Config::CrosshairGameModeOnly());
     m_volumeKeyModeCombo.SelectedIndex(Config::VolumeKeyCaptureMode());
     m_startupSwitch.IsOn(Startup::IsEnabled().value_or(false));
-    m_ui4kSwitch.IsOn(m_lastSnapshot.monitor.ui4k);
-    m_ui4kSwitch.IsEnabled(m_lastSnapshot.online);
     m_syncingSystem = false;
     RefreshDisplaysList();
 }

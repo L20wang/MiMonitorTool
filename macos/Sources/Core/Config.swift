@@ -24,7 +24,6 @@ enum Config {
     private static let adbAddressKey = "GProControl.adbAddress"
     private static let modelOverrideKey = "GProControl.monitorModelOverride"
     private static let captureVolumeKeysKey = "GProControl.captureVolumeKeys"
-    private static let crosshairGameOnlyKey = "GProControl.crosshairGameModeOnly"
     private static let hdrAutoFollowKey = "GProControl.hdrAutoFollowPreset"
 
     static var connectionMode: ConnectionMode {
@@ -98,14 +97,6 @@ enum Config {
             UserDefaults.standard.set(newValue.rawValue, forKey: volumeKeyModeKey)
             UserDefaults.standard.set(newValue != .off, forKey: captureVolumeKeysKey)
         }
-    }
-
-    static var crosshairGameModeOnly: Bool {
-        get {
-            if UserDefaults.standard.object(forKey: crosshairGameOnlyKey) == nil { return true }
-            return UserDefaults.standard.bool(forKey: crosshairGameOnlyKey)
-        }
-        set { UserDefaults.standard.set(newValue, forKey: crosshairGameOnlyKey) }
     }
 
     static var hdrAutoFollowPreset: Bool {

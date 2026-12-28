@@ -37,9 +37,7 @@ public:
     std::function<bool(int)> OnCaptureChanged;
     std::function<void()> OnStartLanScan;
     std::function<void()> OnStartLanDiscovery;
-    std::function<void()> OnDeployGuardian;
     std::function<void(std::string const&)> OnInstallCompanion;
-    std::function<void(std::string const&, int)> OnSetParam;
     std::function<void(std::string const&)> OnApplyPreset;
     std::function<void(std::string const&)> OnSavePresetsJson;
     std::function<void(std::string const&)> OnCapturePreset;
@@ -102,7 +100,6 @@ private:
     winrt::Microsoft::UI::Xaml::Controls::TextBox m_addressField{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::Button m_scanBtn{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::StackPanel m_scanResultsPanel{ nullptr };
-    winrt::Microsoft::UI::Xaml::Controls::Button m_guardianBtn{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::PasswordBox m_tokenField{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::TextBlock m_bleDetail{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::InfoBar m_errorInfo{ nullptr };
@@ -203,10 +200,7 @@ private:
     winrt::Microsoft::UI::Xaml::Controls::TextBlock m_detectedModelText{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ComboBox m_hdrDisplayCombo{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_hdrAutoPresetSwitch{ nullptr };
-    winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_hdrLdMemSwitch{ nullptr };
-    winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_crosshairLinkSwitch{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ComboBox m_volumeKeyModeCombo{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_startupSwitch{ nullptr };
-    winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_ui4kSwitch{ nullptr };
     bool m_syncingSystem{ false };
 };
