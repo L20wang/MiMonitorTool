@@ -323,6 +323,7 @@ std::optional<Ble::Response> Ble::Decode(std::string_view json)
     reply.backLightColor = ParseJsonInt(json, "backLightColor", 0, 11);
 
     reply.soundOutput = ParseJsonInt(json, "soundOutput", 0, 16);
+    reply.osMajor = ParseJsonInt(json, "osMajor", 0, 255);
     reply.appliedCount = ParseJsonInt(json, "applied", 0, 100);
     reply.productModel = ParseJsonString(json, "productModel");
     reply.deviceCode = ParseJsonString(json, "deviceCode");
@@ -380,6 +381,7 @@ void Ble::ApplyResponseToState(Response const& r, GPro::MonitorState& s)
     if (r.backLightColor) s.backLightColor = *r.backLightColor;
 
     if (r.soundOutput) s.soundOutput = *r.soundOutput;
+    if (r.osMajor && *r.osMajor > 0) s.osMajor = *r.osMajor;
     if (r.command == Command::FullState && r.ok) s.fullStateLoaded = true;
 }
 

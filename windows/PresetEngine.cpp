@@ -579,14 +579,18 @@ namespace GPro
             }
         }
 
-        MonitorModel ShareCodeToModel(uint8_t code)
+        MonitorModel ShareCodeToModel(uint8_t code, bool& unknownModel)
         {
-            switch (code & 0x03)
+            unknownModel = false;
+            switch (code)
             {
+            case 0: return MonitorModel::Auto;
             case 1: return MonitorModel::RedmiGPro27U_2025;
             case 2: return MonitorModel::RedmiGPro27U_2026;
             case 3: return MonitorModel::RedmiGPro32U_2026;
-            default: return MonitorModel::Auto;
+            default:
+                if (code != 255) unknownModel = true;
+                return MonitorModel::Auto;
             }
         }
 
@@ -810,9 +814,9 @@ namespace GPro
         BinaryDecodeStatus DecodeShareBinary(
             std::vector<uint8_t> const& data,
             PresetGroup& outPreset,
-            MonitorModel& outModel)
+            ShareCodeMetadata& outMeta)
         {
-            if (data.size() < 8) return BinaryDecodeStatus::Corrupt;
+            if (data.size() < 10) return BinaryDecodeStatus::Corrupt;
             size_t end = data.size() - 2;
             uint16_t expectedCrc = static_cast<uint16_t>((static_cast<uint16_t>(data[end]) << 8) | data[end + 1]);
             uint16_t actualCrc = Crc16CcittFalse(data, end);
@@ -824,10 +828,12 @@ namespace GPro
             if (version == 0) return BinaryDecodeStatus::Corrupt;
             if (version > 1) return BinaryDecodeStatus::FutureVersion;
 
-            uint8_t modelCode = static_cast<uint8_t>((header >> 2) & 0x03);
+            bool hasExt = (header & 0x08) != 0;
             uint8_t sysHdr = static_cast<uint8_t>(header & 0x03);
             if (sysHdr > 2) return BinaryDecodeStatus::Corrupt;
 
+            uint8_t modelCode = data[pos++];
+            uint8_t osMajor = data[pos++];
             uint8_t optMask = data[pos++];
             uint8_t nameLen = data[pos++];
             if (nameLen > 60 || pos + nameLen > end) return BinaryDecodeStatus::Corrupt;
@@ -847,12 +853,30 @@ namespace GPro
             if (!ReadShareSection(data, pos, end, p.sdrPicture.values)) return BinaryDecodeStatus::Corrupt;
             if (!ReadShareSection(data, pos, end, p.hdrPicture.values)) return BinaryDecodeStatus::Corrupt;
             if (!ReadShareSection(data, pos, end, p.sharedValues)) return BinaryDecodeStatus::Corrupt;
-            if (pos != end) return BinaryDecodeStatus::Corrupt;
+
+            if (hasExt)
+            {
+                while (pos < end)
+                {
+                    ++pos; // TLV tag (unknown tags safely skipped)
+                    uint32_t extLen = 0;
+                    if (!ReadVarint(data, pos, end, extLen)) return BinaryDecodeStatus::Corrupt;
+                    if (extLen > end - pos) return BinaryDecodeStatus::Corrupt;
+                    pos += extLen;
+                }
+            }
+            else if (pos != end)
+            {
+                return BinaryDecodeStatus::Corrupt;
+            }
 
             p.sdrPicture.populated = !p.sdrPicture.values.empty();
             p.hdrPicture.populated = !p.hdrPicture.values.empty();
             outPreset = std::move(p);
-            outModel = ShareCodeToModel(modelCode);
+            bool unknownModel = false;
+            outMeta.sourceModel = ShareCodeToModel(modelCode, unknownModel);
+            outMeta.sourceOsMajor = static_cast<int>(osMajor);
+            outMeta.unknownSourceModel = unknownModel;
             return BinaryDecodeStatus::Ok;
         }
 
@@ -1589,7 +1613,8 @@ namespace GPro
 #endif
     }
 
-    std::string PresetStore::ExportPresetsToJson(std::vector<std::string> const& ids, MonitorModel sourceModel) const
+    std::string PresetStore::ExportPresetsToJson(
+        std::vector<std::string> const& ids, MonitorModel sourceModel, int sourceOsMajor) const
     {
         std::vector<PresetGroup> items;
         if (ids.empty())
@@ -1610,8 +1635,13 @@ namespace GPro
 
         std::ostringstream os;
         os << "{\"format\":\"gpro-presets\",\"version\":2,"
-           << "\"sourceModel\":\"" << EscapeJson(MonitorModelKey(sourceModel)) << "\","
-           << "\"presets\":[";
+           << "\"sourceModel\":\"" << EscapeJson(MonitorModelKey(sourceModel)) << "\",";
+        if (sourceOsMajor > 0)
+        {
+            int clampedOs = std::clamp(sourceOsMajor, 1, 255);
+            os << "\"sourceOs\":\"OS" << clampedOs << "\",";
+        }
+        os << "\"presets\":[";
         for (size_t i = 0; i < items.size(); ++i)
         {
             if (i > 0) os << ",";
@@ -1621,17 +1651,23 @@ namespace GPro
         return os.str();
     }
 
-    std::string PresetStore::EncodeShareCode(PresetGroup const& preset, MonitorModel sourceModel)
+    std::string PresetStore::EncodeShareCode(
+        PresetGroup const& preset, MonitorModel sourceModel, int sourceOsMajor)
     {
         PresetGroup clean = SanitizePresetForExport(preset);
         std::vector<uint8_t> bin;
         bin.reserve(128);
 
-        uint8_t modelCode = ModelToShareCode(sourceModel);
+        // Byte 0: [version:4=1][hasExt:1=0][reserved:1=0][sysHdr:2]
         uint8_t sysHdr = static_cast<uint8_t>(static_cast<int>(clean.systemHdr) & 0x03);
-        uint8_t header = static_cast<uint8_t>((1 << 4) | ((modelCode & 0x03) << 2) | sysHdr);
+        uint8_t header = static_cast<uint8_t>((1 << 4) | sysHdr);
         bin.push_back(header);
 
+        // Byte 1: modelCode (0..255), Byte 2: osMajor (0..255)
+        bin.push_back(ModelToShareCode(sourceModel));
+        bin.push_back(static_cast<uint8_t>(std::clamp(sourceOsMajor, 0, 255)));
+
+        // Byte 3: optionsMask
         uint8_t optMask = 0;
         if (clean.options.picture)     optMask |= 0x01;
         if (clean.options.displaySync) optMask |= 0x02;
@@ -1656,17 +1692,18 @@ namespace GPro
         return "GPROU:" + Base64UrlEncode(bin);
     }
 
-    std::string PresetStore::ExportShareCode(std::string_view id, MonitorModel sourceModel) const
+    std::string PresetStore::ExportShareCode(
+        std::string_view id, MonitorModel sourceModel, int sourceOsMajor) const
     {
         auto const* p = FindById(id);
         if (!p) return {};
-        return EncodeShareCode(*p, sourceModel);
+        return EncodeShareCode(*p, sourceModel, sourceOsMajor);
     }
 
-    std::vector<std::pair<PresetGroup, MonitorModel>> PresetStore::DecodeShareCodes(
+    std::vector<std::pair<PresetGroup, ShareCodeMetadata>> PresetStore::DecodeShareCodes(
         std::string_view text, std::string* outError)
     {
-        std::vector<std::pair<PresetGroup, MonitorModel>> results;
+        std::vector<std::pair<PresetGroup, ShareCodeMetadata>> results;
         bool foundPrefix = false;
         bool sawFutureVersion = false;
 
@@ -1679,15 +1716,15 @@ namespace GPro
             size_t payloadStart = pos + 6;
             searchPos = payloadStart;
 
-            auto tryCandidate = [&](std::string const& candidate) -> std::optional<std::pair<PresetGroup, MonitorModel>> {
+            auto tryCandidate = [&](std::string const& candidate) -> std::optional<std::pair<PresetGroup, ShareCodeMetadata>> {
                 if (candidate.empty()) return std::nullopt;
                 auto bytes = Base64UrlDecode(candidate);
                 if (!bytes) return std::nullopt;
                 PresetGroup preset;
-                MonitorModel model = MonitorModel::Auto;
-                auto status = DecodeShareBinary(*bytes, preset, model);
+                ShareCodeMetadata meta;
+                auto status = DecodeShareBinary(*bytes, preset, meta);
                 if (status == BinaryDecodeStatus::Ok)
-                    return std::make_pair(std::move(preset), model);
+                    return std::make_pair(std::move(preset), meta);
                 if (status == BinaryDecodeStatus::FutureVersion)
                     sawFutureVersion = true;
                 return std::nullopt;
@@ -1740,7 +1777,7 @@ namespace GPro
         return results;
     }
 
-    std::optional<std::pair<PresetGroup, MonitorModel>> PresetStore::DecodeShareCode(
+    std::optional<std::pair<PresetGroup, ShareCodeMetadata>> PresetStore::DecodeShareCode(
         std::string_view text, std::string* outError)
     {
         auto all = DecodeShareCodes(text, outError);
@@ -1748,7 +1785,8 @@ namespace GPro
         return std::move(all.front());
     }
 
-    PresetImportResult PresetStore::ImportFromJson(std::string const& jsonText, MonitorModel targetModel)
+    PresetImportResult PresetStore::ImportFromJson(
+        std::string const& jsonText, MonitorModel targetModel, int targetOsMajor)
     {
         PresetImportResult result;
         JsonParser parser(jsonText);
@@ -1759,8 +1797,19 @@ namespace GPro
             return result;
         }
 
-        if (auto sm = root->Get("sourceModel"); sm && sm->type == JsonVal::Type::String)
+        if (auto sm = root->Get("sourceModel"); sm && sm->type == JsonVal::Type::String && !sm->strVal.empty())
+        {
             result.sourceModel = ParseMonitorModel(sm->strVal);
+            if (result.sourceModel == MonitorModel::Auto && sm->strVal != "auto")
+                result.unknownSourceModel = true;
+        }
+        if (auto so = root->Get("sourceOs"))
+        {
+            if (so->type == JsonVal::Type::String)
+                result.sourceOsMajor = ParseOsMajorVersion(so->strVal);
+            else if (so->type == JsonVal::Type::Int)
+                result.sourceOsMajor = std::clamp(static_cast<int>(so->intVal), 0, 255);
+        }
 
         std::vector<PresetGroup> rawPresets;
         if (auto list = root->Get("presets"))
@@ -1790,9 +1839,13 @@ namespace GPro
             return result;
         }
 
-        result.modelMismatch = (result.sourceModel != MonitorModel::Auto &&
+        result.modelMismatch = (result.unknownSourceModel && targetModel != MonitorModel::Auto) ||
+                               (result.sourceModel != MonitorModel::Auto &&
                                 targetModel != MonitorModel::Auto &&
                                 result.sourceModel != targetModel);
+        result.osMismatch = (result.sourceOsMajor > 0 &&
+                             targetOsMajor > 0 &&
+                             result.sourceOsMajor != targetOsMajor);
 
         std::string lastError;
         for (auto const& raw : rawPresets)
@@ -1823,7 +1876,8 @@ namespace GPro
         return result;
     }
 
-    PresetImportResult PresetStore::ImportFromShareCode(std::string_view text, MonitorModel targetModel)
+    PresetImportResult PresetStore::ImportFromShareCode(
+        std::string_view text, MonitorModel targetModel, int targetOsMajor)
     {
         PresetImportResult result;
         auto decodedList = DecodeShareCodes(text, &result.error);
@@ -1831,17 +1885,34 @@ namespace GPro
 
         MonitorModel firstNonAutoModel = MonitorModel::Auto;
         MonitorModel firstMismatchModel = MonitorModel::Auto;
+        bool anyUnknownModel = false;
+        int firstNonZeroOs = 0;
+        int firstMismatchOs = 0;
         std::string lastError;
 
-        for (auto const& [rawPreset, srcModel] : decodedList)
+        for (auto const& [rawPreset, meta] : decodedList)
         {
-            if (srcModel != MonitorModel::Auto && firstNonAutoModel == MonitorModel::Auto)
-                firstNonAutoModel = srcModel;
-            if (srcModel != MonitorModel::Auto && targetModel != MonitorModel::Auto && srcModel != targetModel)
+            if (meta.unknownSourceModel)
+            {
+                anyUnknownModel = true;
+                if (targetModel != MonitorModel::Auto)
+                    result.modelMismatch = true;
+            }
+            if (meta.sourceModel != MonitorModel::Auto && firstNonAutoModel == MonitorModel::Auto)
+                firstNonAutoModel = meta.sourceModel;
+            if (meta.sourceModel != MonitorModel::Auto && targetModel != MonitorModel::Auto && meta.sourceModel != targetModel)
             {
                 result.modelMismatch = true;
                 if (firstMismatchModel == MonitorModel::Auto)
-                    firstMismatchModel = srcModel;
+                    firstMismatchModel = meta.sourceModel;
+            }
+            if (meta.sourceOsMajor > 0 && firstNonZeroOs == 0)
+                firstNonZeroOs = meta.sourceOsMajor;
+            if (meta.sourceOsMajor > 0 && targetOsMajor > 0 && meta.sourceOsMajor != targetOsMajor)
+            {
+                result.osMismatch = true;
+                if (firstMismatchOs == 0)
+                    firstMismatchOs = meta.sourceOsMajor;
             }
 
             PresetGroup clean;
@@ -1862,7 +1933,9 @@ namespace GPro
             m_presets.push_back(std::move(clean));
         }
 
+        result.unknownSourceModel = anyUnknownModel && (firstMismatchModel == MonitorModel::Auto);
         result.sourceModel = (firstMismatchModel != MonitorModel::Auto) ? firstMismatchModel : firstNonAutoModel;
+        result.sourceOsMajor = (firstMismatchOs > 0) ? firstMismatchOs : firstNonZeroOs;
         if (result.importedIds.empty())
         {
             result.error = lastError.empty() ? "未找到有效的分享码预设" : lastError;

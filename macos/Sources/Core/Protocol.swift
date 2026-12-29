@@ -153,6 +153,7 @@ enum CompanionProtocol {
         var backLightMode: Int?
         var backLightColor: Int?
         var soundOutput: Int?
+        var osMajor: Int?
         var appliedCount: Int?
 
         var productModel: String?
@@ -216,6 +217,7 @@ enum CompanionProtocol {
             r.backLightMode = intVal("backLightMode")
             r.backLightColor = intVal("backLightColor")
             r.soundOutput = intVal("soundOutput")
+            r.osMajor = intVal("osMajor")
             r.appliedCount = intVal("applied")
             r.productModel = strVal("productModel")
             r.deviceCode = strVal("deviceCode")
@@ -258,6 +260,7 @@ enum CompanionProtocol {
             if let v = sniperNight { s.sniperNight = v }
             if let v = fpsCounter { s.fpsCounter = v }
             if let v = fpsCounterLegacy { s.fpsCounterLegacy = v }
+            if let v = osMajor, v > 0 { s.osMajor = min(v, 255) }
             if let v = stopwatch { s.stopwatch = v }
             if let v = gameTimer { s.gameTimer = v }
             if let v = blackStretch { s.blackStretch = v }

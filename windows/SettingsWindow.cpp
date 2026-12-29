@@ -222,9 +222,24 @@ namespace
         std::wstring msg = L"已导入 " + std::to_wstring(res.importedIds.size()) + L" 条预设";
         if (res.importedNames.size() == 1)
             msg += L"「" + Config::Utf8ToWide(res.importedNames.front()) + L"」";
-        if (res.modelMismatch)
+
+        if (res.modelMismatch || res.osMismatch)
         {
-            msg += L"（来源机型：" + std::wstring(GPro::MonitorModelDisplayNameW(res.sourceModel)) + L"）";
+            std::wstring modelLabel;
+            if (res.unknownSourceModel)
+                modelLabel = L"未知新款机型";
+            else if (res.sourceModel != GPro::MonitorModel::Auto)
+                modelLabel = GPro::MonitorModelDisplayNameW(res.sourceModel);
+
+            std::wstring osLabel = (res.sourceOsMajor > 0)
+                ? (L"OS" + std::to_wstring(res.sourceOsMajor)) : L"";
+
+            if (!modelLabel.empty() && !osLabel.empty())
+                msg += L"（来源：" + modelLabel + L" · " + osLabel + L"）";
+            else if (!modelLabel.empty())
+                msg += L"（来源机型：" + modelLabel + L"）";
+            else if (!osLabel.empty())
+                msg += L"（来源系统：" + osLabel + L"）";
         }
         if (res.droppedUnsupportedKeys > 0)
         {
@@ -1746,7 +1761,8 @@ void SettingsWindow::CopySelectedShareCode()
         ShowPresetActionFeedback(InfoBarSeverity::Warning, L"未找到当前选中的预设。");
         return;
     }
-    std::string code = m_store.ExportShareCode(m_selectedPresetId, m_lastSnapshot.effectiveModel);
+    std::string code = m_store.ExportShareCode(
+        m_selectedPresetId, m_lastSnapshot.effectiveModel, m_lastSnapshot.monitor.osMajor);
     if (code.empty())
     {
         ShowPresetActionFeedback(InfoBarSeverity::Error, L"生成分享码失败。");
@@ -1770,7 +1786,8 @@ void SettingsWindow::ImportShareCodeFromInput()
     if (!m_shareCodeInput) return;
     std::wstring rawW(m_shareCodeInput.Text());
     std::string rawUtf8 = Config::WideToUtf8(rawW);
-    auto res = m_store.ImportFromShareCode(rawUtf8, m_lastSnapshot.effectiveModel);
+    auto res = m_store.ImportFromShareCode(
+        rawUtf8, m_lastSnapshot.effectiveModel, m_lastSnapshot.monitor.osMajor);
     if (!res.ok)
     {
         ShowPresetActionFeedback(InfoBarSeverity::Error, Config::Utf8ToWide(res.error));
@@ -1781,7 +1798,7 @@ void SettingsWindow::ImportShareCodeFromInput()
     RebuildPresetList();
     m_shareCodeInput.Text(L"");
     if (m_shareImportCard) m_shareImportCard.Visibility(Visibility::Collapsed);
-    auto sev = (res.modelMismatch || res.droppedUnsupportedKeys > 0)
+    auto sev = (res.modelMismatch || res.osMismatch || res.droppedUnsupportedKeys > 0)
         ? InfoBarSeverity::Warning : InfoBarSeverity::Success;
     ShowPresetActionFeedback(sev, FormatImportMessageW(res));
 }
@@ -1796,7 +1813,8 @@ void SettingsWindow::ExportPresetsFile()
     auto pathOpt = PickSaveJsonPath(m_hwnd, L"gpro-presets.json");
     if (!pathOpt) return;
 
-    std::string json = m_store.ExportPresetsToJson({}, m_lastSnapshot.effectiveModel);
+    std::string json = m_store.ExportPresetsToJson(
+        {}, m_lastSnapshot.effectiveModel, m_lastSnapshot.monitor.osMajor);
     std::filesystem::path fsPath(*pathOpt);
     std::ofstream out(fsPath, std::ios::binary | std::ios::trunc);
     if (!out)
@@ -1838,7 +1856,8 @@ void SettingsWindow::ImportPresetsFile()
     }
     std::ostringstream ss;
     ss << in.rdbuf();
-    auto res = m_store.ImportFromJson(ss.str(), m_lastSnapshot.effectiveModel);
+    auto res = m_store.ImportFromJson(
+        ss.str(), m_lastSnapshot.effectiveModel, m_lastSnapshot.monitor.osMajor);
     if (!res.ok)
     {
         ShowPresetActionFeedback(InfoBarSeverity::Error, Config::Utf8ToWide(res.error));
@@ -1847,7 +1866,7 @@ void SettingsWindow::ImportPresetsFile()
     m_selectedPresetId = res.importedIds.front();
     if (OnSavePresetsJson) OnSavePresetsJson(m_store.SaveToJson());
     RebuildPresetList();
-    auto sev = (res.modelMismatch || res.droppedUnsupportedKeys > 0)
+    auto sev = (res.modelMismatch || res.osMismatch || res.droppedUnsupportedKeys > 0)
         ? InfoBarSeverity::Warning : InfoBarSeverity::Success;
     ShowPresetActionFeedback(sev, FormatImportMessageW(res));
 }

@@ -629,6 +629,12 @@ bool Device::QueryFullStateAdb(GPro::MonitorState& s)
         s.soundOutput = (so == 3) ? 8 : so;
     }
 
+    if (s.osMajor == 0)
+    {
+        if (auto inc = Adb::Shell(L"getprop ro.build.version.incremental"))
+            s.osMajor = GPro::ParseOsMajorVersion(Config::WideToUtf8(Util::Trim(*inc)));
+    }
+
     s.fullStateLoaded = true;
     return true;
 }

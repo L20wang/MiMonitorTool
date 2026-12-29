@@ -438,8 +438,23 @@ struct SettingsView: View {
         if res.importedNames.count == 1 {
             msg += "「\(res.importedNames[0])」"
         }
-        if res.modelMismatch {
-            msg += "（来源机型：\(res.sourceModel.displayName)）"
+        if res.modelMismatch || res.osMismatch {
+            let modelLabel: String
+            if res.unknownSourceModel {
+                modelLabel = "未知新款机型"
+            } else if res.sourceModel != .auto {
+                modelLabel = res.sourceModel.displayName
+            } else {
+                modelLabel = ""
+            }
+            let osLabel = res.sourceOsMajor > 0 ? "OS\(res.sourceOsMajor)" : ""
+            if !modelLabel.isEmpty && !osLabel.isEmpty {
+                msg += "（来源：\(modelLabel) · \(osLabel)）"
+            } else if !modelLabel.isEmpty {
+                msg += "（来源机型：\(modelLabel)）"
+            } else if !osLabel.isEmpty {
+                msg += "（来源系统：\(osLabel)）"
+            }
         }
         if res.droppedUnsupportedKeys > 0 {
             msg += "，已自动跳过 \(res.droppedUnsupportedKeys) 项当前机型不支持的参数"
@@ -466,7 +481,7 @@ struct SettingsView: View {
         }
         shareCodeInput = ""
         showShareImport = false
-        showPresetFeedback(formatImportMessage(res), isWarning: res.modelMismatch || res.droppedUnsupportedKeys > 0)
+        showPresetFeedback(formatImportMessage(res), isWarning: res.modelMismatch || res.osMismatch || res.droppedUnsupportedKeys > 0)
     }
 
     private func exportPresetsFile() {
@@ -506,7 +521,7 @@ struct SettingsView: View {
                 showPresetFeedback(res.error, isError: true)
                 return
             }
-            showPresetFeedback(formatImportMessage(res), isWarning: res.modelMismatch || res.droppedUnsupportedKeys > 0)
+            showPresetFeedback(formatImportMessage(res), isWarning: res.modelMismatch || res.osMismatch || res.droppedUnsupportedKeys > 0)
         } catch {
             showPresetFeedback("无法读取预设文件：\(error.localizedDescription)", isError: true)
         }

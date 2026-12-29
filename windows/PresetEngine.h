@@ -71,6 +71,13 @@ namespace GPro
         bool showInQuickPanel{ true };
     };
 
+    struct ShareCodeMetadata
+    {
+        MonitorModel sourceModel{ MonitorModel::Auto };
+        int sourceOsMajor{ 0 };
+        bool unknownSourceModel{ false };
+    };
+
     struct PresetImportResult
     {
         bool ok{ false };
@@ -78,7 +85,10 @@ namespace GPro
         std::vector<std::string> importedIds;
         std::vector<std::string> importedNames;
         MonitorModel sourceModel{ MonitorModel::Auto };
+        int sourceOsMajor{ 0 };
         bool modelMismatch{ false };
+        bool osMismatch{ false };
+        bool unknownSourceModel{ false };
         int droppedUnsupportedKeys{ 0 };
     };
 
@@ -121,15 +131,20 @@ namespace GPro
         bool SaveToFile(std::string const& path) const;
         int LoadedVersion() const { return m_loadedVersion; }
 
-        std::string ExportPresetsToJson(std::vector<std::string> const& ids, MonitorModel sourceModel) const;
-        std::string ExportShareCode(std::string_view id, MonitorModel sourceModel) const;
-        static std::string EncodeShareCode(PresetGroup const& preset, MonitorModel sourceModel);
-        static std::optional<std::pair<PresetGroup, MonitorModel>> DecodeShareCode(
+        std::string ExportPresetsToJson(
+            std::vector<std::string> const& ids, MonitorModel sourceModel, int sourceOsMajor = 0) const;
+        std::string ExportShareCode(
+            std::string_view id, MonitorModel sourceModel, int sourceOsMajor = 0) const;
+        static std::string EncodeShareCode(
+            PresetGroup const& preset, MonitorModel sourceModel, int sourceOsMajor = 0);
+        static std::optional<std::pair<PresetGroup, ShareCodeMetadata>> DecodeShareCode(
             std::string_view text, std::string* outError = nullptr);
-        static std::vector<std::pair<PresetGroup, MonitorModel>> DecodeShareCodes(
+        static std::vector<std::pair<PresetGroup, ShareCodeMetadata>> DecodeShareCodes(
             std::string_view text, std::string* outError = nullptr);
-        PresetImportResult ImportFromJson(std::string const& jsonText, MonitorModel targetModel);
-        PresetImportResult ImportFromShareCode(std::string_view text, MonitorModel targetModel);
+        PresetImportResult ImportFromJson(
+            std::string const& jsonText, MonitorModel targetModel, int targetOsMajor = 0);
+        PresetImportResult ImportFromShareCode(
+            std::string_view text, MonitorModel targetModel, int targetOsMajor = 0);
 
         std::vector<PresetGroup> const& Presets() const { return m_presets; }
         std::vector<PresetGroup>& Presets() { return m_presets; }

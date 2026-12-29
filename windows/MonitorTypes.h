@@ -301,6 +301,7 @@ namespace GPro
 
         // Audio & System
         int soundOutput{ 0 }; // 0=扬声器 8=eARC 5=耳机孔
+        int osMajor{ 0 }; // HyperOS major version (e.g. 3, 4), 0=unknown
         bool fullStateLoaded{ false };
 
         bool EffectiveHdr() const
@@ -430,5 +431,25 @@ namespace GPro
         }
 
         return MonitorModel::Auto;
+    }
+
+    inline int ParseOsMajorVersion(std::string_view s)
+    {
+        size_t i = 0;
+        while (i < s.size() && (s[i] == ' ' || s[i] == '\t' || s[i] == '\r' || s[i] == '\n')) ++i;
+        if (i + 3 > s.size()) return 0;
+        auto lower = [](char c) { return (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c; };
+        if (lower(s[i]) != 'o' || lower(s[i + 1]) != 's') return 0;
+        i += 2;
+        int major = 0;
+        bool hasDigit = false;
+        while (i < s.size() && s[i] >= '0' && s[i] <= '9')
+        {
+            hasDigit = true;
+            major = major * 10 + (s[i] - '0');
+            if (major >= 255) return 255;
+            ++i;
+        }
+        return hasDigit ? major : 0;
     }
 }

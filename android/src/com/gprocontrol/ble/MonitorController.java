@@ -874,9 +874,9 @@ final class MonitorController {
         return null;
     }
 
-    private static boolean isOs4OrNewer() {
+    private static int readOsMajorVersion() {
         String inc = Build.VERSION.INCREMENTAL;
-        if (inc == null || !inc.startsWith("OS")) {
+        if (inc == null || !(inc.startsWith("OS") || inc.startsWith("os"))) {
             try {
                 Class<?> sp = Class.forName("android.os.SystemProperties");
                 Object val = sp.getMethod("get", String.class, String.class)
@@ -884,14 +884,19 @@ final class MonitorController {
                 if (val instanceof String) inc = (String) val;
             } catch (Throwable ignored) {}
         }
-        if (inc == null || !inc.startsWith("OS")) return false;
+        if (inc == null || inc.length() < 3 || !(inc.startsWith("OS") || inc.startsWith("os"))) return 0;
         int i = 2;
         int major = 0;
         while (i < inc.length() && inc.charAt(i) >= '0' && inc.charAt(i) <= '9') {
             major = major * 10 + (inc.charAt(i) - '0');
+            if (major >= 255) return 255;
             i++;
         }
-        return i > 2 && major >= 4;
+        return i > 2 ? major : 0;
+    }
+
+    private static boolean isOs4OrNewer() {
+        return readOsMajorVersion() >= 4;
     }
 
     private void triggerOs4FrameView() {
@@ -1414,6 +1419,8 @@ final class MonitorController {
         if (!cachedDeviceCode.isEmpty()) body.put("deviceCode", cachedDeviceCode);
         if (!cachedMarketName.isEmpty()) body.put("marketName", cachedMarketName);
         if (!cachedModelId.isEmpty()) body.put("modelId", cachedModelId);
+        int osMajor = readOsMajorVersion();
+        if (osMajor > 0) body.put("osMajor", osMajor);
     }
 
     void addFullState(JSONObject body) throws JSONException {

@@ -318,6 +318,12 @@ static int TestMonitorModelDetection()
     CHECK(ParseMonitorModel(MonitorModelKey(MonitorModel::RedmiGPro27U_2026)) == MonitorModel::RedmiGPro27U_2026);
     CHECK(ParseMonitorModel(MonitorModelKey(MonitorModel::RedmiGPro32U_2026)) == MonitorModel::RedmiGPro32U_2026);
 
+    CHECK(ParseOsMajorVersion("OS4.0.12.0") == 4);
+    CHECK(ParseOsMajorVersion("os3.0.1") == 3);
+    CHECK(ParseOsMajorVersion("OS12.1.0") == 12);
+    CHECK(ParseOsMajorVersion("14") == 0);
+    CHECK(ParseOsMajorVersion("") == 0);
+
     auto atmosLine = Ble::BackLightLine(1, 11);
     CHECK(atmosLine && *atmosLine == "ATMOS 1 11\n");
     CHECK(!Ble::BackLightLine(6, 0).has_value());
@@ -328,19 +334,20 @@ static int TestMonitorModelDetection()
 
     auto decoded = Ble::Decode(
         "{\"ok\":true,\"cmd\":\"FULLSTATE\",\"productModel\":\"MiTV-MFFU1\",\"deviceCode\":\"beekeeper\","
-        "\"marketName\":\"REDMI G Pro 27U\",\"modelId\":\"27u_2025\","
+        "\"marketName\":\"REDMI G Pro 27U\",\"modelId\":\"27u_2025\",\"osMajor\":4,"
         "\"fpsCounterLegacy\":1,\"backLightMode\":5,\"backLightColor\":11,\"blackStretch\":2}");
     CHECK(decoded.has_value());
     CHECK(decoded->productModel && *decoded->productModel == "MiTV-MFFU1");
     CHECK(decoded->deviceCode && *decoded->deviceCode == "beekeeper");
     CHECK(decoded->modelId && *decoded->modelId == "27u_2025");
+    CHECK(decoded->osMajor && *decoded->osMajor == 4);
     CHECK(decoded->fpsCounterLegacy && *decoded->fpsCounterLegacy == 1);
     CHECK(decoded->backLightMode && *decoded->backLightMode == 5);
     CHECK(decoded->backLightColor && *decoded->backLightColor == 11);
     CHECK(decoded->blackStretch && *decoded->blackStretch == 2);
     MonitorState st{};
     Ble::ApplyResponseToState(*decoded, st);
-    CHECK(st.fpsCounterLegacy == 1 && st.backLightMode == 5 && st.backLightColor == 11 && st.blackStretch == 2);
+    CHECK(st.osMajor == 4 && st.fpsCounterLegacy == 1 && st.backLightMode == 5 && st.backLightColor == 11 && st.blackStretch == 2);
     return 0;
 }
 
@@ -501,13 +508,17 @@ static int TestPresetUpgradeAndShare()
     PresetStore expStore;
     expStore.Presets().clear();
     expStore.AddOrUpdate(golden);
-    std::string expJson = expStore.ExportPresetsToJson({}, MonitorModel::RedmiGPro32U_2026);
+    std::string expJson = expStore.ExportPresetsToJson({}, MonitorModel::RedmiGPro32U_2026, 4);
     CHECK(expJson.find("\"format\":\"gpro-presets\"") != std::string::npos);
     CHECK(expJson.find("\"sourceModel\":\"32u_2026\"") != std::string::npos);
+    CHECK(expJson.find("\"sourceOs\":\"OS4\"") != std::string::npos);
     CHECK(expJson.find("secret_id") == std::string::npos);
     CHECK(expJson.find("hotkey") == std::string::npos);
     CHECK(expJson.find("volume") == std::string::npos);
     CHECK(expJson.find("\"hdr_tone_mapping\":1") == std::string::npos);
+
+    std::string expJsonNoOs = expStore.ExportPresetsToJson({}, MonitorModel::RedmiGPro32U_2026);
+    CHECK(expJsonNoOs.find("\"sourceOs\"") == std::string::npos);
 
     // Strip RGB gains when color_temp != 3
     PresetGroup nonCustomCt = golden;
@@ -517,9 +528,9 @@ static int TestPresetUpgradeAndShare()
     CHECK(cleanedCt.sdrPicture.values.count("green_gain") == 0);
     CHECK(cleanedCt.sdrPicture.values.count("blue_gain") == 0);
 
-    // Exact cross-platform golden share code vector
-    const std::string expectedGolden = "GPROU:HQkM5aSc6Ze05oqk55y8CAEOAxYJAwr8BwvoBwy2Bw0BEwMEARIDKA0CDgADKwAsBC0CLGs";
-    std::string code = PresetStore::EncodeShareCode(golden, MonitorModel::RedmiGPro32U_2026);
+    // Exact cross-platform golden share code vector (4-byte header: v1, 32u_2026, OS4, ForceSdr)
+    const std::string expectedGolden = "GPROU:EQMECQzlpJzpl7TmiqTnnLwIAQ4DFgkDCvwHC-gHDLYHDQETAwQBEgMoDQIOAAMrACwELQKakg";
+    std::string code = PresetStore::EncodeShareCode(golden, MonitorModel::RedmiGPro32U_2026, 4);
     CHECK(code == expectedGolden);
     CHECK(code.size() <= 120);
 
@@ -527,7 +538,9 @@ static int TestPresetUpgradeAndShare()
     std::string err;
     auto proseDecoded = PresetStore::DecodeShareCode("我的32U调色作业：" + code + " 亲测很护眼！", &err);
     CHECK(proseDecoded.has_value());
-    CHECK(proseDecoded->second == MonitorModel::RedmiGPro32U_2026);
+    CHECK(proseDecoded->second.sourceModel == MonitorModel::RedmiGPro32U_2026);
+    CHECK(proseDecoded->second.sourceOsMajor == 4);
+    CHECK(!proseDecoded->second.unknownSourceModel);
     CHECK(proseDecoded->first.name == "夜间护眼");
     CHECK(proseDecoded->first.systemHdr == SystemHdrAction::ForceSdr);
     CHECK(proseDecoded->first.sdrPicture.values.at("red_gain") == 1020);
@@ -539,30 +552,58 @@ static int TestPresetUpgradeAndShare()
     auto wrappedDecoded = PresetStore::DecodeShareCode("看这里：\n" + wrapped + "\n结束", &err);
     CHECK(wrappedDecoded.has_value() && wrappedDecoded->first.name == "夜间护眼");
 
-    // Corruption, truncation, missing prefix, future key, and future version
+    // Corruption, truncation, missing prefix, future key, future TLV, unknown model, and future version
     std::string mutatedCrc = code;
-    mutatedCrc[mutatedCrc.size() - 2] = (mutatedCrc[mutatedCrc.size() - 2] == 'G') ? 'H' : 'G';
+    mutatedCrc[mutatedCrc.size() - 2] = (mutatedCrc[mutatedCrc.size() - 2] == 'k') ? 'l' : 'k';
     CHECK(!PresetStore::DecodeShareCode(mutatedCrc, &err).has_value());
     std::string mutatedPayload = code;
-    mutatedPayload[12] = (mutatedPayload[12] == 'A') ? 'B' : 'A';
+    mutatedPayload[12] = (mutatedPayload[12] == 'z') ? 'y' : 'z';
     CHECK(!PresetStore::DecodeShareCode(mutatedPayload, &err).has_value());
     CHECK(!PresetStore::DecodeShareCode(code.substr(0, code.size() - 1), &err).has_value());
     CHECK(!PresetStore::DecodeShareCode("没有分享码的普通文本", &err).has_value());
     CHECK(err == "未找到 GPROU: 分享码");
 
-    auto futureKey = PresetStore::DecodeShareCode("GPROU:HQkM5aSc6Ze05oqk55y8AgEOAxYAAisAyCpBYg", &err);
+    auto futureKey = PresetStore::DecodeShareCode("GPROU:EAMECQzlpJzpl7TmiqTnnLwDAQ4DFsgqAAErAMyH", &err);
     CHECK(futureKey.has_value());
+    CHECK(futureKey->second.sourceModel == MonitorModel::RedmiGPro32U_2026);
+    CHECK(futureKey->second.sourceOsMajor == 4);
     CHECK(futureKey->first.sdrPicture.values.at("backlight") == 22);
     CHECK(futureKey->first.sharedValues.size() == 1 && futureKey->first.sharedValues.at("light_mode") == 0);
 
-    CHECK(!PresetStore::DecodeShareCode("GPROU:LAEAAAAAmqo", &err).has_value());
+    auto futureTlv = PresetStore::DecodeShareCode("GPROU:GQMECQzlpJzpl7TmiqTnnLwCAQ4DFgABKwABBG5vdGUCAgECIXs", &err);
+    CHECK(futureTlv.has_value());
+    CHECK(futureTlv->second.sourceModel == MonitorModel::RedmiGPro32U_2026);
+    CHECK(futureTlv->second.sourceOsMajor == 4);
+    CHECK(!futureTlv->second.unknownSourceModel);
+    CHECK(futureTlv->first.systemHdr == SystemHdrAction::ForceSdr);
+    CHECK(futureTlv->first.sdrPicture.values.at("backlight") == 22);
+    CHECK(futureTlv->first.sharedValues.at("light_mode") == 0);
+
+    const std::string unknownModelCode = "GPROU:EGMFCQzmnKrmnaXmnLrlnosCAQ4DFgABKwAgXw";
+    auto unknownDecoded = PresetStore::DecodeShareCode(unknownModelCode, &err);
+    CHECK(unknownDecoded.has_value());
+    CHECK(unknownDecoded->second.sourceModel == MonitorModel::Auto);
+    CHECK(unknownDecoded->second.unknownSourceModel);
+    CHECK(unknownDecoded->second.sourceOsMajor == 5);
+    CHECK(unknownDecoded->first.sdrPicture.values.at("backlight") == 22);
+    CHECK(unknownDecoded->first.sharedValues.at("light_mode") == 0);
+
+    PresetStore futureModelStore;
+    auto unkImp = futureModelStore.ImportFromShareCode(unknownModelCode, MonitorModel::RedmiGPro32U_2026, 4);
+    CHECK(unkImp.ok && unkImp.unknownSourceModel && unkImp.sourceModel == MonitorModel::Auto);
+    CHECK(unkImp.sourceOsMajor == 5 && unkImp.modelMismatch && unkImp.osMismatch);
+    CHECK(futureModelStore.FindById(unkImp.importedIds.front())->sdrPicture.values.at("backlight") == 22);
+    CHECK(futureModelStore.FindById(unkImp.importedIds.front())->sharedValues.at("light_mode") == 0);
+
+    CHECK(!PresetStore::DecodeShareCode("GPROU:IAMEAQAAAAA-JA", &err).has_value());
     CHECK(err == "分享码版本较新，请升级 GProControl 后导入");
 
-    // 4. Capability filtering, value clamping, and append-merge import
+    // 4. Capability filtering, value clamping, OS/model mismatch, and append-merge import
     const std::string src32uJson = R"json({
         "format": "gpro-presets",
         "version": 2,
         "sourceModel": "32u_2026",
+        "sourceOs": "OS4",
         "presets": [{
             "name": "日常办公",
             "systemHdr": "unchanged",
@@ -575,10 +616,12 @@ static int TestPresetUpgradeAndShare()
 
     PresetStore target25;
     size_t origCount = target25.Presets().size();
-    auto imp = target25.ImportFromJson(src32uJson, MonitorModel::RedmiGPro27U_2025);
+    auto imp = target25.ImportFromJson(src32uJson, MonitorModel::RedmiGPro27U_2025, 3);
     CHECK(imp.ok);
     CHECK(imp.modelMismatch);
+    CHECK(!imp.unknownSourceModel);
     CHECK(imp.sourceModel == MonitorModel::RedmiGPro32U_2026);
+    CHECK(imp.sourceOsMajor == 4 && imp.osMismatch);
     CHECK(imp.droppedUnsupportedKeys >= 5);
     CHECK(target25.Presets().size() == origCount + 1);
     CHECK(imp.importedNames.front() == "日常办公 (2)"); // Deduplicated name!
@@ -593,6 +636,24 @@ static int TestPresetUpgradeAndShare()
     CHECK(added->sharedValues.count("sound_output") == 0);
     CHECK(added->sharedValues.count("game_timer") == 0);
 
+    const std::string unkModelJson = R"json({
+        "format": "gpro-presets",
+        "version": 2,
+        "sourceModel": "40u_2027",
+        "sourceOs": 5,
+        "presets": [{
+            "name": "未来预设",
+            "systemHdr": "unchanged",
+            "options": { "picture": true },
+            "sdr": { "picture_mode": 14, "backlight": 50 },
+            "hdr": {},
+            "shared": {}
+        }]
+    })json";
+    auto unkJsonImp = target25.ImportFromJson(unkModelJson, MonitorModel::RedmiGPro27U_2025, 3);
+    CHECK(unkJsonImp.ok && unkJsonImp.unknownSourceModel && unkJsonImp.modelMismatch);
+    CHECK(unkJsonImp.sourceOsMajor == 5 && unkJsonImp.osMismatch);
+
     // 5. Batch multi-code GPROU share-code decoding & import
     PresetGroup secondShare;
     secondShare.name = "日常办公";
@@ -601,12 +662,12 @@ static int TestPresetUpgradeAndShare()
     secondShare.sdrPicture.populated = true;
     secondShare.sdrPicture.values = { { "picture_mode", 14 }, { "backlight", 45 }, { "black_stretch", 2 } };
     secondShare.sharedValues = { { "game_timer", 60 } };
-    std::string code2 = PresetStore::EncodeShareCode(secondShare, MonitorModel::RedmiGPro32U_2026);
+    std::string code2 = PresetStore::EncodeShareCode(secondShare, MonitorModel::RedmiGPro32U_2026, 4);
 
     // 5a. Two distinct presets in one prose block
     PresetStore batchStore1;
-    auto b1 = batchStore1.ImportFromShareCode("办公：" + code2 + "\n观影：" + code, MonitorModel::RedmiGPro32U_2026);
-    CHECK(b1.ok && b1.importedIds.size() == 2);
+    auto b1 = batchStore1.ImportFromShareCode("办公：" + code2 + "\n观影：" + code, MonitorModel::RedmiGPro32U_2026, 4);
+    CHECK(b1.ok && b1.importedIds.size() == 2 && !b1.osMismatch && b1.sourceOsMajor == 4);
     CHECK(b1.importedNames[0] == "日常办公 (2)" && b1.importedNames[1] == "夜间护眼 (2)");
     CHECK(batchStore1.FindById(b1.importedIds[0])->sdrPicture.values.at("backlight") == 45);
     CHECK(batchStore1.FindById(b1.importedIds[1])->sdrPicture.values.at("red_gain") == 1020);
@@ -624,11 +685,12 @@ static int TestPresetUpgradeAndShare()
     auto b2 = batchStore2.ImportFromShareCode(corruptPrefix, MonitorModel::RedmiGPro32U_2026);
     CHECK(b2.ok && b2.importedIds.size() == 1 && b2.importedNames[0] == "日常办公 (2)");
 
-    // 5d. Batch cross-model mismatch, dropped unsupported keys, and duplicate name handling
+    // 5d. Batch cross-model & OS mismatch, dropped unsupported keys, and duplicate name handling
     PresetStore batch25;
-    auto b3 = batch25.ImportFromShareCode(code2 + " " + code, MonitorModel::RedmiGPro27U_2025);
+    auto b3 = batch25.ImportFromShareCode(code2 + " " + code, MonitorModel::RedmiGPro27U_2025, 3);
     CHECK(b3.ok && b3.importedIds.size() == 2);
     CHECK(b3.modelMismatch && b3.sourceModel == MonitorModel::RedmiGPro32U_2026);
+    CHECK(b3.osMismatch && b3.sourceOsMajor == 4);
     CHECK(b3.droppedUnsupportedKeys >= 5); // black_stretch + game_timer + light_mode/brightness/temp
     CHECK(b3.importedNames[0] == "日常办公 (2)" && b3.importedNames[1] == "夜间护眼 (2)");
     return 0;

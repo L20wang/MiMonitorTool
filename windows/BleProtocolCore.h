@@ -56,6 +56,7 @@ namespace Ble
         std::optional<int> lightMode, lightBrightness, lightTemp, lightColor;
         std::optional<int> backLightMode, backLightColor;
         std::optional<int> soundOutput;
+        std::optional<int> osMajor;
         std::optional<int> appliedCount;
         std::optional<std::string> productModel, deviceCode, marketName, modelId;
     };

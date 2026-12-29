@@ -97,13 +97,22 @@ struct HotkeyBinding: Codable, Equatable {
     }
 }
 
+struct ShareCodeMetadata: Equatable {
+    var sourceModel: MonitorModel = .auto
+    var sourceOsMajor: Int = 0
+    var unknownSourceModel: Bool = false
+}
+
 struct PresetImportResult: Equatable {
     var ok: Bool = false
     var error: String = ""
     var importedIds: [String] = []
     var importedNames: [String] = []
     var sourceModel: MonitorModel = .auto
+    var sourceOsMajor: Int = 0
     var modelMismatch: Bool = false
+    var osMismatch: Bool = false
+    var unknownSourceModel: Bool = false
     var droppedUnsupportedKeys: Int = 0
 }
 
@@ -569,12 +578,13 @@ enum PresetShareCodec {
         }
     }
 
-    private static func codeToModel(_ code: UInt8) -> MonitorModel {
-        switch code & 0x03 {
-        case 1: return .redmiGPro27U_2025
-        case 2: return .redmiGPro27U_2026
-        case 3: return .redmiGPro32U_2026
-        default: return .auto
+    private static func codeToModel(_ code: UInt8) -> (model: MonitorModel, unknown: Bool) {
+        switch code {
+        case 0: return (.auto, false)
+        case 1: return (.redmiGPro27U_2025, false)
+        case 2: return (.redmiGPro27U_2026, false)
+        case 3: return (.redmiGPro32U_2026, false)
+        default: return (.auto, code != 255)
         }
     }
 
@@ -757,13 +767,13 @@ enum PresetShareCodec {
     }
 
     private enum BinaryDecodeResult {
-        case ok(PresetGroup, MonitorModel)
+        case ok(PresetGroup, ShareCodeMetadata)
         case corrupt
         case futureVersion
     }
 
     private static func decodeBinary(_ data: [UInt8]) -> BinaryDecodeResult {
-        guard data.count >= 8 else { return .corrupt }
+        guard data.count >= 10 else { return .corrupt }
         let end = data.count - 2
         let expectedCrc = (UInt16(data[end]) << 8) | UInt16(data[end + 1])
         let actualCrc = crc16CcittFalse(data, length: end)
@@ -775,10 +785,12 @@ enum PresetShareCodec {
         if version == 0 { return .corrupt }
         if version > 1 { return .futureVersion }
 
-        let modelCode = (header >> 2) & 0x03
+        let hasExt = (header & 0x08) != 0
         let sysHdr = Int(header & 0x03)
         guard sysHdr <= 2 else { return .corrupt }
 
+        let modelCode = data[pos]; pos += 1
+        let osMajor = data[pos]; pos += 1
         let optMask = data[pos]; pos += 1
         let nameLen = Int(data[pos]); pos += 1
         guard nameLen <= 60, pos + nameLen <= end else { return .corrupt }
@@ -788,8 +800,20 @@ enum PresetShareCodec {
 
         guard let sdr = readSection(data, pos: &pos, end: end),
               let hdr = readSection(data, pos: &pos, end: end),
-              let shared = readSection(data, pos: &pos, end: end),
-              pos == end else {
+              let shared = readSection(data, pos: &pos, end: end) else {
+            return .corrupt
+        }
+
+        if hasExt {
+            while pos < end {
+                pos += 1 // TLV tag (unknown tags safely skipped)
+                guard let extLen = readVarint(data, pos: &pos, end: end),
+                      UInt64(extLen) <= UInt64(end - pos) else {
+                    return .corrupt
+                }
+                pos += Int(extLen)
+            }
+        } else if pos != end {
             return .corrupt
         }
 
@@ -811,19 +835,30 @@ enum PresetShareCodec {
             hdr: hdr,
             shared: shared
         )
-        return .ok(preset, codeToModel(modelCode))
+        let (srcModel, unknownModel) = codeToModel(modelCode)
+        let meta = ShareCodeMetadata(
+            sourceModel: srcModel,
+            sourceOsMajor: Int(osMajor),
+            unknownSourceModel: unknownModel
+        )
+        return .ok(preset, meta)
     }
 
-    static func encode(_ preset: PresetGroup, sourceModel: MonitorModel) -> String {
+    static func encode(_ preset: PresetGroup, sourceModel: MonitorModel, sourceOsMajor: Int = 0) -> String {
         let clean = PresetSchema.sanitizeForExport(preset)
         var bin: [UInt8] = []
         bin.reserveCapacity(128)
 
-        let modelCode = modelToCode(sourceModel)
+        // Byte 0: [version:4=1][hasExt:1=0][reserved:1=0][sysHdr:2]
         let sysHdr = UInt8(PresetSchema.systemHdrInt(fromString: clean.systemHdr) & 0x03)
-        let header = UInt8((1 << 4) | ((modelCode & 0x03) << 2) | sysHdr)
+        let header = UInt8((1 << 4) | sysHdr)
         bin.append(header)
 
+        // Byte 1: modelCode (0..255), Byte 2: osMajor (0..255)
+        bin.append(modelToCode(sourceModel))
+        bin.append(UInt8(min(max(sourceOsMajor, 0), 255)))
+
+        // Byte 3: optionsMask
         var optMask: UInt8 = 0
         if clean.options.picture { optMask |= 0x01 }
         if clean.options.displaySync { optMask |= 0x02 }
@@ -859,10 +894,10 @@ enum PresetShareCodec {
         return true
     }
 
-    static func decodeAll(_ text: String) -> (results: [(PresetGroup, MonitorModel)], error: String) {
+    static func decodeAll(_ text: String) -> (results: [(PresetGroup, ShareCodeMetadata)], error: String) {
         let bytes = Array(text.utf8)
         let pLen = prefixLower.count
-        var results: [(PresetGroup, MonitorModel)] = []
+        var results: [(PresetGroup, ShareCodeMetadata)] = []
         var foundPrefix = false
         var sawFutureVersion = false
 
@@ -880,10 +915,10 @@ enum PresetShareCodec {
             let payloadStart = pos + pLen
             searchPos = payloadStart
 
-            func tryCandidate(_ cand: [UInt8]) -> (PresetGroup, MonitorModel)? {
+            func tryCandidate(_ cand: [UInt8]) -> (PresetGroup, ShareCodeMetadata)? {
                 guard !cand.isEmpty, let decoded = base64UrlDecode(cand) else { return nil }
                 switch decodeBinary(decoded) {
-                case .ok(let p, let m): return (p, m)
+                case .ok(let p, let meta): return (p, meta)
                 case .futureVersion:
                     sawFutureVersion = true
                     return nil
@@ -938,7 +973,7 @@ enum PresetShareCodec {
         return (results, "")
     }
 
-    static func decode(_ text: String) -> (result: (PresetGroup, MonitorModel)?, error: String) {
+    static func decode(_ text: String) -> (result: (PresetGroup, ShareCodeMetadata)?, error: String) {
         let all = decodeAll(text)
         return (all.results.first, all.error)
     }
@@ -975,6 +1010,7 @@ final class PresetStore {
         var format: String = "gpro-presets"
         var version: Int = 2
         var sourceModel: String
+        var sourceOs: String? = nil
         var presets: [PresetGroup]
     }
 
@@ -1197,14 +1233,15 @@ final class PresetStore {
         if activePresetId == id { activePresetId = "" }
     }
 
-    func exportPresetsToJson(ids: [String] = [], sourceModel: MonitorModel) -> String {
+    func exportPresetsToJson(ids: [String] = [], sourceModel: MonitorModel, sourceOsMajor: Int = 0) -> String {
         let selected: [PresetGroup]
         if ids.isEmpty {
             selected = presets.map { PresetSchema.sanitizeForExport($0) }
         } else {
             selected = ids.compactMap { find(id: $0) }.map { PresetSchema.sanitizeForExport($0) }
         }
-        let doc = ExportDocument(sourceModel: sourceModel.rawValue, presets: selected)
+        let sourceOs = sourceOsMajor > 0 ? "OS\(min(sourceOsMajor, 255))" : nil
+        let doc = ExportDocument(sourceModel: sourceModel.rawValue, sourceOs: sourceOs, presets: selected)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         guard let data = try? encoder.encode(doc),
@@ -1212,12 +1249,12 @@ final class PresetStore {
         return str
     }
 
-    func exportShareCode(id: String, sourceModel: MonitorModel) -> String? {
+    func exportShareCode(id: String, sourceModel: MonitorModel, sourceOsMajor: Int = 0) -> String? {
         guard let preset = find(id: id) else { return nil }
-        return PresetShareCodec.encode(preset, sourceModel: sourceModel)
+        return PresetShareCodec.encode(preset, sourceModel: sourceModel, sourceOsMajor: sourceOsMajor)
     }
 
-    func importFromJson(_ jsonText: String, targetModel: MonitorModel) -> PresetImportResult {
+    func importFromJson(_ jsonText: String, targetModel: MonitorModel, targetOsMajor: Int = 0) -> PresetImportResult {
         var result = PresetImportResult()
         guard let data = jsonText.data(using: .utf8),
               let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
@@ -1225,8 +1262,16 @@ final class PresetStore {
             return result
         }
 
-        if let sm = obj["sourceModel"] as? String {
+        if let sm = obj["sourceModel"] as? String, !sm.isEmpty {
             result.sourceModel = MonitorModel(rawValue: sm) ?? .auto
+            if result.sourceModel == .auto && sm != "auto" {
+                result.unknownSourceModel = true
+            }
+        }
+        if let soStr = obj["sourceOs"] as? String {
+            result.sourceOsMajor = MonitorMappings.parseOsMajorVersion(soStr)
+        } else if let soInt = obj["sourceOs"] as? Int {
+            result.sourceOsMajor = min(max(soInt, 0), 255)
         }
 
         let decoder = JSONDecoder()
@@ -1256,7 +1301,9 @@ final class PresetStore {
             return result
         }
 
-        result.modelMismatch = (result.sourceModel != .auto && targetModel != .auto && result.sourceModel != targetModel)
+        result.modelMismatch = (result.unknownSourceModel && targetModel != .auto) ||
+                               (result.sourceModel != .auto && targetModel != .auto && result.sourceModel != targetModel)
+        result.osMismatch = (result.sourceOsMajor > 0 && targetOsMajor > 0 && result.sourceOsMajor != targetOsMajor)
 
         var lastError = ""
         for raw in rawPresets {
@@ -1281,7 +1328,7 @@ final class PresetStore {
         return result
     }
 
-    func importFromShareCode(_ text: String, targetModel: MonitorModel) -> PresetImportResult {
+    func importFromShareCode(_ text: String, targetModel: MonitorModel, targetOsMajor: Int = 0) -> PresetImportResult {
         var result = PresetImportResult()
         let decoded = PresetShareCodec.decodeAll(text)
         guard !decoded.results.isEmpty else {
@@ -1291,16 +1338,34 @@ final class PresetStore {
 
         var firstNonAutoModel: MonitorModel = .auto
         var firstMismatchModel: MonitorModel = .auto
+        var anyUnknownModel = false
+        var firstNonZeroOs = 0
+        var firstMismatchOs = 0
         var lastError = ""
 
-        for (rawPreset, srcModel) in decoded.results {
-            if srcModel != .auto && firstNonAutoModel == .auto {
-                firstNonAutoModel = srcModel
+        for (rawPreset, meta) in decoded.results {
+            if meta.unknownSourceModel {
+                anyUnknownModel = true
+                if targetModel != .auto {
+                    result.modelMismatch = true
+                }
             }
-            if srcModel != .auto && targetModel != .auto && srcModel != targetModel {
+            if meta.sourceModel != .auto && firstNonAutoModel == .auto {
+                firstNonAutoModel = meta.sourceModel
+            }
+            if meta.sourceModel != .auto && targetModel != .auto && meta.sourceModel != targetModel {
                 result.modelMismatch = true
                 if firstMismatchModel == .auto {
-                    firstMismatchModel = srcModel
+                    firstMismatchModel = meta.sourceModel
+                }
+            }
+            if meta.sourceOsMajor > 0 && firstNonZeroOs == 0 {
+                firstNonZeroOs = meta.sourceOsMajor
+            }
+            if meta.sourceOsMajor > 0 && targetOsMajor > 0 && meta.sourceOsMajor != targetOsMajor {
+                result.osMismatch = true
+                if firstMismatchOs == 0 {
+                    firstMismatchOs = meta.sourceOsMajor
                 }
             }
 
@@ -1318,7 +1383,9 @@ final class PresetStore {
             presets.append(clean)
         }
 
+        result.unknownSourceModel = anyUnknownModel && (firstMismatchModel == .auto)
         result.sourceModel = (firstMismatchModel != .auto) ? firstMismatchModel : firstNonAutoModel
+        result.sourceOsMajor = (firstMismatchOs > 0) ? firstMismatchOs : firstNonZeroOs
         guard !result.importedIds.isEmpty else {
             result.error = lastError.isEmpty ? "未找到有效的分享码预设" : lastError
             return result

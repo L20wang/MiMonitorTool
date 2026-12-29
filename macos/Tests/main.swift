@@ -36,6 +36,11 @@ check(MonitorMappings.hdrToneUiToMtk(0) == 5, "HDR tone HGIG -> 5")
 check(MonitorMappings.hdrToneUiToMtk(1) == 0, "HDR tone 层次 -> 0")
 check(MonitorMappings.hdrToneUiToMtk(2) == 2, "HDR tone 动态 -> 2")
 check(MonitorMappings.hdrToneUiToMtk(3) == 1, "HDR tone 明亮 -> 1")
+check(MonitorMappings.parseOsMajorVersion("OS4.0.12.0") == 4, "parseOsMajorVersion OS4")
+check(MonitorMappings.parseOsMajorVersion("os3.0.1") == 3, "parseOsMajorVersion os3")
+check(MonitorMappings.parseOsMajorVersion("OS12.1.0") == 12, "parseOsMajorVersion OS12")
+check(MonitorMappings.parseOsMajorVersion("14") == 0, "parseOsMajorVersion non-OS")
+check(MonitorMappings.parseOsMajorVersion("") == 0, "parseOsMajorVersion empty")
 
 // 2. Endpoint normalization
 check(Config.normalizeLan("192.168.1.100") == "192.168.1.100:27892", "normalizeLan default port")
@@ -53,19 +58,20 @@ check(CompanionProtocol.Command.atmos(6, 0).encodeLine() == nil, "invalid atmos 
 check(CompanionProtocol.Command.atmos(1, 12).encodeLine() == nil, "invalid atmos color rejected")
 
 var buf = CompanionProtocol.LineBuffer()
-let sample = "{\"ok\":true,\"cmd\":\"FULLSTATE\",\"source\":29,\"backlight\":78,\"volume\":34,\"soundOutput\":8,\"productModel\":\"MiTV-MFFU1\",\"fpsCounterLegacy\":1,\"backLightMode\":5,\"backLightColor\":11,\"blackStretch\":3}\n"
+let sample = "{\"ok\":true,\"cmd\":\"FULLSTATE\",\"source\":29,\"backlight\":78,\"volume\":34,\"soundOutput\":8,\"productModel\":\"MiTV-MFFU1\",\"osMajor\":4,\"fpsCounterLegacy\":1,\"backLightMode\":5,\"backLightColor\":11,\"blackStretch\":3}\n"
 let lines = buf.append(Data(sample.utf8))
 check(lines.count == 1, "line buffer splits newline")
 if let resp = CompanionProtocol.Response.decode(lines[0]) {
     check(resp.ok && resp.cmd == .fullState, "decoded ok & cmd")
     check(resp.source == 29 && resp.backlight == 78 && resp.soundOutput == 8, "decoded fields")
     check(resp.productModel == "MiTV-MFFU1", "decoded productModel")
+    check(resp.osMajor == 4, "decoded osMajor")
     check(resp.fpsCounterLegacy == 1 && resp.backLightMode == 5 && resp.backLightColor == 11, "decoded 25-model fields")
     check(resp.blackStretch == 3, "decoded blackStretch")
     var state = MonitorState()
     resp.apply(to: &state)
     check(state.fullStateLoaded && state.backlight == 78 && state.soundOutput == 8, "apply to state")
-    check(state.fpsCounterLegacy == 1 && state.backLightMode == 5 && state.backLightColor == 11 && state.blackStretch == 3, "apply model fields")
+    check(state.osMajor == 4 && state.fpsCounterLegacy == 1 && state.backLightMode == 5 && state.backLightColor == 11 && state.blackStretch == 3, "apply model fields")
 } else {
     check(false, "failed to decode FULLSTATE")
 }
@@ -212,15 +218,16 @@ do {
             "volume": 55,
         ]
     )
-    let expectedGolden = "GPROU:HQkM5aSc6Ze05oqk55y8CAEOAxYJAwr8BwvoBwy2Bw0BEwMEARIDKA0CDgADKwAsBC0CLGs"
-    let encoded = PresetShareCodec.encode(golden, sourceModel: .redmiGPro32U_2026)
+    let expectedGolden = "GPROU:EQMECQzlpJzpl7TmiqTnnLwIAQ4DFgkDCvwHC-gHDLYHDQETAwQBEgMoDQIOAAMrACwELQKakg"
+    let encoded = PresetShareCodec.encode(golden, sourceModel: .redmiGPro32U_2026, sourceOsMajor: 4)
     check(encoded == expectedGolden, "golden GPROU share code matches C++ vector")
     check(encoded.count <= 120, "golden share code is compact")
 
     let prose = PresetShareCodec.decode("我的32U调色作业：\(encoded) 亲测很护眼！")
     check(prose.result != nil, "prose share code decoded")
-    if let (dp, dm) = prose.result {
-        check(dm == .redmiGPro32U_2026 && dp.name == "夜间护眼" && dp.systemHdrAction == .forceSdr, "golden decoded fields")
+    if let (dp, meta) = prose.result {
+        check(meta.sourceModel == .redmiGPro32U_2026 && meta.sourceOsMajor == 4 && !meta.unknownSourceModel, "golden metadata")
+        check(dp.name == "夜间护眼" && dp.systemHdrAction == .forceSdr, "golden decoded fields")
         check(dp.sdr["red_gain"] == 1020 && dp.sdr["hdr_tone_mapping"] == nil && dp.shared["volume"] == nil, "export sanitization enforced")
     }
 
@@ -230,26 +237,46 @@ do {
 
     var mutatedCrc = Array(encoded)
     let crcIdx = mutatedCrc.count - 2
-    mutatedCrc[crcIdx] = mutatedCrc[crcIdx] == "G" ? "H" : "G"
+    mutatedCrc[crcIdx] = mutatedCrc[crcIdx] == "k" ? "l" : "k"
     check(PresetShareCodec.decode(String(mutatedCrc)).result == nil, "mutated CRC share code rejected")
     var mutatedPayload = Array(encoded)
-    mutatedPayload[12] = mutatedPayload[12] == "A" ? "B" : "A"
+    mutatedPayload[12] = mutatedPayload[12] == "z" ? "y" : "z"
     check(PresetShareCodec.decode(String(mutatedPayload)).result == nil, "mutated payload share code rejected")
     check(PresetShareCodec.decode(String(encoded.dropLast())).result == nil, "truncated share code rejected")
     check(PresetShareCodec.decode("普通文本").error == "未找到 GPROU: 分享码", "missing prefix error")
 
-    let futureKey = PresetShareCodec.decode("GPROU:HQkM5aSc6Ze05oqk55y8AgEOAxYAAisAyCpBYg")
+    let futureKey = PresetShareCodec.decode("GPROU:EAMECQzlpJzpl7TmiqTnnLwDAQ4DFsgqAAErAMyH")
+    check(futureKey.result?.1.sourceModel == .redmiGPro32U_2026 && futureKey.result?.1.sourceOsMajor == 4, "future key metadata")
     check(futureKey.result?.0.sdr["backlight"] == 22 && futureKey.result?.0.shared.count == 1, "unknown keyId skipped cleanly")
-    check(PresetShareCodec.decode("GPROU:LAEAAAAAmqo").error == "分享码版本较新，请升级 GProControl 后导入", "future version detected")
 
-    // 7d. Export/Import append-merge & capability filtering
+    let futureTlv = PresetShareCodec.decode("GPROU:GQMECQzlpJzpl7TmiqTnnLwCAQ4DFgABKwABBG5vdGUCAgECIXs")
+    check(futureTlv.result != nil, "future TLV extension decoded")
+    if let (tp, tmeta) = futureTlv.result {
+        check(tmeta.sourceModel == .redmiGPro32U_2026 && tmeta.sourceOsMajor == 4 && !tmeta.unknownSourceModel, "future TLV metadata")
+        check(tp.systemHdrAction == .forceSdr && tp.sdr["backlight"] == 22 && tp.shared["light_mode"] == 0, "future TLV fields preserved")
+    }
+
+    let unknownModelCode = "GPROU:EGMFCQzmnKrmnaXmnLrlnosCAQ4DFgABKwAgXw"
+    let unkDecoded = PresetShareCodec.decode(unknownModelCode)
+    check(unkDecoded.result?.1.sourceModel == .auto && unkDecoded.result?.1.unknownSourceModel == true && unkDecoded.result?.1.sourceOsMajor == 5, "unknown future model metadata")
+    check(unkDecoded.result?.0.sdr["backlight"] == 22 && unkDecoded.result?.0.shared["light_mode"] == 0, "unknown future model params preserved")
+
+    let futureModelStore = PresetStore()
+    let unkImp = futureModelStore.importFromShareCode(unknownModelCode, targetModel: .redmiGPro32U_2026, targetOsMajor: 4)
+    check(unkImp.ok && unkImp.unknownSourceModel && unkImp.sourceModel == .auto && unkImp.sourceOsMajor == 5 && unkImp.modelMismatch && unkImp.osMismatch, "unknown future model import warnings")
+    check(futureModelStore.find(id: unkImp.importedIds[0])?.sdr["backlight"] == 22, "unknown future model imported")
+
+    check(PresetShareCodec.decode("GPROU:IAMEAQAAAAA-JA").error == "分享码版本较新，请升级 GProControl 后导入", "future version detected")
+
+    // 7d. Export/Import append-merge, OS/model mismatch & capability filtering
     let target25 = PresetStore()
     let origCount = target25.presets.count
     let src32uJson = """
-    {"format":"gpro-presets","version":2,"sourceModel":"32u_2026","presets":[{"name":"日常办公","systemHdr":"unchanged","options":{"picture":true,"displaySync":true,"gameTools":true,"screenLight":true,"audio":true,"inputSource":true},"sdr":{"picture_mode":14,"backlight":200,"color_temp":99,"black_stretch":3,"dynamic_definition":1},"hdr":{},"shared":{"light_mode":1,"source":30,"sound_output":8,"game_timer":60}}]}
+    {"format":"gpro-presets","version":2,"sourceModel":"32u_2026","sourceOs":"OS4","presets":[{"name":"日常办公","systemHdr":"unchanged","options":{"picture":true,"displaySync":true,"gameTools":true,"screenLight":true,"audio":true,"inputSource":true},"sdr":{"picture_mode":14,"backlight":200,"color_temp":99,"black_stretch":3,"dynamic_definition":1},"hdr":{},"shared":{"light_mode":1,"source":30,"sound_output":8,"game_timer":60}}]}
     """
-    let imp = target25.importFromJson(src32uJson, targetModel: .redmiGPro27U_2025)
-    check(imp.ok && imp.modelMismatch && imp.sourceModel == .redmiGPro32U_2026, "import metadata")
+    let imp = target25.importFromJson(src32uJson, targetModel: .redmiGPro27U_2025, targetOsMajor: 3)
+    check(imp.ok && imp.modelMismatch && !imp.unknownSourceModel && imp.sourceModel == .redmiGPro32U_2026, "import metadata")
+    check(imp.sourceOsMajor == 4 && imp.osMismatch, "import sourceOs mismatch")
     check(imp.droppedUnsupportedKeys >= 5, "unsupported 32U keys dropped on 27U 2025")
     check(target25.presets.count == origCount + 1, "append-merge keeps originals")
     check(imp.importedNames.first == "日常办公 (2)", "duplicate name disambiguated")
@@ -259,9 +286,16 @@ do {
     } else {
         check(false, "imported preset missing")
     }
+    let unkModelJson = """
+    {"format":"gpro-presets","version":2,"sourceModel":"40u_2027","sourceOs":5,"presets":[{"name":"未来预设","systemHdr":"unchanged","options":{"picture":true},"sdr":{"picture_mode":14,"backlight":50},"hdr":{},"shared":{}}]}
+    """
+    let unkJsonImp = target25.importFromJson(unkModelJson, targetModel: .redmiGPro27U_2025, targetOsMajor: 3)
+    check(unkJsonImp.ok && unkJsonImp.unknownSourceModel && unkJsonImp.modelMismatch && unkJsonImp.sourceOsMajor == 5 && unkJsonImp.osMismatch, "unknown JSON model & int sourceOs")
     check(!target25.importFromJson("{\"presets\":[123,\"bad\"]}", targetModel: .auto).ok, "malformed presets array rejected without crash")
-    let expJson = target25.exportPresetsToJson(sourceModel: .redmiGPro32U_2026)
-    check(expJson.contains("gpro-presets") && !expJson.contains("hotkey") && !expJson.contains("showInQuickPanel"), "export omits hotkey and showInQuickPanel")
+    let expJson = target25.exportPresetsToJson(sourceModel: .redmiGPro32U_2026, sourceOsMajor: 4)
+    check(expJson.contains("gpro-presets") && expJson.contains("\"sourceOs\" : \"OS4\"") && !expJson.contains("hotkey") && !expJson.contains("showInQuickPanel"), "export includes sourceOs and omits hotkey/showInQuickPanel")
+    let expJsonNoOs = target25.exportPresetsToJson(sourceModel: .redmiGPro32U_2026)
+    check(!expJsonNoOs.contains("sourceOs"), "export omits sourceOs when 0")
 
     // 7e. Batch multi-code GPROU share-code decoding & import
     let secondShare = PresetGroup(
@@ -273,12 +307,12 @@ do {
         hdr: [:],
         shared: ["game_timer": 60]
     )
-    let encoded2 = PresetShareCodec.encode(secondShare, sourceModel: .redmiGPro32U_2026)
+    let encoded2 = PresetShareCodec.encode(secondShare, sourceModel: .redmiGPro32U_2026, sourceOsMajor: 4)
 
     // Two distinct presets in one prose block
     let batchStore1 = PresetStore()
-    let b1 = batchStore1.importFromShareCode("办公：\(encoded2)\n观影：\(encoded)", targetModel: .redmiGPro32U_2026)
-    check(b1.ok && b1.importedIds.count == 2, "batch imported 2 presets from prose")
+    let b1 = batchStore1.importFromShareCode("办公：\(encoded2)\n观影：\(encoded)", targetModel: .redmiGPro32U_2026, targetOsMajor: 4)
+    check(b1.ok && b1.importedIds.count == 2 && !b1.osMismatch && b1.sourceOsMajor == 4, "batch imported 2 presets from prose")
     check(b1.importedNames == ["日常办公 (2)", "夜间护眼 (2)"], "batch deduplicated names")
     check(batchStore1.find(id: b1.importedIds[0])?.sdr["backlight"] == 45, "first batch preset backlight")
     check(batchStore1.find(id: b1.importedIds[1])?.sdr["red_gain"] == 1020, "second batch preset red_gain")
@@ -297,10 +331,10 @@ do {
     let b2 = batchStore2.importFromShareCode(corruptPrefix, targetModel: .redmiGPro32U_2026)
     check(b2.ok && b2.importedIds.count == 1 && b2.importedNames.first == "日常办公 (2)", "truncated first code does not block valid second code")
 
-    // Cross-model mismatch + dropped keys + duplicate names
+    // Cross-model & OS mismatch + dropped keys + duplicate names
     let batch25 = PresetStore()
-    let b3 = batch25.importFromShareCode("\(encoded2) \(encoded)", targetModel: .redmiGPro27U_2025)
-    check(b3.ok && b3.importedIds.count == 2 && b3.modelMismatch && b3.sourceModel == .redmiGPro32U_2026, "batch cross-model metadata")
+    let b3 = batch25.importFromShareCode("\(encoded2) \(encoded)", targetModel: .redmiGPro27U_2025, targetOsMajor: 3)
+    check(b3.ok && b3.importedIds.count == 2 && b3.modelMismatch && b3.sourceModel == .redmiGPro32U_2026 && b3.osMismatch && b3.sourceOsMajor == 4, "batch cross-model & OS metadata")
     check(b3.droppedUnsupportedKeys >= 5, "batch dropped unsupported 32U keys on 27U 2025")
     check(b3.importedNames == ["日常办公 (2)", "夜间护眼 (2)"], "batch cross-model deduplicated names")
 } catch {

@@ -603,15 +603,15 @@ final class AppState: ObservableObject {
     }
 
     func exportPresetsJson() -> String {
-        presetStore.exportPresetsToJson(sourceModel: effectiveModel)
+        presetStore.exportPresetsToJson(sourceModel: effectiveModel, sourceOsMajor: monitor.osMajor)
     }
 
     func exportShareCode(id: String) -> String? {
-        presetStore.exportShareCode(id: id, sourceModel: effectiveModel)
+        presetStore.exportShareCode(id: id, sourceModel: effectiveModel, sourceOsMajor: monitor.osMajor)
     }
 
     func importPresetsFromJson(_ json: String) -> PresetImportResult {
-        let result = presetStore.importFromJson(json, targetModel: effectiveModel)
+        let result = presetStore.importFromJson(json, targetModel: effectiveModel, targetOsMajor: monitor.osMajor)
         if result.ok {
             presets = presetStore.presets
             activePresetId = presetStore.activePresetId
@@ -621,7 +621,7 @@ final class AppState: ObservableObject {
     }
 
     func importPresetFromShareCode(_ text: String) -> PresetImportResult {
-        let result = presetStore.importFromShareCode(text, targetModel: effectiveModel)
+        let result = presetStore.importFromShareCode(text, targetModel: effectiveModel, targetOsMajor: monitor.osMajor)
         if result.ok {
             presets = presetStore.presets
             activePresetId = presetStore.activePresetId

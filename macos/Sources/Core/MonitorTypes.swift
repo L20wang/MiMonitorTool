@@ -167,6 +167,16 @@ enum MonitorMappings {
         if mode320 { return freesync ? 5 : 6 }
         return freesync ? 3 : 1
     }
+
+    static func parseOsMajorVersion(_ raw: String) -> Int {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= 3 else { return 0 }
+        let lower = trimmed.lowercased()
+        guard lower.hasPrefix("os") else { return 0 }
+        let digits = lower.dropFirst(2).prefix(while: { $0 >= "0" && $0 <= "9" })
+        guard !digits.isEmpty, let value = Int(digits) else { return 0 }
+        return min(value, 255)
+    }
 }
 
 struct MonitorState: Equatable {
@@ -226,6 +236,7 @@ struct MonitorState: Equatable {
 
     // Audio & System
     var soundOutput: Int = 0
+    var osMajor: Int = 0
     var fullStateLoaded: Bool = false
 
     var effectiveHdr: Bool {

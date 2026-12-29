@@ -178,7 +178,8 @@ enum Device {
             "echo PM=$(settings get global picture_mode);" +
             "echo LD=$(settings get global picture_local_dimming);" +
             "echo VOL=$(cmd media_session volume --stream 3 --get 2>/dev/null | grep -oE 'volume is [0-9]+' | awk '{print $3}');" +
-            "echo MN=$(getprop ro.product.marketname)"
+            "echo MN=$(getprop ro.product.marketname);" +
+            "echo OS=$(getprop ro.build.version.incremental)"
         ) else { return nil }
 
         var s = base
@@ -193,6 +194,10 @@ enum Device {
             else if str.hasPrefix("LD="), let v = Int(str.dropFirst(3)), (0...3).contains(v) { s.localDimming = v }
             else if str.hasPrefix("VOL="), let v = Int(str.dropFirst(4)), (0...100).contains(v) { s.volume = v }
             else if str.hasPrefix("MN=") { marketName = String(str.dropFirst(3)) }
+            else if str.hasPrefix("OS=") {
+                let major = MonitorMappings.parseOsMajorVersion(String(str.dropFirst(3)))
+                if major > 0 { s.osMajor = major }
+            }
         }
         return (s, marketName)
     }
