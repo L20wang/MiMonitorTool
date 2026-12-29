@@ -456,7 +456,7 @@ bool Device::SetParamAdb(std::string const& key, int value, GPro::MonitorState c
         Adb::Shell(
             L"v=$(getprop ro.build.version.incremental); "
             L"case \"$v\" in OS[4-9]*|OS[1-9][0-9]*) "
-            L"am startservice -n com.xiaomi.mitv.tvplayer/com.xiaomi.mitv.tvplayer.service.TVPlayerService "
+            L"am startservice --user 0 -n com.xiaomi.mitv.tvplayer/com.xiaomi.mitv.tvplayer.service.TVPlayerService "
             L"-a com.xiaomi.intent.action.frameview ;; esac");
         return true;
     }

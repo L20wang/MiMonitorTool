@@ -115,7 +115,7 @@ enum Device {
                 "am broadcast -a mitv.picture.change.picmode --user all; " +
                 "v=$(getprop ro.build.version.incremental); " +
                 "case \"$v\" in OS[4-9]*|OS[1-9][0-9]*) " +
-                "am startservice -n com.xiaomi.mitv.tvplayer/com.xiaomi.mitv.tvplayer.service.TVPlayerService " +
+                "am startservice --user 0 -n com.xiaomi.mitv.tvplayer/com.xiaomi.mitv.tvplayer.service.TVPlayerService " +
                 "-a com.xiaomi.intent.action.frameview ;; esac"
             ) != nil
         case "black_stretch":

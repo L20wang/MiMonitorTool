@@ -876,6 +876,14 @@ final class MonitorController {
 
     private static boolean isOs4OrNewer() {
         String inc = Build.VERSION.INCREMENTAL;
+        if (inc == null || !inc.startsWith("OS")) {
+            try {
+                Class<?> sp = Class.forName("android.os.SystemProperties");
+                Object val = sp.getMethod("get", String.class, String.class)
+                        .invoke(null, "ro.build.version.incremental", "");
+                if (val instanceof String) inc = (String) val;
+            } catch (Throwable ignored) {}
+        }
         if (inc == null || !inc.startsWith("OS")) return false;
         int i = 2;
         int major = 0;
@@ -888,7 +896,7 @@ final class MonitorController {
 
     private void triggerOs4FrameView() {
         if (TvServiceBridge.runArgs(
-                "am", "startservice",
+                "am", "startservice", "--user", "0",
                 "-n", "com.xiaomi.mitv.tvplayer/com.xiaomi.mitv.tvplayer.service.TVPlayerService",
                 "-a", "com.xiaomi.intent.action.frameview")) {
             return;
