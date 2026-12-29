@@ -124,4 +124,187 @@ if let parsedRel = UpdateChecker.parseReleaseJSON(sampleReleaseJSON) {
     check(false, "failed to parse GitHub release JSON")
 }
 
+// 7. v2 Preset Schema, Seamless Upgrade, Options, Export/Import & Golden GPROU Vector
+do {
+    let fm = FileManager.default
+    let tmpDir = fm.temporaryDirectory.appendingPathComponent("gpro_macos_v2_test_\(UUID().uuidString)")
+    try fm.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: tmpDir) }
+
+    // 7a. v1-macOS file seamless upgrade + backup + v2 reload
+    let v1MacJson = """
+    {
+      "version": 1,
+      "activePresetId": "night",
+      "presets": [{
+        "id": "night",
+        "name": "Mac夜间",
+        "systemHdr": "hdr",
+        "sdr": { "picture_mode": 14, "backlight": 22 },
+        "hdr": { "picture_mode": 18, "backlight": 35 },
+        "shared": { "crosshair": 0, "light_mode": 0, "light_brightness": 4, "volume": 60 }
+      }]
+    }
+    """
+    let fileURL = tmpDir.appendingPathComponent("presets.json")
+    let bakURL = tmpDir.appendingPathComponent("presets.v1.bak.json")
+    try Data(v1MacJson.utf8).write(to: fileURL)
+
+    let migratedMac = PresetStore()
+    migratedMac.load(from: fileURL)
+    check(migratedMac.loadedVersion == 2, "migrated macOS version == 2")
+    check(migratedMac.activePresetId == "night", "activePresetId preserved")
+    if let p = migratedMac.find(id: "night") {
+        check(p.systemHdrAction == .forceHdr, "systemHdr string preserved")
+        check(p.options.picture && p.options.gameTools && p.options.screenLight && p.options.audio, "legacy options inferred")
+        check(!p.options.displaySync && !p.options.inputSource, "unpresent legacy options stay false")
+    } else {
+        check(false, "migrated Mac preset missing")
+    }
+    check(fm.fileExists(atPath: bakURL.path), "v1 backup file created")
+    check((try? String(contentsOf: bakURL, encoding: .utf8)) == v1MacJson, "v1 backup matches raw bytes")
+    if let upgradedText = try? String(contentsOf: fileURL, encoding: .utf8) {
+        check(upgradedText.contains("\"version\" : 2") || upgradedText.contains("\"version\":2"), "upgraded file has version 2")
+    } else {
+        check(false, "failed reading upgraded presets.json")
+    }
+
+    // 7b. v1-Windows JSON cross-platform load
+    let v1WinJson = """
+    {"version":1,"activePresetId":"cinema","baseline":{"id":"__baseline__","name":"无预设","systemHdr":0,"sdrPopulated":true,"sdrPicture":{"picture_mode":14,"backlight":50},"hdrPopulated":false,"hdrPicture":{},"shared":{}},"presets":[{"id":"cinema","name":"影院","icon":"E714","showInQuickPanel":true,"systemHdr":2,"options":{"picture":true,"displaySync":false,"gameTools":false,"screenLight":true,"audio":false,"inputSource":false},"hotkey":{"modifiers":3,"vk":51},"sdrPopulated":true,"sdrPicture":{"picture_mode":9,"backlight":60},"hdrPopulated":true,"hdrPicture":{"picture_mode":17,"backlight":100,"local_dimming":3},"shared":{"light_mode":1,"volume":80}}]}
+    """
+    let winURL = tmpDir.appendingPathComponent("win_presets.json")
+    try Data(v1WinJson.utf8).write(to: winURL)
+    let winLoaded = PresetStore()
+    winLoaded.load(from: winURL)
+    check(winLoaded.baseline != nil, "Windows baseline preserved")
+    if let c = winLoaded.find(id: "cinema") {
+        check(c.systemHdrAction == .forceHdr, "Windows int systemHdr 2 -> forceHdr")
+        check(c.hotkey == HotkeyBinding(modifiers: 3, vk: 51), "Windows hotkey preserved")
+        let payload = c.composePayload(isHdr: true)
+        check(payload["local_dimming"] == 3 && payload["light_mode"] == 1, "enabled groups included")
+        check(payload["volume"] == nil, "disabled audio group excluded from payload")
+        let picOnly = c.composePictureSlotPayload(isHdr: true)
+        check(picOnly["local_dimming"] == 3 && picOnly["light_mode"] == nil, "picture slot payload excludes shared")
+    } else {
+        check(false, "Windows cinema preset missing")
+    }
+
+    // 7c. Golden GPROU share code vector (identical to C++ CoreTests.cpp)
+    let golden = PresetGroup(
+        id: "secret_id",
+        name: "夜间护眼",
+        systemHdr: "sdr",
+        options: PresetOptions(picture: true, displaySync: false, gameTools: false, screenLight: true, audio: false, inputSource: false),
+        hotkey: HotkeyBinding(modifiers: 3, vk: 52),
+        sdr: [
+            "picture_mode": 14, "backlight": 22, "color_temp": 3,
+            "red_gain": 1020, "green_gain": 1000, "blue_gain": 950,
+            "local_dimming": 1, "gamut": 3,
+            "hdr_tone_mapping": 1,
+        ],
+        hdr: [
+            "picture_mode": 18, "backlight": 40,
+            "local_dimming": 2, "hdr_tone_mapping": 0,
+        ],
+        shared: [
+            "light_mode": 0, "light_brightness": 4, "light_temp": 2,
+            "volume": 55,
+        ]
+    )
+    let expectedGolden = "GPROU:HQkM5aSc6Ze05oqk55y8CAEOAxYJAwr8BwvoBwy2Bw0BEwMEARIDKA0CDgADKwAsBC0CLGs"
+    let encoded = PresetShareCodec.encode(golden, sourceModel: .redmiGPro32U_2026)
+    check(encoded == expectedGolden, "golden GPROU share code matches C++ vector")
+    check(encoded.count <= 120, "golden share code is compact")
+
+    let prose = PresetShareCodec.decode("我的32U调色作业：\(encoded) 亲测很护眼！")
+    check(prose.result != nil, "prose share code decoded")
+    if let (dp, dm) = prose.result {
+        check(dm == .redmiGPro32U_2026 && dp.name == "夜间护眼" && dp.systemHdrAction == .forceSdr, "golden decoded fields")
+        check(dp.sdr["red_gain"] == 1020 && dp.sdr["hdr_tone_mapping"] == nil && dp.shared["volume"] == nil, "export sanitization enforced")
+    }
+
+    let cut = encoded.index(encoded.startIndex, offsetBy: 28)
+    let wrapped = String(encoded[..<cut]) + "\r\n  " + String(encoded[cut...])
+    check(PresetShareCodec.decode("看这里：\n\(wrapped)\n结束").result?.0.name == "夜间护眼", "wrapped share code decoded")
+
+    var mutatedCrc = Array(encoded)
+    let crcIdx = mutatedCrc.count - 2
+    mutatedCrc[crcIdx] = mutatedCrc[crcIdx] == "G" ? "H" : "G"
+    check(PresetShareCodec.decode(String(mutatedCrc)).result == nil, "mutated CRC share code rejected")
+    var mutatedPayload = Array(encoded)
+    mutatedPayload[12] = mutatedPayload[12] == "A" ? "B" : "A"
+    check(PresetShareCodec.decode(String(mutatedPayload)).result == nil, "mutated payload share code rejected")
+    check(PresetShareCodec.decode(String(encoded.dropLast())).result == nil, "truncated share code rejected")
+    check(PresetShareCodec.decode("普通文本").error == "未找到 GPROU: 分享码", "missing prefix error")
+
+    let futureKey = PresetShareCodec.decode("GPROU:HQkM5aSc6Ze05oqk55y8AgEOAxYAAisAyCpBYg")
+    check(futureKey.result?.0.sdr["backlight"] == 22 && futureKey.result?.0.shared.count == 1, "unknown keyId skipped cleanly")
+    check(PresetShareCodec.decode("GPROU:LAEAAAAAmqo").error == "分享码版本较新，请升级 GProControl 后导入", "future version detected")
+
+    // 7d. Export/Import append-merge & capability filtering
+    let target25 = PresetStore()
+    let origCount = target25.presets.count
+    let src32uJson = """
+    {"format":"gpro-presets","version":2,"sourceModel":"32u_2026","presets":[{"name":"日常办公","systemHdr":"unchanged","options":{"picture":true,"displaySync":true,"gameTools":true,"screenLight":true,"audio":true,"inputSource":true},"sdr":{"picture_mode":14,"backlight":200,"color_temp":99,"black_stretch":3,"dynamic_definition":1},"hdr":{},"shared":{"light_mode":1,"source":30,"sound_output":8,"game_timer":60}}]}
+    """
+    let imp = target25.importFromJson(src32uJson, targetModel: .redmiGPro27U_2025)
+    check(imp.ok && imp.modelMismatch && imp.sourceModel == .redmiGPro32U_2026, "import metadata")
+    check(imp.droppedUnsupportedKeys >= 5, "unsupported 32U keys dropped on 27U 2025")
+    check(target25.presets.count == origCount + 1, "append-merge keeps originals")
+    check(imp.importedNames.first == "日常办公 (2)", "duplicate name disambiguated")
+    if let addedId = imp.importedIds.first, let added = target25.find(id: addedId) {
+        check(added.sdr["backlight"] == 100 && added.sdr["color_temp"] == nil, "value clamping and invalid enum drop")
+        check(added.sdr["black_stretch"] == nil && added.shared["light_mode"] == nil && added.shared["source"] == nil, "capability filtering enforced")
+    } else {
+        check(false, "imported preset missing")
+    }
+    check(!target25.importFromJson("{\"presets\":[123,\"bad\"]}", targetModel: .auto).ok, "malformed presets array rejected without crash")
+    let expJson = target25.exportPresetsToJson(sourceModel: .redmiGPro32U_2026)
+    check(expJson.contains("gpro-presets") && !expJson.contains("hotkey") && !expJson.contains("showInQuickPanel"), "export omits hotkey and showInQuickPanel")
+
+    // 7e. Batch multi-code GPROU share-code decoding & import
+    let secondShare = PresetGroup(
+        id: "office_share",
+        name: "日常办公",
+        systemHdr: "unchanged",
+        options: PresetOptions(picture: true, displaySync: false, gameTools: true, screenLight: false, audio: false, inputSource: false),
+        sdr: ["picture_mode": 14, "backlight": 45, "black_stretch": 2],
+        hdr: [:],
+        shared: ["game_timer": 60]
+    )
+    let encoded2 = PresetShareCodec.encode(secondShare, sourceModel: .redmiGPro32U_2026)
+
+    // Two distinct presets in one prose block
+    let batchStore1 = PresetStore()
+    let b1 = batchStore1.importFromShareCode("办公：\(encoded2)\n观影：\(encoded)", targetModel: .redmiGPro32U_2026)
+    check(b1.ok && b1.importedIds.count == 2, "batch imported 2 presets from prose")
+    check(b1.importedNames == ["日常办公 (2)", "夜间护眼 (2)"], "batch deduplicated names")
+    check(batchStore1.find(id: b1.importedIds[0])?.sdr["backlight"] == 45, "first batch preset backlight")
+    check(batchStore1.find(id: b1.importedIds[1])?.sdr["red_gain"] == 1020, "second batch preset red_gain")
+
+    // Two line-wrapped codes stacked directly on consecutive lines
+    let cut1 = encoded.index(encoded.startIndex, offsetBy: 26)
+    let wrapped1 = String(encoded[..<cut1]) + "\n" + String(encoded[cut1...])
+    let cut2 = encoded2.index(encoded2.startIndex, offsetBy: 20)
+    let wrapped2 = String(encoded2[..<cut2]) + "\r\n  " + String(encoded2[cut2...])
+    let wrappedAll = PresetShareCodec.decodeAll(wrapped1 + "\n" + wrapped2)
+    check(wrappedAll.results.count == 2 && wrappedAll.results[0].0.name == "夜间护眼" && wrappedAll.results[1].0.name == "日常办公", "consecutive wrapped codes decoded separately")
+
+    // Mixed truncated + valid code
+    let batchStore2 = PresetStore()
+    let corruptPrefix = String(encoded.dropLast(5)) + "\n" + encoded2
+    let b2 = batchStore2.importFromShareCode(corruptPrefix, targetModel: .redmiGPro32U_2026)
+    check(b2.ok && b2.importedIds.count == 1 && b2.importedNames.first == "日常办公 (2)", "truncated first code does not block valid second code")
+
+    // Cross-model mismatch + dropped keys + duplicate names
+    let batch25 = PresetStore()
+    let b3 = batch25.importFromShareCode("\(encoded2) \(encoded)", targetModel: .redmiGPro27U_2025)
+    check(b3.ok && b3.importedIds.count == 2 && b3.modelMismatch && b3.sourceModel == .redmiGPro32U_2026, "batch cross-model metadata")
+    check(b3.droppedUnsupportedKeys >= 5, "batch dropped unsupported 32U keys on 27U 2025")
+    check(b3.importedNames == ["日常办公 (2)", "夜间护眼 (2)"], "batch cross-model deduplicated names")
+} catch {
+    check(false, "preset v2 test threw: \(error)")
+}
+
 print("ALL MACOS CORE TESTS PASSED (\(passed) assertions)")

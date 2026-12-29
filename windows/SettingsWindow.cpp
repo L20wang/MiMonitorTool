@@ -4,8 +4,13 @@
 #include <algorithm>
 #include <cmath>
 #include <commctrl.h>
+#include <cwctype>
+#include <filesystem>
+#include <fstream>
 #include <limits>
 #include <microsoft.ui.xaml.window.h>
+#include <shobjidl.h>
+#include <sstream>
 
 #include "Config.h"
 #include "Log.h"
@@ -80,6 +85,153 @@ namespace
     void AddCol(Grid const& g, GridUnitType t, double v)
     {
         ColumnDefinition d; d.Width(GridLength{ v, t }); g.ColumnDefinitions().Append(d);
+    }
+
+    bool ContainsSharePrefixW(std::wstring const& text)
+    {
+        static constexpr wchar_t kLower[] = L"gprou:";
+        constexpr size_t kLen = 6;
+        if (text.size() < kLen) return false;
+        for (size_t i = 0; i + kLen <= text.size(); ++i)
+        {
+            bool match = true;
+            for (size_t j = 0; j < kLen; ++j)
+            {
+                if (std::towlower(text[i + j]) != kLower[j])
+                {
+                    match = false;
+                    break;
+                }
+            }
+            if (match) return true;
+        }
+        return false;
+    }
+
+    bool SetClipboardTextW(HWND owner, std::wstring const& text)
+    {
+        if (!OpenClipboard(owner)) return false;
+        EmptyClipboard();
+        size_t bytes = (text.size() + 1) * sizeof(wchar_t);
+        HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, bytes);
+        if (!mem)
+        {
+            CloseClipboard();
+            return false;
+        }
+        void* dst = GlobalLock(mem);
+        if (!dst)
+        {
+            GlobalFree(mem);
+            CloseClipboard();
+            return false;
+        }
+        std::memcpy(dst, text.c_str(), bytes);
+        GlobalUnlock(mem);
+        if (!SetClipboardData(CF_UNICODETEXT, mem))
+        {
+            GlobalFree(mem);
+            CloseClipboard();
+            return false;
+        }
+        CloseClipboard();
+        return true;
+    }
+
+    std::optional<std::wstring> GetClipboardTextW(HWND owner)
+    {
+        if (!IsClipboardFormatAvailable(CF_UNICODETEXT)) return std::nullopt;
+        if (!OpenClipboard(owner)) return std::nullopt;
+        HANDLE data = GetClipboardData(CF_UNICODETEXT);
+        if (!data)
+        {
+            CloseClipboard();
+            return std::nullopt;
+        }
+        size_t byteSize = GlobalSize(data);
+        auto const* ptr = static_cast<wchar_t const*>(GlobalLock(data));
+        if (!ptr || byteSize < sizeof(wchar_t))
+        {
+            if (ptr) GlobalUnlock(data);
+            CloseClipboard();
+            return std::nullopt;
+        }
+        size_t maxChars = byteSize / sizeof(wchar_t);
+        size_t len = wcsnlen(ptr, maxChars);
+        std::wstring out(ptr, len);
+        GlobalUnlock(data);
+        CloseClipboard();
+        return out;
+    }
+
+    std::optional<std::wstring> PickSaveJsonPath(HWND owner, wchar_t const* defaultName)
+    {
+        com_ptr<IFileSaveDialog> dialog;
+        if (FAILED(CoCreateInstance(CLSID_FileSaveDialog, nullptr, CLSCTX_INPROC_SERVER,
+                __uuidof(IFileSaveDialog), dialog.put_void())))
+            return std::nullopt;
+
+        COMDLG_FILTERSPEC filters[] = {
+            { L"GProControl 预设文件 (*.json)", L"*.json" },
+        };
+        dialog->SetFileTypes(1, filters);
+        dialog->SetDefaultExtension(L"json");
+        dialog->SetFileName(defaultName);
+        DWORD options = 0;
+        if (SUCCEEDED(dialog->GetOptions(&options)))
+            dialog->SetOptions(options | FOS_FORCEFILESYSTEM | FOS_OVERWRITEPROMPT);
+
+        if (FAILED(dialog->Show(owner))) return std::nullopt;
+        com_ptr<IShellItem> item;
+        if (FAILED(dialog->GetResult(item.put())) || !item) return std::nullopt;
+        PWSTR rawPath = nullptr;
+        if (FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &rawPath)) || !rawPath) return std::nullopt;
+        std::wstring path(rawPath);
+        CoTaskMemFree(rawPath);
+        return path;
+    }
+
+    std::optional<std::wstring> PickOpenJsonPath(HWND owner)
+    {
+        com_ptr<IFileOpenDialog> dialog;
+        if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
+                __uuidof(IFileOpenDialog), dialog.put_void())))
+            return std::nullopt;
+
+        COMDLG_FILTERSPEC filters[] = {
+            { L"预设文件 (*.json)", L"*.json" },
+            { L"所有文件 (*.*)", L"*.*" },
+        };
+        dialog->SetFileTypes(2, filters);
+        DWORD options = 0;
+        if (SUCCEEDED(dialog->GetOptions(&options)))
+            dialog->SetOptions(options | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST);
+
+        if (FAILED(dialog->Show(owner))) return std::nullopt;
+        com_ptr<IShellItem> item;
+        if (FAILED(dialog->GetResult(item.put())) || !item) return std::nullopt;
+        PWSTR rawPath = nullptr;
+        if (FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &rawPath)) || !rawPath) return std::nullopt;
+        std::wstring path(rawPath);
+        CoTaskMemFree(rawPath);
+        return path;
+    }
+
+    std::wstring FormatImportMessageW(GPro::PresetImportResult const& res)
+    {
+        std::wstring msg = L"已导入 " + std::to_wstring(res.importedIds.size()) + L" 条预设";
+        if (res.importedNames.size() == 1)
+            msg += L"「" + Config::Utf8ToWide(res.importedNames.front()) + L"」";
+        if (res.modelMismatch)
+        {
+            msg += L"（来源机型：" + std::wstring(GPro::MonitorModelDisplayNameW(res.sourceModel)) + L"）";
+        }
+        if (res.droppedUnsupportedKeys > 0)
+        {
+            msg += L"，已自动跳过 " + std::to_wstring(res.droppedUnsupportedKeys) + L" 项当前机型不支持的参数";
+        }
+        msg += L"。";
+        return msg;
     }
 }
 
@@ -503,6 +655,97 @@ StackPanel SettingsWindow::BuildPresetsTab()
     });
     actions.Children().Append(delBtn);
     tab.Children().Append(actions);
+
+    // Share / Import / Export action bar
+    StackPanel shareActions;
+    shareActions.Orientation(Orientation::Horizontal);
+    shareActions.Spacing(6);
+
+    auto copyShareBtn = makeActBtn(L"复制分享码");
+    copyShareBtn.Click([this](auto const&, auto const&) { CopySelectedShareCode(); });
+    shareActions.Children().Append(copyShareBtn);
+
+    auto importShareBtn = makeActBtn(L"导入分享码");
+    importShareBtn.Click([this](auto const&, auto const&) {
+        if (!m_shareImportCard) return;
+        bool willShow = (m_shareImportCard.Visibility() != Visibility::Visible);
+        m_shareImportCard.Visibility(willShow ? Visibility::Visible : Visibility::Collapsed);
+        if (willShow && m_shareCodeInput)
+        {
+            if (m_shareCodeInput.Text().empty())
+            {
+                if (auto clip = GetClipboardTextW(m_hwnd); clip && ContainsSharePrefixW(*clip))
+                    m_shareCodeInput.Text(*clip);
+            }
+            m_shareCodeInput.Focus(FocusState::Programmatic);
+        }
+        ResizeToContent();
+    });
+    shareActions.Children().Append(importShareBtn);
+
+    auto exportFileBtn = makeActBtn(L"导出文件");
+    exportFileBtn.Click([this](auto const&, auto const&) { ExportPresetsFile(); });
+    shareActions.Children().Append(exportFileBtn);
+
+    auto importFileBtn = makeActBtn(L"导入文件");
+    importFileBtn.Click([this](auto const&, auto const&) { ImportPresetsFile(); });
+    shareActions.Children().Append(importFileBtn);
+
+    tab.Children().Append(shareActions);
+
+    // Collapsible inline share-code paste card (no ContentDialog / co_await)
+    m_shareImportCard = Border();
+    m_shareImportCard.CornerRadius(CornerRadius{ 8, 8, 8, 8 });
+    m_shareImportCard.Padding(Thickness{ 12, 10, 12, 10 });
+    m_shareImportCard.Background(Application::Current().Resources().Lookup(box_value(L"CardBackgroundFillColorDefaultBrush")).as<Brush>());
+    m_shareImportCard.Visibility(Visibility::Collapsed);
+
+    StackPanel shareBody;
+    shareBody.Spacing(8);
+    TextBlock shareHint;
+    shareHint.Text(L"粘贴预设分享码（支持整段评论，也支持一次粘贴多条 GPROU:... 批量导入）");
+    shareHint.FontSize(12);
+    shareHint.TextWrapping(TextWrapping::Wrap);
+    shareBody.Children().Append(shareHint);
+
+    m_shareCodeInput = TextBox();
+    m_shareCodeInput.AcceptsReturn(true);
+    m_shareCodeInput.TextWrapping(TextWrapping::Wrap);
+    m_shareCodeInput.MaxHeight(88);
+    m_shareCodeInput.PlaceholderText(L"例如：GPROU:...");
+    shareBody.Children().Append(m_shareCodeInput);
+
+    StackPanel shareBtns;
+    shareBtns.Orientation(Orientation::Horizontal);
+    shareBtns.Spacing(6);
+    auto confirmShareBtn = makeActBtn(L"确认导入", true);
+    confirmShareBtn.Click([this](auto const&, auto const&) { ImportShareCodeFromInput(); });
+    shareBtns.Children().Append(confirmShareBtn);
+
+    auto pasteShareBtn = makeActBtn(L"从剪贴板粘贴");
+    pasteShareBtn.Click([this](auto const&, auto const&) {
+        if (auto clip = GetClipboardTextW(m_hwnd); clip && !clip->empty())
+            m_shareCodeInput.Text(*clip);
+        else
+            ShowPresetActionFeedback(InfoBarSeverity::Warning, L"剪贴板中没有文本内容。");
+    });
+    shareBtns.Children().Append(pasteShareBtn);
+
+    auto cancelShareBtn = makeActBtn(L"取消");
+    cancelShareBtn.Click([this](auto const&, auto const&) {
+        m_shareCodeInput.Text(L"");
+        m_shareImportCard.Visibility(Visibility::Collapsed);
+        ResizeToContent();
+    });
+    shareBtns.Children().Append(cancelShareBtn);
+    shareBody.Children().Append(shareBtns);
+    m_shareImportCard.Child(shareBody);
+    tab.Children().Append(m_shareImportCard);
+
+    m_presetActionInfo = InfoBar();
+    m_presetActionInfo.IsOpen(false);
+    m_presetActionInfo.IsClosable(true);
+    tab.Children().Append(m_presetActionInfo);
 
     m_presetList = ListView();
     m_presetList.MaxHeight(130);
@@ -1481,6 +1724,134 @@ void SettingsWindow::SaveEditorToPreset()
     m_presetInfo.IsOpen(true);
 }
 
+void SettingsWindow::ShowPresetActionFeedback(InfoBarSeverity severity, std::wstring const& message)
+{
+    if (!m_presetActionInfo) return;
+    m_presetActionInfo.Severity(severity);
+    m_presetActionInfo.Message(hstring(message));
+    m_presetActionInfo.IsOpen(true);
+    ResizeToContent();
+}
+
+void SettingsWindow::CopySelectedShareCode()
+{
+    if (m_selectedPresetId.empty())
+    {
+        ShowPresetActionFeedback(InfoBarSeverity::Warning, L"请先在列表中选择一条预设。");
+        return;
+    }
+    auto const* p = m_store.FindById(m_selectedPresetId);
+    if (!p)
+    {
+        ShowPresetActionFeedback(InfoBarSeverity::Warning, L"未找到当前选中的预设。");
+        return;
+    }
+    std::string code = m_store.ExportShareCode(m_selectedPresetId, m_lastSnapshot.effectiveModel);
+    if (code.empty())
+    {
+        ShowPresetActionFeedback(InfoBarSeverity::Error, L"生成分享码失败。");
+        return;
+    }
+    std::wstring codeW = Config::Utf8ToWide(code);
+    if (SetClipboardTextW(m_hwnd, codeW))
+    {
+        std::wstring msg = L"已复制「" + Config::Utf8ToWide(p->name) + L"」分享码（" +
+            std::to_wstring(code.size()) + L" 字符），可直接粘贴到评论区或群聊。";
+        ShowPresetActionFeedback(InfoBarSeverity::Success, msg);
+    }
+    else
+    {
+        ShowPresetActionFeedback(InfoBarSeverity::Error, L"写入剪贴板失败，请稍后重试。");
+    }
+}
+
+void SettingsWindow::ImportShareCodeFromInput()
+{
+    if (!m_shareCodeInput) return;
+    std::wstring rawW(m_shareCodeInput.Text());
+    std::string rawUtf8 = Config::WideToUtf8(rawW);
+    auto res = m_store.ImportFromShareCode(rawUtf8, m_lastSnapshot.effectiveModel);
+    if (!res.ok)
+    {
+        ShowPresetActionFeedback(InfoBarSeverity::Error, Config::Utf8ToWide(res.error));
+        return;
+    }
+    m_selectedPresetId = res.importedIds.front();
+    if (OnSavePresetsJson) OnSavePresetsJson(m_store.SaveToJson());
+    RebuildPresetList();
+    m_shareCodeInput.Text(L"");
+    if (m_shareImportCard) m_shareImportCard.Visibility(Visibility::Collapsed);
+    auto sev = (res.modelMismatch || res.droppedUnsupportedKeys > 0)
+        ? InfoBarSeverity::Warning : InfoBarSeverity::Success;
+    ShowPresetActionFeedback(sev, FormatImportMessageW(res));
+}
+
+void SettingsWindow::ExportPresetsFile()
+{
+    if (m_store.Presets().empty())
+    {
+        ShowPresetActionFeedback(InfoBarSeverity::Warning, L"当前没有可导出的预设。");
+        return;
+    }
+    auto pathOpt = PickSaveJsonPath(m_hwnd, L"gpro-presets.json");
+    if (!pathOpt) return;
+
+    std::string json = m_store.ExportPresetsToJson({}, m_lastSnapshot.effectiveModel);
+    std::filesystem::path fsPath(*pathOpt);
+    std::ofstream out(fsPath, std::ios::binary | std::ios::trunc);
+    if (!out)
+    {
+        ShowPresetActionFeedback(InfoBarSeverity::Error, L"无法写入导出文件，请检查路径权限。");
+        return;
+    }
+    out.write(json.data(), static_cast<std::streamsize>(json.size()));
+    out.flush();
+    if (!out.good())
+    {
+        ShowPresetActionFeedback(InfoBarSeverity::Error, L"写入导出文件失败。");
+        return;
+    }
+    std::wstring msg = L"已导出 " + std::to_wstring(m_store.Presets().size()) +
+        L" 条预设至：" + fsPath.filename().wstring();
+    ShowPresetActionFeedback(InfoBarSeverity::Success, msg);
+}
+
+void SettingsWindow::ImportPresetsFile()
+{
+    auto pathOpt = PickOpenJsonPath(m_hwnd);
+    if (!pathOpt) return;
+
+    std::filesystem::path fsPath(*pathOpt);
+    std::error_code ec;
+    auto size = std::filesystem::file_size(fsPath, ec);
+    if (ec || size > 1024 * 1024)
+    {
+        ShowPresetActionFeedback(InfoBarSeverity::Error,
+            ec ? L"无法读取预设文件。" : L"文件过大（上限 1 MB），请选择有效的预设 JSON 文件。");
+        return;
+    }
+    std::ifstream in(fsPath, std::ios::binary);
+    if (!in)
+    {
+        ShowPresetActionFeedback(InfoBarSeverity::Error, L"无法打开预设文件。");
+        return;
+    }
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    auto res = m_store.ImportFromJson(ss.str(), m_lastSnapshot.effectiveModel);
+    if (!res.ok)
+    {
+        ShowPresetActionFeedback(InfoBarSeverity::Error, Config::Utf8ToWide(res.error));
+        return;
+    }
+    m_selectedPresetId = res.importedIds.front();
+    if (OnSavePresetsJson) OnSavePresetsJson(m_store.SaveToJson());
+    RebuildPresetList();
+    auto sev = (res.modelMismatch || res.droppedUnsupportedKeys > 0)
+        ? InfoBarSeverity::Warning : InfoBarSeverity::Success;
+    ShowPresetActionFeedback(sev, FormatImportMessageW(res));
+}
+
 void SettingsWindow::RefreshDisplaysList()
 {
     m_syncingSystem = true;
@@ -1546,6 +1917,8 @@ void SettingsWindow::Show(int initialTab)
         ChangeMode();
         m_errorInfo.IsOpen(false);
         m_presetInfo.IsOpen(false);
+        if (m_presetActionInfo) m_presetActionInfo.IsOpen(false);
+        if (m_shareImportCard) m_shareImportCard.Visibility(Visibility::Collapsed);
         SelectTab(initialTab);
         ResizeToContent();
         CenterOnScreen();

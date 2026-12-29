@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <sstream>
 
 namespace
@@ -35,10 +36,13 @@ namespace
 AppState::AppState(Dispatch dispatch) : m_dispatch(std::move(dispatch))
 {
     auto path = Config::PresetsFilePathUtf8();
+    std::error_code ec;
+    bool existed = std::filesystem::exists(std::filesystem::u8path(path), ec);
     if (!m_presets.LoadFromFile(path))
     {
         m_presets.LoadDefaults();
-        m_presets.SaveToFile(path);
+        if (!existed)
+            m_presets.SaveToFile(path);
     }
 }
 

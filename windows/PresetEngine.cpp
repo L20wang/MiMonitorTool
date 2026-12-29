@@ -346,14 +346,31 @@ namespace GPro
             }
         }
 
-        void WritePreset(std::ostringstream& os, PresetGroup const& p)
+        bool OptionEnabled(PresetOptions const& opts, std::string_view group)
         {
-            os << "{"
-               << "\"id\":\"" << EscapeJson(p.id) << "\","
-               << "\"name\":\"" << EscapeJson(p.name) << "\","
-               << "\"icon\":\"" << EscapeJson(p.iconGlyph) << "\","
-               << "\"showInQuickPanel\":" << (p.showInQuickPanel ? "true" : "false") << ","
-               << "\"systemHdr\":" << static_cast<int>(p.systemHdr) << ","
+            if (group == "picture") return opts.picture;
+            if (group == "display_sync") return opts.displaySync;
+            if (group == "game_tools") return opts.gameTools;
+            if (group == "screen_light") return opts.screenLight;
+            if (group == "audio") return opts.audio;
+            if (group == "input_source") return opts.inputSource;
+            return true;
+        }
+
+        void WritePreset(std::ostringstream& os, PresetGroup const& p, bool forExport = false)
+        {
+            os << "{";
+            if (!forExport)
+            {
+                os << "\"id\":\"" << EscapeJson(p.id) << "\",";
+            }
+            os << "\"name\":\"" << EscapeJson(p.name) << "\","
+               << "\"icon\":\"" << EscapeJson(p.iconGlyph) << "\",";
+            if (!forExport)
+            {
+                os << "\"showInQuickPanel\":" << (p.showInQuickPanel ? "true" : "false") << ",";
+            }
+            os << "\"systemHdr\":\"" << SystemHdrToString(p.systemHdr) << "\","
                << "\"options\":{"
                << "\"picture\":" << (p.options.picture ? "true" : "false") << ","
                << "\"displaySync\":" << (p.options.displaySync ? "true" : "false") << ","
@@ -361,39 +378,97 @@ namespace GPro
                << "\"screenLight\":" << (p.options.screenLight ? "true" : "false") << ","
                << "\"audio\":" << (p.options.audio ? "true" : "false") << ","
                << "\"inputSource\":" << (p.options.inputSource ? "true" : "false")
-               << "},"
-               << "\"hotkey\":{\"modifiers\":" << p.hotkey.modifiers << ",\"vk\":" << p.hotkey.vkCode << "},"
-               << "\"sdrPopulated\":" << (p.sdrPicture.populated ? "true" : "false") << ","
-               << "\"sdrPicture\":";
+               << "}";
+            if (!forExport)
+            {
+                os << ",\"hotkey\":{\"modifiers\":" << p.hotkey.modifiers << ",\"vk\":" << p.hotkey.vkCode << "}";
+            }
+            os << ",\"sdr\":";
             WriteIntMap(os, p.sdrPicture.values);
-            os << ",\"hdrPopulated\":" << (p.hdrPicture.populated ? "true" : "false") << ","
-               << "\"hdrPicture\":";
+            os << ",\"hdr\":";
             WriteIntMap(os, p.hdrPicture.values);
             os << ",\"shared\":";
             WriteIntMap(os, p.sharedValues);
             os << "}";
         }
 
-        std::optional<PresetGroup> ReadPreset(JsonVal const& node)
+        std::optional<PresetGroup> ReadPreset(JsonVal const& node, bool requireId = true)
         {
             if (node.type != JsonVal::Type::Object) return std::nullopt;
-            auto id = node.Get("id");
-            auto name = node.Get("name");
-            if (!id || id->type != JsonVal::Type::String || id->strVal.empty()) return std::nullopt;
-            if (!name || name->type != JsonVal::Type::String || name->strVal.empty()) return std::nullopt;
-
             PresetGroup p;
-            p.id = id->strVal;
-            p.name = name->strVal;
-            if (auto icon = node.Get("icon"); icon && icon->type == JsonVal::Type::String)
+
+            auto id = node.Get("id");
+            if (requireId)
+            {
+                if (!id || id->type != JsonVal::Type::String || id->strVal.empty()) return std::nullopt;
+                p.id = id->strVal;
+            }
+            else if (id && id->type == JsonVal::Type::String)
+            {
+                p.id = id->strVal;
+            }
+
+            auto name = node.Get("name");
+            if (requireId)
+            {
+                if (!name || name->type != JsonVal::Type::String || name->strVal.empty()) return std::nullopt;
+                p.name = name->strVal;
+            }
+            else
+            {
+                p.name = (name && name->type == JsonVal::Type::String && !name->strVal.empty())
+                    ? name->strVal : "导入预设";
+            }
+
+            if (auto icon = node.Get("icon"); icon && icon->type == JsonVal::Type::String && !icon->strVal.empty())
                 p.iconGlyph = icon->strVal;
             if (auto quick = node.Get("showInQuickPanel"); quick && quick->type == JsonVal::Type::Bool)
                 p.showInQuickPanel = quick->boolVal;
-            if (auto sh = node.Get("systemHdr"); sh && sh->type == JsonVal::Type::Int)
+
+            if (auto sh = node.Get("systemHdr"))
             {
-                int v = static_cast<int>(sh->intVal);
-                if (v >= 0 && v <= 2) p.systemHdr = static_cast<SystemHdrAction>(v);
+                if (sh->type == JsonVal::Type::String)
+                {
+                    if (auto parsed = ParseSystemHdrString(sh->strVal))
+                        p.systemHdr = *parsed;
+                }
+                else if (sh->type == JsonVal::Type::Int)
+                {
+                    int v = static_cast<int>(sh->intVal);
+                    if (v >= 0 && v <= 2) p.systemHdr = static_cast<SystemHdrAction>(v);
+                }
             }
+
+            if (auto hk = node.Get("hotkey"); hk && hk->type == JsonVal::Type::Object)
+            {
+                if (auto m = hk->Get("modifiers"); m && m->type == JsonVal::Type::Int)
+                    p.hotkey.modifiers = static_cast<uint32_t>(m->intVal);
+                if (auto vk = hk->Get("vk"); vk && vk->type == JsonVal::Type::Int)
+                    p.hotkey.vkCode = static_cast<uint32_t>(vk->intVal);
+            }
+
+            // Read v2 ("sdr"/"hdr") with seamless fallback to v1-Windows ("sdrPicture"/"hdrPicture")
+            if (auto sdr = node.Get("sdr"))
+                ReadIntMap(sdr, p.sdrPicture.values);
+            else
+                ReadIntMap(node.Get("sdrPicture"), p.sdrPicture.values);
+
+            if (auto pop = node.Get("sdrPopulated"); pop && pop->type == JsonVal::Type::Bool)
+                p.sdrPicture.populated = pop->boolVal;
+            else
+                p.sdrPicture.populated = !p.sdrPicture.values.empty();
+
+            if (auto hdr = node.Get("hdr"))
+                ReadIntMap(hdr, p.hdrPicture.values);
+            else
+                ReadIntMap(node.Get("hdrPicture"), p.hdrPicture.values);
+
+            if (auto pop = node.Get("hdrPopulated"); pop && pop->type == JsonVal::Type::Bool)
+                p.hdrPicture.populated = pop->boolVal;
+            else
+                p.hdrPicture.populated = !p.hdrPicture.values.empty();
+
+            ReadIntMap(node.Get("shared"), p.sharedValues);
 
             if (auto opts = node.Get("options"); opts && opts->type == JsonVal::Type::Object)
             {
@@ -408,39 +483,484 @@ namespace GPro
                 p.options.audio       = getBool("audio", false);
                 p.options.inputSource = getBool("inputSource", false);
             }
-
-            if (auto hk = node.Get("hotkey"); hk && hk->type == JsonVal::Type::Object)
+            else
             {
-                if (auto m = hk->Get("modifiers"); m && m->type == JsonVal::Type::Int)
-                    p.hotkey.modifiers = static_cast<uint32_t>(m->intVal);
-                if (auto vk = hk->Get("vk"); vk && vk->type == JsonVal::Type::Int)
-                    p.hotkey.vkCode = static_cast<uint32_t>(vk->intVal);
+                p.options = InferOptionsFromPreset(p);
             }
-
-            ReadIntMap(node.Get("sdrPicture"), p.sdrPicture.values);
-            if (auto pop = node.Get("sdrPopulated"); pop && pop->type == JsonVal::Type::Bool)
-                p.sdrPicture.populated = pop->boolVal;
-            else
-                p.sdrPicture.populated = !p.sdrPicture.values.empty();
-
-            ReadIntMap(node.Get("hdrPicture"), p.hdrPicture.values);
-            if (auto pop = node.Get("hdrPopulated"); pop && pop->type == JsonVal::Type::Bool)
-                p.hdrPicture.populated = pop->boolVal;
-            else
-                p.hdrPicture.populated = !p.hdrPicture.values.empty();
-
-            ReadIntMap(node.Get("shared"), p.sharedValues);
             return p;
         }
 
-        bool OptionEnabled(PresetOptions const& opts, std::string_view group)
+        void SanitizePictureSlotMap(std::map<std::string, int> const& src, bool isHdr, std::map<std::string, int>& dst)
         {
-            if (group == "picture") return opts.picture;
-            if (group == "display_sync") return opts.displaySync;
-            if (group == "game_tools") return opts.gameTools;
-            if (group == "screen_light") return opts.screenLight;
-            if (group == "audio") return opts.audio;
-            if (group == "input_source") return opts.inputSource;
+            dst.clear();
+            for (auto const& [k, v] : src)
+            {
+                if (!IsPictureKey(k)) continue;
+                if (auto clamped = SanitizePresetValue(k, v))
+                    dst[k] = *clamped;
+            }
+            if (!isHdr)
+                dst.erase("hdr_tone_mapping");
+            auto ctIt = dst.find("color_temp");
+            if (ctIt == dst.end() || ctIt->second != 3)
+            {
+                dst.erase("red_gain");
+                dst.erase("green_gain");
+                dst.erase("blue_gain");
+            }
+        }
+
+        struct ShareKeyDef { uint8_t id; char const* name; };
+        constexpr ShareKeyDef kShareKeyTable[] = {
+            { 1,  "picture_mode" },
+            { 2,  "light_sensor" },
+            { 3,  "backlight" },
+            { 4,  "black_level" },
+            { 5,  "contrast" },
+            { 6,  "saturation" },
+            { 7,  "hue" },
+            { 8,  "sharpness" },
+            { 9,  "color_temp" },
+            { 10, "red_gain" },
+            { 11, "green_gain" },
+            { 12, "blue_gain" },
+            { 13, "local_dimming" },
+            { 14, "hdr_tone_mapping" },
+            { 15, "dynamic_definition" },
+            { 16, "black_stretch" },
+            { 17, "memc" },
+            { 18, "response_time" },
+            { 19, "gamut" },
+            { 32, "source" },
+            { 33, "freesync" },
+            { 34, "mode_320" },
+            { 35, "crosshair" },
+            { 36, "dynamic_crosshair" },
+            { 37, "sniper_scope" },
+            { 38, "sniper_night" },
+            { 39, "fps_counter" },
+            { 40, "fps_counter_legacy" },
+            { 41, "stopwatch" },
+            { 42, "game_timer" },
+            { 43, "light_mode" },
+            { 44, "light_brightness" },
+            { 45, "light_temp" },
+            { 46, "light_color" },
+            { 47, "back_light_mode" },
+            { 48, "back_light_color" },
+            { 49, "sound_output" },
+            { 50, "volume" },
+            { 51, "muted" },
+        };
+
+        uint8_t LookupShareKeyId(std::string_view key)
+        {
+            for (auto const& e : kShareKeyTable)
+                if (key == e.name) return e.id;
+            return 0xFF;
+        }
+
+        char const* LookupShareKeyName(uint8_t id)
+        {
+            for (auto const& e : kShareKeyTable)
+                if (e.id == id) return e.name;
+            return nullptr;
+        }
+
+        uint8_t ModelToShareCode(MonitorModel model)
+        {
+            switch (model)
+            {
+            case MonitorModel::RedmiGPro27U_2025: return 1;
+            case MonitorModel::RedmiGPro27U_2026: return 2;
+            case MonitorModel::RedmiGPro32U_2026: return 3;
+            case MonitorModel::Auto:
+            default: return 0;
+            }
+        }
+
+        MonitorModel ShareCodeToModel(uint8_t code)
+        {
+            switch (code & 0x03)
+            {
+            case 1: return MonitorModel::RedmiGPro27U_2025;
+            case 2: return MonitorModel::RedmiGPro27U_2026;
+            case 3: return MonitorModel::RedmiGPro32U_2026;
+            default: return MonitorModel::Auto;
+            }
+        }
+
+        std::string TruncateUtf8Bytes(std::string_view s, size_t maxBytes)
+        {
+            if (s.size() <= maxBytes) return std::string(s);
+            size_t len = maxBytes;
+            while (len > 0 && (static_cast<unsigned char>(s[len]) & 0xC0) == 0x80)
+                --len;
+            return std::string(s.substr(0, len));
+        }
+
+        uint16_t Crc16CcittFalse(std::vector<uint8_t> const& data, size_t len)
+        {
+            uint16_t crc = 0xFFFF;
+            for (size_t i = 0; i < len; ++i)
+            {
+                crc ^= static_cast<uint16_t>(data[i]) << 8;
+                for (int b = 0; b < 8; ++b)
+                {
+                    if (crc & 0x8000)
+                        crc = static_cast<uint16_t>((crc << 1) ^ 0x1021);
+                    else
+                        crc = static_cast<uint16_t>(crc << 1);
+                }
+            }
+            return crc;
+        }
+
+        void AppendVarint(std::vector<uint8_t>& out, uint32_t value)
+        {
+            while (value >= 0x80)
+            {
+                out.push_back(static_cast<uint8_t>((value & 0x7F) | 0x80));
+                value >>= 7;
+            }
+            out.push_back(static_cast<uint8_t>(value));
+        }
+
+        bool ReadVarint(std::vector<uint8_t> const& data, size_t& pos, size_t end, uint32_t& out)
+        {
+            out = 0;
+            uint32_t shift = 0;
+            for (int i = 0; i < 5; ++i)
+            {
+                if (pos >= end) return false;
+                uint8_t b = data[pos++];
+                if (shift == 28 && (b & 0xF0) != 0) return false;
+                out |= static_cast<uint32_t>(b & 0x7F) << shift;
+                if ((b & 0x80) == 0) return true;
+                shift += 7;
+            }
+            return false;
+        }
+
+        std::string Base64UrlEncode(std::vector<uint8_t> const& data)
+        {
+            static constexpr char kAlphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+            std::string out;
+            out.reserve((data.size() * 4 + 2) / 3);
+            size_t i = 0;
+            while (i + 3 <= data.size())
+            {
+                uint32_t triple = (static_cast<uint32_t>(data[i]) << 16) |
+                                  (static_cast<uint32_t>(data[i + 1]) << 8) |
+                                  static_cast<uint32_t>(data[i + 2]);
+                out.push_back(kAlphabet[(triple >> 18) & 0x3F]);
+                out.push_back(kAlphabet[(triple >> 12) & 0x3F]);
+                out.push_back(kAlphabet[(triple >> 6) & 0x3F]);
+                out.push_back(kAlphabet[triple & 0x3F]);
+                i += 3;
+            }
+            size_t rem = data.size() - i;
+            if (rem == 1)
+            {
+                uint32_t triple = static_cast<uint32_t>(data[i]) << 16;
+                out.push_back(kAlphabet[(triple >> 18) & 0x3F]);
+                out.push_back(kAlphabet[(triple >> 12) & 0x3F]);
+            }
+            else if (rem == 2)
+            {
+                uint32_t triple = (static_cast<uint32_t>(data[i]) << 16) |
+                                  (static_cast<uint32_t>(data[i + 1]) << 8);
+                out.push_back(kAlphabet[(triple >> 18) & 0x3F]);
+                out.push_back(kAlphabet[(triple >> 12) & 0x3F]);
+                out.push_back(kAlphabet[(triple >> 6) & 0x3F]);
+            }
+            return out;
+        }
+
+        int Base64UrlCharValue(char c)
+        {
+            if (c >= 'A' && c <= 'Z') return c - 'A';
+            if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+            if (c >= '0' && c <= '9') return c - '0' + 52;
+            if (c == '-') return 62;
+            if (c == '_') return 63;
+            return -1;
+        }
+
+        bool IsBase64UrlOrPadChar(char c)
+        {
+            return Base64UrlCharValue(c) >= 0 || c == '=';
+        }
+
+        std::optional<std::vector<uint8_t>> Base64UrlDecode(std::string_view input)
+        {
+            // Strip optional trailing '=' padding
+            while (!input.empty() && input.back() == '=')
+                input.remove_suffix(1);
+            if (input.empty() || (input.size() % 4) == 1)
+                return std::nullopt;
+
+            std::vector<uint8_t> out;
+            out.reserve((input.size() * 3) / 4);
+            size_t i = 0;
+            while (i + 4 <= input.size())
+            {
+                int a = Base64UrlCharValue(input[i]);
+                int b = Base64UrlCharValue(input[i + 1]);
+                int c = Base64UrlCharValue(input[i + 2]);
+                int d = Base64UrlCharValue(input[i + 3]);
+                if (a < 0 || b < 0 || c < 0 || d < 0) return std::nullopt;
+                uint32_t triple = (static_cast<uint32_t>(a) << 18) |
+                                  (static_cast<uint32_t>(b) << 12) |
+                                  (static_cast<uint32_t>(c) << 6) |
+                                  static_cast<uint32_t>(d);
+                out.push_back(static_cast<uint8_t>((triple >> 16) & 0xFF));
+                out.push_back(static_cast<uint8_t>((triple >> 8) & 0xFF));
+                out.push_back(static_cast<uint8_t>(triple & 0xFF));
+                i += 4;
+            }
+            size_t rem = input.size() - i;
+            if (rem == 2)
+            {
+                int a = Base64UrlCharValue(input[i]);
+                int b = Base64UrlCharValue(input[i + 1]);
+                if (a < 0 || b < 0) return std::nullopt;
+                uint32_t triple = (static_cast<uint32_t>(a) << 18) | (static_cast<uint32_t>(b) << 12);
+                out.push_back(static_cast<uint8_t>((triple >> 16) & 0xFF));
+            }
+            else if (rem == 3)
+            {
+                int a = Base64UrlCharValue(input[i]);
+                int b = Base64UrlCharValue(input[i + 1]);
+                int c = Base64UrlCharValue(input[i + 2]);
+                if (a < 0 || b < 0 || c < 0) return std::nullopt;
+                uint32_t triple = (static_cast<uint32_t>(a) << 18) |
+                                  (static_cast<uint32_t>(b) << 12) |
+                                  (static_cast<uint32_t>(c) << 6);
+                out.push_back(static_cast<uint8_t>((triple >> 16) & 0xFF));
+                out.push_back(static_cast<uint8_t>((triple >> 8) & 0xFF));
+            }
+            return out;
+        }
+
+        void WriteShareSection(std::vector<uint8_t>& out, std::map<std::string, int> const& m)
+        {
+            struct Entry { uint8_t keyId; std::string keyName; uint32_t value; };
+            std::vector<Entry> entries;
+            entries.reserve(m.size());
+            for (auto const& [k, v] : m)
+            {
+                if (v < 0) continue;
+                uint8_t kid = LookupShareKeyId(k);
+                entries.push_back({ kid, k, static_cast<uint32_t>(v) });
+            }
+            std::sort(entries.begin(), entries.end(), [](Entry const& a, Entry const& b) {
+                if (a.keyId != b.keyId) return a.keyId < b.keyId;
+                return a.keyName < b.keyName;
+            });
+            if (entries.size() > 64) entries.resize(64);
+            out.push_back(static_cast<uint8_t>(entries.size()));
+            for (auto const& e : entries)
+            {
+                out.push_back(e.keyId);
+                if (e.keyId == 0xFF)
+                {
+                    std::string truncKey = TruncateUtf8Bytes(e.keyName, 255);
+                    out.push_back(static_cast<uint8_t>(truncKey.size()));
+                    out.insert(out.end(), truncKey.begin(), truncKey.end());
+                }
+                AppendVarint(out, e.value);
+            }
+        }
+
+        bool ReadShareSection(std::vector<uint8_t> const& data, size_t& pos, size_t end, std::map<std::string, int>& out)
+        {
+            if (pos >= end) return false;
+            uint8_t count = data[pos++];
+            if (count > 64) return false;
+            for (uint8_t i = 0; i < count; ++i)
+            {
+                if (pos >= end) return false;
+                uint8_t keyId = data[pos++];
+                std::string keyName;
+                if (keyId == 0xFF)
+                {
+                    if (pos >= end) return false;
+                    uint8_t keyLen = data[pos++];
+                    if (pos + keyLen > end) return false;
+                    keyName.assign(reinterpret_cast<char const*>(data.data() + pos), keyLen);
+                    pos += keyLen;
+                }
+                else if (char const* known = LookupShareKeyName(keyId))
+                {
+                    keyName = known;
+                }
+                uint32_t val = 0;
+                if (!ReadVarint(data, pos, end, val)) return false;
+                if (!keyName.empty() && val <= 0x7FFFFFFFu)
+                {
+                    out[keyName] = static_cast<int>(val);
+                }
+            }
+            return true;
+        }
+
+        enum class BinaryDecodeStatus { Ok, Corrupt, FutureVersion };
+
+        BinaryDecodeStatus DecodeShareBinary(
+            std::vector<uint8_t> const& data,
+            PresetGroup& outPreset,
+            MonitorModel& outModel)
+        {
+            if (data.size() < 8) return BinaryDecodeStatus::Corrupt;
+            size_t end = data.size() - 2;
+            uint16_t expectedCrc = static_cast<uint16_t>((static_cast<uint16_t>(data[end]) << 8) | data[end + 1]);
+            uint16_t actualCrc = Crc16CcittFalse(data, end);
+            if (actualCrc != expectedCrc) return BinaryDecodeStatus::Corrupt;
+
+            size_t pos = 0;
+            uint8_t header = data[pos++];
+            uint8_t version = static_cast<uint8_t>((header >> 4) & 0x0F);
+            if (version == 0) return BinaryDecodeStatus::Corrupt;
+            if (version > 1) return BinaryDecodeStatus::FutureVersion;
+
+            uint8_t modelCode = static_cast<uint8_t>((header >> 2) & 0x03);
+            uint8_t sysHdr = static_cast<uint8_t>(header & 0x03);
+            if (sysHdr > 2) return BinaryDecodeStatus::Corrupt;
+
+            uint8_t optMask = data[pos++];
+            uint8_t nameLen = data[pos++];
+            if (nameLen > 60 || pos + nameLen > end) return BinaryDecodeStatus::Corrupt;
+
+            PresetGroup p;
+            p.systemHdr = static_cast<SystemHdrAction>(sysHdr);
+            p.options.picture     = (optMask & 0x01) != 0;
+            p.options.displaySync = (optMask & 0x02) != 0;
+            p.options.gameTools   = (optMask & 0x04) != 0;
+            p.options.screenLight = (optMask & 0x08) != 0;
+            p.options.audio       = (optMask & 0x10) != 0;
+            p.options.inputSource = (optMask & 0x20) != 0;
+            p.name.assign(reinterpret_cast<char const*>(data.data() + pos), nameLen);
+            pos += nameLen;
+            if (p.name.empty()) p.name = "导入预设";
+
+            if (!ReadShareSection(data, pos, end, p.sdrPicture.values)) return BinaryDecodeStatus::Corrupt;
+            if (!ReadShareSection(data, pos, end, p.hdrPicture.values)) return BinaryDecodeStatus::Corrupt;
+            if (!ReadShareSection(data, pos, end, p.sharedValues)) return BinaryDecodeStatus::Corrupt;
+            if (pos != end) return BinaryDecodeStatus::Corrupt;
+
+            p.sdrPicture.populated = !p.sdrPicture.values.empty();
+            p.hdrPicture.populated = !p.hdrPicture.values.empty();
+            outPreset = std::move(p);
+            outModel = ShareCodeToModel(modelCode);
+            return BinaryDecodeStatus::Ok;
+        }
+
+        size_t FindPrefixCaseInsensitive(std::string_view text, size_t from)
+        {
+            static constexpr char kPrefixLower[] = "gprou:";
+            constexpr size_t kLen = 6;
+            if (text.size() < kLen || from + kLen > text.size()) return std::string_view::npos;
+            for (size_t i = from; i + kLen <= text.size(); ++i)
+            {
+                bool match = true;
+                for (size_t j = 0; j < kLen; ++j)
+                {
+                    if (std::tolower(static_cast<unsigned char>(text[i + j])) != kPrefixLower[j])
+                    {
+                        match = false;
+                        break;
+                    }
+                }
+                if (match) return i;
+            }
+            return std::string_view::npos;
+        }
+
+        bool FilterPresetForImport(
+            PresetGroup const& rawPreset,
+            MonitorModel targetModel,
+            PresetGroup& outClean,
+            int& outDroppedUnsupported,
+            std::string& outError)
+        {
+            size_t originalCount = rawPreset.sdrPicture.values.size() +
+                                   rawPreset.hdrPicture.values.size() +
+                                   rawPreset.sharedValues.size();
+            if (originalCount == 0)
+            {
+                outError = "预设不包含有效参数";
+                return false;
+            }
+
+            PresetGroup clean;
+            clean.name = rawPreset.name.empty() ? "导入预设" : rawPreset.name;
+            clean.iconGlyph = rawPreset.iconGlyph.empty() ? "E7F4" : rawPreset.iconGlyph;
+            clean.showInQuickPanel = true;
+            clean.systemHdr = rawPreset.systemHdr;
+            clean.options = rawPreset.options;
+            clean.hotkey = {};
+
+            int droppedUnsupported = 0;
+
+            auto filterSlot = [&](std::map<std::string, int> const& src, bool isHdr, std::map<std::string, int>& dst) {
+                for (auto const& [k, v] : src)
+                {
+                    if (!IsPictureKey(k)) continue;
+                    auto clamped = SanitizePresetValue(k, v);
+                    if (!clamped) continue;
+                    if (clean.options.picture && !IsKeySupportedByModel(k, *clamped, targetModel))
+                    {
+                        ++droppedUnsupported;
+                        continue;
+                    }
+                    if (!clean.options.picture) continue;
+                    dst[k] = *clamped;
+                }
+                if (!isHdr)
+                    dst.erase("hdr_tone_mapping");
+                auto ctIt = dst.find("color_temp");
+                if (ctIt == dst.end() || ctIt->second != 3)
+                {
+                    dst.erase("red_gain");
+                    dst.erase("green_gain");
+                    dst.erase("blue_gain");
+                }
+            };
+
+            filterSlot(rawPreset.sdrPicture.values, false, clean.sdrPicture.values);
+            filterSlot(rawPreset.hdrPicture.values, true, clean.hdrPicture.values);
+            clean.sdrPicture.populated = !clean.sdrPicture.values.empty();
+            clean.hdrPicture.populated = !clean.hdrPicture.values.empty();
+
+            for (auto const& [k, v] : rawPreset.sharedValues)
+            {
+                auto group = KeyOptionGroup(k);
+                if (group == "picture") continue;
+                if (!OptionEnabled(clean.options, group)) continue;
+                auto clamped = SanitizePresetValue(k, v);
+                if (!clamped) continue;
+                if (!IsKeySupportedByModel(k, *clamped, targetModel))
+                {
+                    ++droppedUnsupported;
+                    continue;
+                }
+                clean.sharedValues[k] = *clamped;
+            }
+
+            size_t keptCount = clean.sdrPicture.values.size() +
+                               clean.hdrPicture.values.size() +
+                               clean.sharedValues.size();
+            if (keptCount == 0)
+            {
+                outError = (droppedUnsupported > 0)
+                    ? "当前机型不支持该预设中的任何参数"
+                    : "预设不包含有效参数";
+                return false;
+            }
+
+            outClean = std::move(clean);
+            outDroppedUnsupported = droppedUnsupported;
             return true;
         }
     }
@@ -483,6 +1003,178 @@ namespace GPro
     bool IsPictureKey(std::string_view key)
     {
         return KeyOptionGroup(key) == "picture";
+    }
+
+    char const* SystemHdrToString(SystemHdrAction action)
+    {
+        switch (action)
+        {
+        case SystemHdrAction::ForceSdr: return "sdr";
+        case SystemHdrAction::ForceHdr: return "hdr";
+        case SystemHdrAction::Unchanged:
+        default: return "unchanged";
+        }
+    }
+
+    std::optional<SystemHdrAction> ParseSystemHdrString(std::string_view s)
+    {
+        if (s == "unchanged") return SystemHdrAction::Unchanged;
+        if (s == "sdr") return SystemHdrAction::ForceSdr;
+        if (s == "hdr") return SystemHdrAction::ForceHdr;
+        return std::nullopt;
+    }
+
+    std::optional<int> SanitizePresetValue(std::string_view key, int rawValue)
+    {
+        if (key == "picture_mode")
+            return (rawValue >= 0 && rawValue <= 76) ? std::optional<int>(rawValue) : std::nullopt;
+        if (key == "light_sensor" || key == "dynamic_definition" || key == "freesync" ||
+            key == "mode_320" || key == "dynamic_crosshair" || key == "sniper_night" ||
+            key == "fps_counter_legacy" || key == "stopwatch" || key == "muted")
+            return std::clamp(rawValue, 0, 1);
+        if (key == "backlight")
+            return std::clamp(rawValue, 1, 100);
+        if (key == "black_level" || key == "contrast" || key == "saturation" ||
+            key == "hue" || key == "sharpness" || key == "volume")
+            return std::clamp(rawValue, 0, 100);
+        if (key == "color_temp")
+        {
+            switch (rawValue)
+            {
+            case 0: case 1: case 2: case 3: case 4: case 5: case 8:
+                return rawValue;
+            default:
+                return std::nullopt;
+            }
+        }
+        if (key == "red_gain" || key == "green_gain" || key == "blue_gain")
+            return std::clamp(rawValue, 524, 1524);
+        if (key == "local_dimming" || key == "hdr_tone_mapping" || key == "black_stretch")
+            return std::clamp(rawValue, 0, 3);
+        if (key == "memc" || key == "light_mode" || key == "light_color")
+            return std::clamp(rawValue, 0, 4);
+        if (key == "response_time")
+            return std::clamp(rawValue, 1, 3);
+        if (key == "gamut")
+            return std::clamp(rawValue, 0, 7);
+        if (key == "source")
+            return IsValidSource(rawValue) ? std::optional<int>(rawValue) : std::nullopt;
+        if (key == "crosshair" || key == "back_light_mode")
+            return std::clamp(rawValue, 0, 5);
+        if (key == "sniper_scope")
+        {
+            switch (rawValue)
+            {
+            case 0: case 1: case 3: case 5: case 7: case 10:
+                return rawValue;
+            default:
+                return std::nullopt;
+            }
+        }
+        if (key == "fps_counter" || key == "light_temp")
+            return std::clamp(rawValue, 0, 2);
+        if (key == "game_timer")
+        {
+            switch (rawValue)
+            {
+            case 0: case 60: case 300: case 1800: case 3600:
+                return rawValue;
+            default:
+                return std::nullopt;
+            }
+        }
+        if (key == "light_brightness")
+            return std::clamp(rawValue, 0, 14);
+        if (key == "back_light_color")
+            return std::clamp(rawValue, 0, 11);
+        if (key == "sound_output")
+        {
+            switch (rawValue)
+            {
+            case 0: case 5: case 8:
+                return rawValue;
+            default:
+                return std::nullopt;
+            }
+        }
+        return std::nullopt;
+    }
+
+    bool IsKeySupportedByModel(std::string_view key, int value, MonitorModel targetModel)
+    {
+        if (targetModel == MonitorModel::Auto) return true;
+        auto caps = CapabilitiesFor(targetModel);
+        if (key == "dynamic_definition") return caps.hasDynamicDefinition;
+        if (key == "black_stretch") return caps.hasBlackStretch;
+        if (key == "game_timer") return caps.hasGameTimer;
+        if (key == "stopwatch") return caps.hasStopwatch;
+        if (key == "fps_counter") return !caps.fpsBinaryOnly;
+        if (key == "fps_counter_legacy") return caps.fpsBinaryOnly;
+        if (key == "light_mode" || key == "light_brightness" || key == "light_temp" || key == "light_color")
+            return !caps.hasBackRgbLight;
+        if (key == "back_light_mode" || key == "back_light_color")
+            return caps.hasBackRgbLight;
+        if (key == "source" && value == 30) return caps.hasUsbC;
+        if (key == "sound_output" && value == 8) return caps.hasEarc;
+        return true;
+    }
+
+    PresetOptions InferOptionsFromPreset(PresetGroup const& preset)
+    {
+        PresetOptions opts{ false, false, false, false, false, false };
+        opts.picture = !preset.sdrPicture.values.empty() || !preset.hdrPicture.values.empty();
+        for (auto const& [k, v] : preset.sharedValues)
+        {
+            (void)v;
+            auto group = KeyOptionGroup(k);
+            if (group == "display_sync") opts.displaySync = true;
+            else if (group == "game_tools") opts.gameTools = true;
+            else if (group == "screen_light") opts.screenLight = true;
+            else if (group == "audio") opts.audio = true;
+            else if (group == "input_source") opts.inputSource = true;
+        }
+        if (!opts.picture && !opts.displaySync && !opts.gameTools &&
+            !opts.screenLight && !opts.audio && !opts.inputSource)
+        {
+            opts.picture = true;
+        }
+        return opts;
+    }
+
+    PresetGroup SanitizePresetForExport(PresetGroup const& preset)
+    {
+        PresetGroup out = preset;
+        out.id.clear();
+        out.hotkey = {};
+        if (!out.options.picture)
+        {
+            out.sdrPicture.values.clear();
+            out.sdrPicture.populated = false;
+            out.hdrPicture.values.clear();
+            out.hdrPicture.populated = false;
+        }
+        else
+        {
+            std::map<std::string, int> sdrClean;
+            std::map<std::string, int> hdrClean;
+            SanitizePictureSlotMap(out.sdrPicture.values, false, sdrClean);
+            SanitizePictureSlotMap(out.hdrPicture.values, true, hdrClean);
+            out.sdrPicture.values = std::move(sdrClean);
+            out.sdrPicture.populated = !out.sdrPicture.values.empty();
+            out.hdrPicture.values = std::move(hdrClean);
+            out.hdrPicture.populated = !out.hdrPicture.values.empty();
+        }
+
+        std::map<std::string, int> sharedClean;
+        for (auto const& [k, v] : out.sharedValues)
+        {
+            auto group = KeyOptionGroup(k);
+            if (group == "picture" || !OptionEnabled(out.options, group)) continue;
+            if (auto clamped = SanitizePresetValue(k, v))
+                sharedClean[k] = *clamped;
+        }
+        out.sharedValues = std::move(sharedClean);
+        return out;
     }
 
     PictureSlot CapturePictureSlot(MonitorState const& state, bool isHdr)
@@ -790,19 +1482,19 @@ namespace GPro
     std::string PresetStore::SaveToJson() const
     {
         std::ostringstream os;
-        os << "{\"version\":1,"
+        os << "{\"version\":2,"
            << "\"activePresetId\":\"" << EscapeJson(m_activePresetId) << "\",";
         if (m_baseline)
         {
             os << "\"baseline\":";
-            WritePreset(os, *m_baseline);
+            WritePreset(os, *m_baseline, false);
             os << ",";
         }
         os << "\"presets\":[";
         for (size_t i = 0; i < m_presets.size(); ++i)
         {
             if (i > 0) os << ",";
-            WritePreset(os, m_presets[i]);
+            WritePreset(os, m_presets[i], false);
         }
         os << "]}";
         return os.str();
@@ -817,11 +1509,15 @@ namespace GPro
         auto list = root->Get("presets");
         if (!list || list->type != JsonVal::Type::Array) return false;
 
+        int version = 1;
+        if (auto ver = root->Get("version"); ver && ver->type == JsonVal::Type::Int)
+            version = static_cast<int>(ver->intVal);
+
         std::vector<PresetGroup> parsed;
         std::unordered_set<std::string> seenIds;
         for (auto const& item : list->arrVal)
         {
-            auto p = ReadPreset(item);
+            auto p = ReadPreset(item, true);
             if (p && seenIds.insert(p->id).second)
                 parsed.push_back(std::move(*p));
         }
@@ -829,7 +1525,7 @@ namespace GPro
         m_presets = std::move(parsed);
         m_baseline.reset();
         if (auto base = root->Get("baseline"))
-            m_baseline = ReadPreset(*base);
+            m_baseline = ReadPreset(*base, true);
 
         m_activePresetId.clear();
         if (auto act = root->Get("activePresetId"); act && act->type == JsonVal::Type::String)
@@ -837,6 +1533,7 @@ namespace GPro
             if (FindById(act->strVal))
                 m_activePresetId = act->strVal;
         }
+        m_loadedVersion = version;
         return true;
     }
 
@@ -847,7 +1544,28 @@ namespace GPro
         if (!file) return false;
         std::ostringstream ss;
         ss << file.rdbuf();
-        return LoadFromJson(ss.str());
+        file.close();
+        std::string rawText = ss.str();
+        if (!LoadFromJson(rawText)) return false;
+
+        if (m_loadedVersion < 2)
+        {
+            std::error_code ec;
+            std::string bakName = fsPath.stem().u8string() + ".v1.bak" + fsPath.extension().u8string();
+            auto bakPath = fsPath.parent_path() / std::filesystem::u8path(bakName);
+            if (!std::filesystem::exists(bakPath, ec))
+            {
+                std::ofstream bak(bakPath, std::ios::binary | std::ios::trunc);
+                if (bak)
+                {
+                    bak.write(rawText.data(), static_cast<std::streamsize>(rawText.size()));
+                    bak.flush();
+                }
+            }
+            if (SaveToFile(path))
+                m_loadedVersion = 2;
+        }
+        return true;
     }
 
     bool PresetStore::SaveToFile(std::string const& path) const
@@ -869,6 +1587,289 @@ namespace GPro
         std::filesystem::rename(tmpPath, dstPath, ec);
         return !ec;
 #endif
+    }
+
+    std::string PresetStore::ExportPresetsToJson(std::vector<std::string> const& ids, MonitorModel sourceModel) const
+    {
+        std::vector<PresetGroup> items;
+        if (ids.empty())
+        {
+            items.reserve(m_presets.size());
+            for (auto const& p : m_presets)
+                items.push_back(SanitizePresetForExport(p));
+        }
+        else
+        {
+            items.reserve(ids.size());
+            for (auto const& id : ids)
+            {
+                if (auto const* p = FindById(id))
+                    items.push_back(SanitizePresetForExport(*p));
+            }
+        }
+
+        std::ostringstream os;
+        os << "{\"format\":\"gpro-presets\",\"version\":2,"
+           << "\"sourceModel\":\"" << EscapeJson(MonitorModelKey(sourceModel)) << "\","
+           << "\"presets\":[";
+        for (size_t i = 0; i < items.size(); ++i)
+        {
+            if (i > 0) os << ",";
+            WritePreset(os, items[i], true);
+        }
+        os << "]}";
+        return os.str();
+    }
+
+    std::string PresetStore::EncodeShareCode(PresetGroup const& preset, MonitorModel sourceModel)
+    {
+        PresetGroup clean = SanitizePresetForExport(preset);
+        std::vector<uint8_t> bin;
+        bin.reserve(128);
+
+        uint8_t modelCode = ModelToShareCode(sourceModel);
+        uint8_t sysHdr = static_cast<uint8_t>(static_cast<int>(clean.systemHdr) & 0x03);
+        uint8_t header = static_cast<uint8_t>((1 << 4) | ((modelCode & 0x03) << 2) | sysHdr);
+        bin.push_back(header);
+
+        uint8_t optMask = 0;
+        if (clean.options.picture)     optMask |= 0x01;
+        if (clean.options.displaySync) optMask |= 0x02;
+        if (clean.options.gameTools)   optMask |= 0x04;
+        if (clean.options.screenLight) optMask |= 0x08;
+        if (clean.options.audio)       optMask |= 0x10;
+        if (clean.options.inputSource) optMask |= 0x20;
+        bin.push_back(optMask);
+
+        std::string truncName = TruncateUtf8Bytes(clean.name, 60);
+        bin.push_back(static_cast<uint8_t>(truncName.size()));
+        bin.insert(bin.end(), truncName.begin(), truncName.end());
+
+        WriteShareSection(bin, clean.sdrPicture.values);
+        WriteShareSection(bin, clean.hdrPicture.values);
+        WriteShareSection(bin, clean.sharedValues);
+
+        uint16_t crc = Crc16CcittFalse(bin, bin.size());
+        bin.push_back(static_cast<uint8_t>((crc >> 8) & 0xFF));
+        bin.push_back(static_cast<uint8_t>(crc & 0xFF));
+
+        return "GPROU:" + Base64UrlEncode(bin);
+    }
+
+    std::string PresetStore::ExportShareCode(std::string_view id, MonitorModel sourceModel) const
+    {
+        auto const* p = FindById(id);
+        if (!p) return {};
+        return EncodeShareCode(*p, sourceModel);
+    }
+
+    std::vector<std::pair<PresetGroup, MonitorModel>> PresetStore::DecodeShareCodes(
+        std::string_view text, std::string* outError)
+    {
+        std::vector<std::pair<PresetGroup, MonitorModel>> results;
+        bool foundPrefix = false;
+        bool sawFutureVersion = false;
+
+        size_t searchPos = 0;
+        while (searchPos < text.size())
+        {
+            size_t pos = FindPrefixCaseInsensitive(text, searchPos);
+            if (pos == std::string_view::npos) break;
+            foundPrefix = true;
+            size_t payloadStart = pos + 6;
+            searchPos = payloadStart;
+
+            auto tryCandidate = [&](std::string const& candidate) -> std::optional<std::pair<PresetGroup, MonitorModel>> {
+                if (candidate.empty()) return std::nullopt;
+                auto bytes = Base64UrlDecode(candidate);
+                if (!bytes) return std::nullopt;
+                PresetGroup preset;
+                MonitorModel model = MonitorModel::Auto;
+                auto status = DecodeShareBinary(*bytes, preset, model);
+                if (status == BinaryDecodeStatus::Ok)
+                    return std::make_pair(std::move(preset), model);
+                if (status == BinaryDecodeStatus::FutureVersion)
+                    sawFutureVersion = true;
+                return std::nullopt;
+            };
+
+            // Candidate 1: contiguous base64url token immediately after "GPROU:"
+            std::string contiguous;
+            size_t c1End = payloadStart;
+            while (c1End < text.size() && IsBase64UrlOrPadChar(text[c1End]))
+                contiguous.push_back(text[c1End++]);
+            if (auto decoded = tryCandidate(contiguous))
+            {
+                results.push_back(std::move(*decoded));
+                searchPos = c1End;
+                continue;
+            }
+
+            // Candidate 2: tolerate line wraps / whitespace inside pasted share code, stopping before the next prefix
+            std::string wrapped;
+            size_t c2End = payloadStart;
+            for (size_t i = payloadStart; i < text.size(); ++i)
+            {
+                char c = text[i];
+                if (c == ' ' || c == '\t' || c == '\r' || c == '\n') continue;
+                if (FindPrefixCaseInsensitive(text, i) == i) break;
+                if (!IsBase64UrlOrPadChar(c)) break;
+                wrapped.push_back(c);
+                c2End = i + 1;
+            }
+            if (wrapped != contiguous)
+            {
+                if (auto decoded = tryCandidate(wrapped))
+                {
+                    results.push_back(std::move(*decoded));
+                    searchPos = c2End;
+                    continue;
+                }
+            }
+        }
+
+        if (results.empty() && outError)
+        {
+            if (!foundPrefix)
+                *outError = "未找到 GPROU: 分享码";
+            else if (sawFutureVersion)
+                *outError = "分享码版本较新，请升级 GProControl 后导入";
+            else
+                *outError = "分享码不完整或已损坏，请检查是否复制完整";
+        }
+        return results;
+    }
+
+    std::optional<std::pair<PresetGroup, MonitorModel>> PresetStore::DecodeShareCode(
+        std::string_view text, std::string* outError)
+    {
+        auto all = DecodeShareCodes(text, outError);
+        if (all.empty()) return std::nullopt;
+        return std::move(all.front());
+    }
+
+    PresetImportResult PresetStore::ImportFromJson(std::string const& jsonText, MonitorModel targetModel)
+    {
+        PresetImportResult result;
+        JsonParser parser(jsonText);
+        auto root = parser.Parse();
+        if (!root || root->type != JsonVal::Type::Object)
+        {
+            result.error = "JSON 格式无效，无法解析预设文件";
+            return result;
+        }
+
+        if (auto sm = root->Get("sourceModel"); sm && sm->type == JsonVal::Type::String)
+            result.sourceModel = ParseMonitorModel(sm->strVal);
+
+        std::vector<PresetGroup> rawPresets;
+        if (auto list = root->Get("presets"))
+        {
+            if (list->type != JsonVal::Type::Array)
+            {
+                result.error = "JSON 格式无效：presets 字段不是数组";
+                return result;
+            }
+            for (auto const& item : list->arrVal)
+            {
+                if (auto p = ReadPreset(item, false))
+                    rawPresets.push_back(std::move(*p));
+            }
+        }
+        else if (root->Get("sdr") || root->Get("sdrPicture") ||
+                 root->Get("hdr") || root->Get("hdrPicture") ||
+                 root->Get("shared"))
+        {
+            if (auto p = ReadPreset(*root, false))
+                rawPresets.push_back(std::move(*p));
+        }
+
+        if (rawPresets.empty())
+        {
+            result.error = "文件中未找到有效的预设数据";
+            return result;
+        }
+
+        result.modelMismatch = (result.sourceModel != MonitorModel::Auto &&
+                                targetModel != MonitorModel::Auto &&
+                                result.sourceModel != targetModel);
+
+        std::string lastError;
+        for (auto const& raw : rawPresets)
+        {
+            PresetGroup clean;
+            int dropped = 0;
+            std::string err;
+            if (!FilterPresetForImport(raw, targetModel, clean, dropped, err))
+            {
+                result.droppedUnsupportedKeys += dropped;
+                lastError = std::move(err);
+                continue;
+            }
+            result.droppedUnsupportedKeys += dropped;
+            clean.id = GenerateUniqueId("preset");
+            clean.name = MakeUniqueName(clean.name);
+            result.importedIds.push_back(clean.id);
+            result.importedNames.push_back(clean.name);
+            m_presets.push_back(std::move(clean));
+        }
+
+        if (result.importedIds.empty())
+        {
+            result.error = lastError.empty() ? "文件中未找到有效的预设数据" : lastError;
+            return result;
+        }
+        result.ok = true;
+        return result;
+    }
+
+    PresetImportResult PresetStore::ImportFromShareCode(std::string_view text, MonitorModel targetModel)
+    {
+        PresetImportResult result;
+        auto decodedList = DecodeShareCodes(text, &result.error);
+        if (decodedList.empty()) return result;
+
+        MonitorModel firstNonAutoModel = MonitorModel::Auto;
+        MonitorModel firstMismatchModel = MonitorModel::Auto;
+        std::string lastError;
+
+        for (auto const& [rawPreset, srcModel] : decodedList)
+        {
+            if (srcModel != MonitorModel::Auto && firstNonAutoModel == MonitorModel::Auto)
+                firstNonAutoModel = srcModel;
+            if (srcModel != MonitorModel::Auto && targetModel != MonitorModel::Auto && srcModel != targetModel)
+            {
+                result.modelMismatch = true;
+                if (firstMismatchModel == MonitorModel::Auto)
+                    firstMismatchModel = srcModel;
+            }
+
+            PresetGroup clean;
+            int dropped = 0;
+            std::string err;
+            if (!FilterPresetForImport(rawPreset, targetModel, clean, dropped, err))
+            {
+                result.droppedUnsupportedKeys += dropped;
+                lastError = std::move(err);
+                continue;
+            }
+
+            result.droppedUnsupportedKeys += dropped;
+            clean.id = GenerateUniqueId("preset");
+            clean.name = MakeUniqueName(clean.name);
+            result.importedIds.push_back(clean.id);
+            result.importedNames.push_back(clean.name);
+            m_presets.push_back(std::move(clean));
+        }
+
+        result.sourceModel = (firstMismatchModel != MonitorModel::Auto) ? firstMismatchModel : firstNonAutoModel;
+        if (result.importedIds.empty())
+        {
+            result.error = lastError.empty() ? "未找到有效的分享码预设" : lastError;
+            return result;
+        }
+        result.ok = true;
+        return result;
     }
 
     PresetGroup const* PresetStore::FindById(std::string_view id) const

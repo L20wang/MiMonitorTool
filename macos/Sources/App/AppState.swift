@@ -589,11 +589,45 @@ final class AppState: ObservableObject {
         }
     }
 
-    func captureCurrentAsPreset(name: String) {
-        _ = presetStore.captureNew(name: name, from: monitor)
+    func captureCurrentAsPreset(name: String, options: PresetOptions = PresetOptions()) {
+        _ = presetStore.captureNew(name: name, from: monitor, options: options)
         presets = presetStore.presets
         activePresetId = presetStore.activePresetId
         presetStore.save(to: Config.presetsFileURL())
+    }
+
+    func updatePresetOptions(id: String, options: PresetOptions) {
+        guard presetStore.updateOptions(id: id, options: options) else { return }
+        presets = presetStore.presets
+        presetStore.save(to: Config.presetsFileURL())
+    }
+
+    func exportPresetsJson() -> String {
+        presetStore.exportPresetsToJson(sourceModel: effectiveModel)
+    }
+
+    func exportShareCode(id: String) -> String? {
+        presetStore.exportShareCode(id: id, sourceModel: effectiveModel)
+    }
+
+    func importPresetsFromJson(_ json: String) -> PresetImportResult {
+        let result = presetStore.importFromJson(json, targetModel: effectiveModel)
+        if result.ok {
+            presets = presetStore.presets
+            activePresetId = presetStore.activePresetId
+            presetStore.save(to: Config.presetsFileURL())
+        }
+        return result
+    }
+
+    func importPresetFromShareCode(_ text: String) -> PresetImportResult {
+        let result = presetStore.importFromShareCode(text, targetModel: effectiveModel)
+        if result.ok {
+            presets = presetStore.presets
+            activePresetId = presetStore.activePresetId
+            presetStore.save(to: Config.presetsFileURL())
+        }
+        return result
     }
 
     func deletePreset(id: String) {

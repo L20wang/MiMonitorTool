@@ -61,6 +61,11 @@ private:
     void LoadSlotFieldsToEditor(bool hdrSlot);
     void SaveSlotFieldsFromEditor(bool hdrSlot);
     void UpdatePresetSectionVisibility();
+    void ShowPresetActionFeedback(winrt::Microsoft::UI::Xaml::Controls::InfoBarSeverity severity, std::wstring const& message);
+    void CopySelectedShareCode();
+    void ImportShareCodeFromInput();
+    void ExportPresetsFile();
+    void ImportPresetsFile();
     void RebuildScanResults(std::string const& json);
     void RefreshDisplaysList();
     void ResizeToContent();
@@ -194,6 +199,9 @@ private:
     winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_edMuted{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ComboBox m_edSource{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::InfoBar m_presetInfo{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::Border m_shareImportCard{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::TextBox m_shareCodeInput{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::InfoBar m_presetActionInfo{ nullptr };
 
     // System Tab
     std::vector<HdrMonitor::DisplayInfo> m_displays;

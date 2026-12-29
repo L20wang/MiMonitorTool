@@ -15,13 +15,446 @@ enum SystemHdrAction: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+struct PresetOptions: Codable, Equatable {
+    var picture: Bool = true
+    var displaySync: Bool = false
+    var gameTools: Bool = false
+    var screenLight: Bool = false
+    var audio: Bool = false
+    var inputSource: Bool = false
+
+    enum CodingKeys: String, CodingKey {
+        case picture, displaySync, gameTools, screenLight, audio, inputSource
+    }
+
+    init(
+        picture: Bool = true,
+        displaySync: Bool = false,
+        gameTools: Bool = false,
+        screenLight: Bool = false,
+        audio: Bool = false,
+        inputSource: Bool = false
+    ) {
+        self.picture = picture
+        self.displaySync = displaySync
+        self.gameTools = gameTools
+        self.screenLight = screenLight
+        self.audio = audio
+        self.inputSource = inputSource
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        picture = try c.decodeIfPresent(Bool.self, forKey: .picture) ?? true
+        displaySync = try c.decodeIfPresent(Bool.self, forKey: .displaySync) ?? false
+        gameTools = try c.decodeIfPresent(Bool.self, forKey: .gameTools) ?? false
+        screenLight = try c.decodeIfPresent(Bool.self, forKey: .screenLight) ?? false
+        audio = try c.decodeIfPresent(Bool.self, forKey: .audio) ?? false
+        inputSource = try c.decodeIfPresent(Bool.self, forKey: .inputSource) ?? false
+    }
+
+    func isEnabled(group: String) -> Bool {
+        switch group {
+        case "picture": return picture
+        case "display_sync": return displaySync
+        case "game_tools": return gameTools
+        case "screen_light": return screenLight
+        case "audio": return audio
+        case "input_source": return inputSource
+        default: return true
+        }
+    }
+
+    var summaryText: String {
+        var parts: [String] = []
+        if picture { parts.append("画面") }
+        if displaySync { parts.append("同步") }
+        if gameTools { parts.append("游戏") }
+        if screenLight { parts.append("灯光") }
+        if audio { parts.append("音频") }
+        if inputSource { parts.append("信号源") }
+        return parts.isEmpty ? "未勾选分组" : parts.joined(separator: "·")
+    }
+}
+
+struct HotkeyBinding: Codable, Equatable {
+    var modifiers: UInt32 = 0
+    var vk: UInt32 = 0
+
+    enum CodingKeys: String, CodingKey {
+        case modifiers, vk
+    }
+
+    init(modifiers: UInt32 = 0, vk: UInt32 = 0) {
+        self.modifiers = modifiers
+        self.vk = vk
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        modifiers = try c.decodeIfPresent(UInt32.self, forKey: .modifiers) ?? 0
+        vk = try c.decodeIfPresent(UInt32.self, forKey: .vk) ?? 0
+    }
+}
+
+struct PresetImportResult: Equatable {
+    var ok: Bool = false
+    var error: String = ""
+    var importedIds: [String] = []
+    var importedNames: [String] = []
+    var sourceModel: MonitorModel = .auto
+    var modelMismatch: Bool = false
+    var droppedUnsupportedKeys: Int = 0
+}
+
+enum PresetSchema {
+    static let validColorTemps: Set<Int> = [0, 1, 2, 3, 4, 5, 8]
+    static let validSniperScopes: Set<Int> = [0, 1, 3, 5, 7, 10]
+    static let validGameTimers: Set<Int> = [0, 60, 300, 1800, 3600]
+    static let validSoundOutputs: Set<Int> = [0, 5, 8]
+
+    static func keyOptionGroup(_ key: String) -> String {
+        switch key {
+        case "source":
+            return "input_source"
+        case "freesync", "mode_320":
+            return "display_sync"
+        case "crosshair", "dynamic_crosshair", "sniper_scope", "sniper_night",
+             "fps_counter", "fps_counter_legacy", "stopwatch", "game_timer":
+            return "game_tools"
+        case "light_mode", "light_brightness", "light_temp", "light_color",
+             "back_light_mode", "back_light_color":
+            return "screen_light"
+        case "sound_output", "volume", "muted":
+            return "audio"
+        default:
+            return "picture"
+        }
+    }
+
+    static func isPictureKey(_ key: String) -> Bool {
+        keyOptionGroup(key) == "picture"
+    }
+
+    static func systemHdrString(fromInt value: Int) -> String {
+        switch value {
+        case 1: return "sdr"
+        case 2: return "hdr"
+        default: return "unchanged"
+        }
+    }
+
+    static func systemHdrInt(fromString value: String) -> Int {
+        switch value {
+        case "sdr": return 1
+        case "hdr": return 2
+        default: return 0
+        }
+    }
+
+    static func primaryPictureMode(_ mode: Int) -> Int? {
+        if mode == 14 || mode == 18 || (mode >= 69 && mode <= 73) || (mode >= 30 && mode <= 34) {
+            return 14
+        }
+        if MonitorMappings.isGamePictureMode(mode) {
+            return 10
+        }
+        if mode == 9 || mode == 17 {
+            return 9
+        }
+        return nil
+    }
+
+    static func resolveTargetPictureMode(_ mode: Int, isHdr: Bool) -> Int {
+        guard let primary = primaryPictureMode(mode) else { return mode }
+        if isHdr {
+            if MonitorMappings.isHdrPictureMode(mode) { return mode }
+            if primary == 14 { return 18 }
+            if primary == 10 { return 16 }
+            if primary == 9 { return 17 }
+        } else {
+            if !MonitorMappings.isHdrPictureMode(mode) { return mode }
+            return primary
+        }
+        return mode
+    }
+
+    private static func clamp(_ value: Int, _ low: Int, _ high: Int) -> Int {
+        min(max(value, low), high)
+    }
+
+    static func sanitizeValue(key: String, value: Int) -> Int? {
+        switch key {
+        case "picture_mode":
+            return (0...76).contains(value) ? value : nil
+        case "light_sensor", "dynamic_definition", "freesync", "mode_320",
+             "dynamic_crosshair", "sniper_night", "fps_counter_legacy", "stopwatch", "muted":
+            return clamp(value, 0, 1)
+        case "backlight":
+            return clamp(value, 1, 100)
+        case "black_level", "contrast", "saturation", "hue", "sharpness", "volume":
+            return clamp(value, 0, 100)
+        case "color_temp":
+            return validColorTemps.contains(value) ? value : nil
+        case "red_gain", "green_gain", "blue_gain":
+            return clamp(value, 524, 1524)
+        case "local_dimming", "hdr_tone_mapping", "black_stretch":
+            return clamp(value, 0, 3)
+        case "memc", "light_mode", "light_color":
+            return clamp(value, 0, 4)
+        case "response_time":
+            return clamp(value, 1, 3)
+        case "gamut":
+            return clamp(value, 0, 7)
+        case "source":
+            return SourceItem.isValid(value) ? value : nil
+        case "crosshair", "back_light_mode":
+            return clamp(value, 0, 5)
+        case "sniper_scope":
+            return validSniperScopes.contains(value) ? value : nil
+        case "fps_counter", "light_temp":
+            return clamp(value, 0, 2)
+        case "game_timer":
+            return validGameTimers.contains(value) ? value : nil
+        case "light_brightness":
+            return clamp(value, 0, 14)
+        case "back_light_color":
+            return clamp(value, 0, 11)
+        case "sound_output":
+            return validSoundOutputs.contains(value) ? value : nil
+        default:
+            return nil
+        }
+    }
+
+    static func isKeySupported(key: String, value: Int, model: MonitorModel) -> Bool {
+        if model == .auto { return true }
+        let caps = model.capabilities
+        switch key {
+        case "dynamic_definition": return caps.hasDynamicDefinition
+        case "black_stretch": return caps.hasBlackStretch
+        case "game_timer": return caps.hasGameTimer
+        case "stopwatch": return caps.hasStopwatch
+        case "fps_counter": return !caps.fpsBinaryOnly
+        case "fps_counter_legacy": return caps.fpsBinaryOnly
+        case "light_mode", "light_brightness", "light_temp", "light_color":
+            return !caps.hasBackRgbLight
+        case "back_light_mode", "back_light_color":
+            return caps.hasBackRgbLight
+        case "source":
+            return value == 30 ? caps.hasUsbC : true
+        case "sound_output":
+            return value == 8 ? caps.hasEarc : true
+        default:
+            return true
+        }
+    }
+
+    static func inferOptions(sdr: [String: Int], hdr: [String: Int], shared: [String: Int]) -> PresetOptions {
+        var opts = PresetOptions(
+            picture: !sdr.isEmpty || !hdr.isEmpty,
+            displaySync: false,
+            gameTools: false,
+            screenLight: false,
+            audio: false,
+            inputSource: false
+        )
+        for key in shared.keys {
+            switch keyOptionGroup(key) {
+            case "display_sync": opts.displaySync = true
+            case "game_tools": opts.gameTools = true
+            case "screen_light": opts.screenLight = true
+            case "audio": opts.audio = true
+            case "input_source": opts.inputSource = true
+            default: break
+            }
+        }
+        if !opts.picture && !opts.displaySync && !opts.gameTools &&
+            !opts.screenLight && !opts.audio && !opts.inputSource {
+            opts.picture = true
+        }
+        return opts
+    }
+
+    static func sanitizePictureSlot(_ src: [String: Int], isHdr: Bool) -> [String: Int] {
+        var dst: [String: Int] = [:]
+        for (k, v) in src where isPictureKey(k) {
+            if let clamped = sanitizeValue(key: k, value: v) {
+                dst[k] = clamped
+            }
+        }
+        if !isHdr {
+            dst.removeValue(forKey: "hdr_tone_mapping")
+        }
+        if dst["color_temp"] != 3 {
+            dst.removeValue(forKey: "red_gain")
+            dst.removeValue(forKey: "green_gain")
+            dst.removeValue(forKey: "blue_gain")
+        }
+        return dst
+    }
+
+    static func sanitizeForExport(_ preset: PresetGroup) -> PresetGroup {
+        var out = preset
+        out.id = ""
+        out.hotkey = nil
+        out.showInQuickPanel = nil
+        out.sdrPopulated = nil
+        out.hdrPopulated = nil
+
+        if out.options.picture {
+            out.sdr = sanitizePictureSlot(out.sdr, isHdr: false)
+            out.hdr = sanitizePictureSlot(out.hdr, isHdr: true)
+        } else {
+            out.sdr = [:]
+            out.hdr = [:]
+        }
+
+        var sharedClean: [String: Int] = [:]
+        for (k, v) in out.shared {
+            let group = keyOptionGroup(k)
+            guard group != "picture", out.options.isEnabled(group: group) else { continue }
+            if let clamped = sanitizeValue(key: k, value: v) {
+                sharedClean[k] = clamped
+            }
+        }
+        out.shared = sharedClean
+        return out
+    }
+}
+
+private struct AnyCodingKey: CodingKey {
+    var stringValue: String
+    var intValue: Int? { nil }
+    init?(stringValue: String) { self.stringValue = stringValue }
+    init?(intValue: Int) { return nil }
+}
+
+private func decodeLossyIntMap<K: CodingKey>(from container: KeyedDecodingContainer<K>, forKey key: K) -> [String: Int] {
+    guard let nested = try? container.nestedContainer(keyedBy: AnyCodingKey.self, forKey: key) else {
+        return [:]
+    }
+    var result: [String: Int] = [:]
+    for k in nested.allKeys {
+        if let v = try? nested.decode(Int.self, forKey: k) {
+            result[k.stringValue] = v
+        } else if let b = try? nested.decode(Bool.self, forKey: k) {
+            result[k.stringValue] = b ? 1 : 0
+        }
+    }
+    return result
+}
+
 struct PresetGroup: Codable, Identifiable, Equatable {
     var id: String
     var name: String
+    var icon: String? = nil
+    var showInQuickPanel: Bool? = nil
     var systemHdr: String = "unchanged"
+    var options: PresetOptions = PresetOptions()
+    var hotkey: HotkeyBinding? = nil
     var sdr: [String: Int] = [:]
     var hdr: [String: Int] = [:]
     var shared: [String: Int] = [:]
+    var sdrPopulated: Bool? = nil
+    var hdrPopulated: Bool? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, icon, showInQuickPanel, systemHdr, options, hotkey
+        case sdr, hdr, shared
+        case sdrPicture, hdrPicture, sdrPopulated, hdrPopulated
+    }
+
+    init(
+        id: String,
+        name: String,
+        icon: String? = nil,
+        showInQuickPanel: Bool? = nil,
+        systemHdr: String = "unchanged",
+        options: PresetOptions = PresetOptions(),
+        hotkey: HotkeyBinding? = nil,
+        sdr: [String: Int] = [:],
+        hdr: [String: Int] = [:],
+        shared: [String: Int] = [:],
+        sdrPopulated: Bool? = nil,
+        hdrPopulated: Bool? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.icon = icon
+        self.showInQuickPanel = showInQuickPanel
+        self.systemHdr = systemHdr
+        self.options = options
+        self.hotkey = hotkey
+        self.sdr = sdr
+        self.hdr = hdr
+        self.shared = shared
+        self.sdrPopulated = sdrPopulated
+        self.hdrPopulated = hdrPopulated
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(String.self, forKey: .id) ?? ""
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? "导入预设"
+        icon = try c.decodeIfPresent(String.self, forKey: .icon)
+        showInQuickPanel = try c.decodeIfPresent(Bool.self, forKey: .showInQuickPanel)
+
+        if let strHdr = try? c.decode(String.self, forKey: .systemHdr) {
+            systemHdr = SystemHdrAction(rawValue: strHdr)?.rawValue ?? "unchanged"
+        } else if let intHdr = try? c.decode(Int.self, forKey: .systemHdr) {
+            systemHdr = PresetSchema.systemHdrString(fromInt: intHdr)
+        } else {
+            systemHdr = "unchanged"
+        }
+
+        hotkey = try c.decodeIfPresent(HotkeyBinding.self, forKey: .hotkey)
+
+        if c.contains(.sdr) {
+            sdr = decodeLossyIntMap(from: c, forKey: .sdr)
+        } else if c.contains(.sdrPicture) {
+            sdr = decodeLossyIntMap(from: c, forKey: .sdrPicture)
+        } else {
+            sdr = [:]
+        }
+
+        if c.contains(.hdr) {
+            hdr = decodeLossyIntMap(from: c, forKey: .hdr)
+        } else if c.contains(.hdrPicture) {
+            hdr = decodeLossyIntMap(from: c, forKey: .hdrPicture)
+        } else {
+            hdr = [:]
+        }
+
+        if c.contains(.shared) {
+            shared = decodeLossyIntMap(from: c, forKey: .shared)
+        } else {
+            shared = [:]
+        }
+
+        sdrPopulated = try c.decodeIfPresent(Bool.self, forKey: .sdrPopulated)
+        hdrPopulated = try c.decodeIfPresent(Bool.self, forKey: .hdrPopulated)
+
+        if c.contains(.options), let decodedOpts = try? c.decode(PresetOptions.self, forKey: .options) {
+            options = decodedOpts
+        } else {
+            options = PresetSchema.inferOptions(sdr: sdr, hdr: hdr, shared: shared)
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        if !id.isEmpty { try c.encode(id, forKey: .id) }
+        try c.encode(name, forKey: .name)
+        if let icon, !icon.isEmpty { try c.encode(icon, forKey: .icon) }
+        if let showInQuickPanel { try c.encode(showInQuickPanel, forKey: .showInQuickPanel) }
+        try c.encode(systemHdr, forKey: .systemHdr)
+        try c.encode(options, forKey: .options)
+        if let hotkey { try c.encode(hotkey, forKey: .hotkey) }
+        try c.encode(sdr, forKey: .sdr)
+        try c.encode(hdr, forKey: .hdr)
+        try c.encode(shared, forKey: .shared)
+    }
 
     var systemHdrAction: SystemHdrAction {
         get { SystemHdrAction(rawValue: systemHdr) ?? .unchanged }
@@ -29,25 +462,525 @@ struct PresetGroup: Codable, Identifiable, Equatable {
     }
 
     func composePayload(isHdr: Bool) -> [String: Int] {
-        var result = shared
-        let slot = isHdr ? hdr : sdr
-        for (k, v) in slot { result[k] = v }
-        return result
+        var out: [String: Int] = [:]
+
+        for (key, value) in shared {
+            let group = PresetSchema.keyOptionGroup(key)
+            if group != "picture" && options.isEnabled(group: group) {
+                out[key] = value
+            }
+        }
+
+        if options.picture {
+            let preferred = isHdr ? hdr : sdr
+            let preferredPop = (isHdr ? hdrPopulated : sdrPopulated) ?? !preferred.isEmpty
+            let fallback = isHdr ? sdr : hdr
+            let fallbackPop = (isHdr ? sdrPopulated : hdrPopulated) ?? !fallback.isEmpty
+
+            if preferredPop && !preferred.isEmpty {
+                for (k, v) in preferred where PresetSchema.isPictureKey(k) {
+                    out[k] = (k == "picture_mode") ? PresetSchema.resolveTargetPictureMode(v, isHdr: isHdr) : v
+                }
+            } else if fallbackPop && !fallback.isEmpty {
+                if let pm = fallback["picture_mode"] {
+                    out["picture_mode"] = PresetSchema.resolveTargetPictureMode(pm, isHdr: isHdr)
+                }
+            }
+        }
+
+        if out["color_temp"] != 3 {
+            out.removeValue(forKey: "red_gain")
+            out.removeValue(forKey: "green_gain")
+            out.removeValue(forKey: "blue_gain")
+        }
+
+        let effectiveMode = out["picture_mode"] ?? (isHdr ? 18 : 14)
+        if !MonitorMappings.isHdrPictureMode(effectiveMode) {
+            out.removeValue(forKey: "hdr_tone_mapping")
+        }
+        return out
     }
 
     func composePictureSlotPayload(isHdr: Bool) -> [String: Int] {
-        isHdr ? hdr : sdr
+        var picOnly = self
+        picOnly.options.displaySync = false
+        picOnly.options.gameTools = false
+        picOnly.options.screenLight = false
+        picOnly.options.audio = false
+        picOnly.options.inputSource = false
+        return picOnly.composePayload(isHdr: isHdr)
+    }
+}
+
+enum PresetShareCodec {
+    private static let keyTable: [(id: UInt8, name: String)] = [
+        (1,  "picture_mode"),
+        (2,  "light_sensor"),
+        (3,  "backlight"),
+        (4,  "black_level"),
+        (5,  "contrast"),
+        (6,  "saturation"),
+        (7,  "hue"),
+        (8,  "sharpness"),
+        (9,  "color_temp"),
+        (10, "red_gain"),
+        (11, "green_gain"),
+        (12, "blue_gain"),
+        (13, "local_dimming"),
+        (14, "hdr_tone_mapping"),
+        (15, "dynamic_definition"),
+        (16, "black_stretch"),
+        (17, "memc"),
+        (18, "response_time"),
+        (19, "gamut"),
+        (32, "source"),
+        (33, "freesync"),
+        (34, "mode_320"),
+        (35, "crosshair"),
+        (36, "dynamic_crosshair"),
+        (37, "sniper_scope"),
+        (38, "sniper_night"),
+        (39, "fps_counter"),
+        (40, "fps_counter_legacy"),
+        (41, "stopwatch"),
+        (42, "game_timer"),
+        (43, "light_mode"),
+        (44, "light_brightness"),
+        (45, "light_temp"),
+        (46, "light_color"),
+        (47, "back_light_mode"),
+        (48, "back_light_color"),
+        (49, "sound_output"),
+        (50, "volume"),
+        (51, "muted"),
+    ]
+
+    private static let keyToId: [String: UInt8] = Dictionary(uniqueKeysWithValues: keyTable.map { ($0.name, $0.id) })
+    private static let idToKey: [UInt8: String] = Dictionary(uniqueKeysWithValues: keyTable.map { ($0.id, $0.name) })
+    private static let b64Alphabet: [UInt8] = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_".utf8)
+    private static let prefixLower: [UInt8] = Array("gprou:".utf8)
+
+    private static func modelToCode(_ model: MonitorModel) -> UInt8 {
+        switch model {
+        case .redmiGPro27U_2025: return 1
+        case .redmiGPro27U_2026: return 2
+        case .redmiGPro32U_2026: return 3
+        case .auto: return 0
+        }
+    }
+
+    private static func codeToModel(_ code: UInt8) -> MonitorModel {
+        switch code & 0x03 {
+        case 1: return .redmiGPro27U_2025
+        case 2: return .redmiGPro27U_2026
+        case 3: return .redmiGPro32U_2026
+        default: return .auto
+        }
+    }
+
+    private static func truncateUtf8Bytes(_ text: String, maxBytes: Int) -> [UInt8] {
+        let bytes = Array(text.utf8)
+        guard bytes.count > maxBytes else { return bytes }
+        var len = maxBytes
+        while len > 0 && (bytes[len] & 0xC0) == 0x80 {
+            len -= 1
+        }
+        return Array(bytes[0..<len])
+    }
+
+    private static func crc16CcittFalse(_ bytes: [UInt8], length: Int) -> UInt16 {
+        var crc: UInt16 = 0xFFFF
+        for i in 0..<length {
+            crc ^= UInt16(bytes[i]) << 8
+            for _ in 0..<8 {
+                if (crc & 0x8000) != 0 {
+                    crc = (crc << 1) ^ 0x1021
+                } else {
+                    crc = crc << 1
+                }
+            }
+        }
+        return crc
+    }
+
+    private static func appendVarint(_ out: inout [UInt8], value: UInt32) {
+        var v = value
+        while v >= 0x80 {
+            out.append(UInt8((v & 0x7F) | 0x80))
+            v >>= 7
+        }
+        out.append(UInt8(v))
+    }
+
+    private static func readVarint(_ data: [UInt8], pos: inout Int, end: Int) -> UInt32? {
+        var result: UInt32 = 0
+        var shift: UInt32 = 0
+        for _ in 0..<5 {
+            guard pos < end else { return nil }
+            let b = data[pos]
+            pos += 1
+            if shift == 28 && (b & 0xF0) != 0 { return nil }
+            result |= UInt32(b & 0x7F) << shift
+            if (b & 0x80) == 0 { return result }
+            shift += 7
+        }
+        return nil
+    }
+
+    private static func base64UrlEncode(_ data: [UInt8]) -> String {
+        var out: [UInt8] = []
+        out.reserveCapacity((data.count * 4 + 2) / 3)
+        var i = 0
+        while i + 3 <= data.count {
+            let triple = (UInt32(data[i]) << 16) | (UInt32(data[i + 1]) << 8) | UInt32(data[i + 2])
+            out.append(b64Alphabet[Int((triple >> 18) & 0x3F)])
+            out.append(b64Alphabet[Int((triple >> 12) & 0x3F)])
+            out.append(b64Alphabet[Int((triple >> 6) & 0x3F)])
+            out.append(b64Alphabet[Int(triple & 0x3F)])
+            i += 3
+        }
+        let rem = data.count - i
+        if rem == 1 {
+            let triple = UInt32(data[i]) << 16
+            out.append(b64Alphabet[Int((triple >> 18) & 0x3F)])
+            out.append(b64Alphabet[Int((triple >> 12) & 0x3F)])
+        } else if rem == 2 {
+            let triple = (UInt32(data[i]) << 16) | (UInt32(data[i + 1]) << 8)
+            out.append(b64Alphabet[Int((triple >> 18) & 0x3F)])
+            out.append(b64Alphabet[Int((triple >> 12) & 0x3F)])
+            out.append(b64Alphabet[Int((triple >> 6) & 0x3F)])
+        }
+        return String(decoding: out, as: UTF8.self)
+    }
+
+    private static func b64CharValue(_ b: UInt8) -> Int? {
+        if b >= 65 && b <= 90 { return Int(b - 65) }       // A-Z
+        if b >= 97 && b <= 122 { return Int(b - 97 + 26) } // a-z
+        if b >= 48 && b <= 57 { return Int(b - 48 + 52) }  // 0-9
+        if b == 45 { return 62 }                           // -
+        if b == 95 { return 63 }                           // _
+        return nil
+    }
+
+    private static func isB64UrlOrPad(_ b: UInt8) -> Bool {
+        b64CharValue(b) != nil || b == 61 // '='
+    }
+
+    private static func base64UrlDecode(_ raw: [UInt8]) -> [UInt8]? {
+        var bytes = raw
+        while let last = bytes.last, last == 61 {
+            bytes.removeLast()
+        }
+        guard !bytes.isEmpty, bytes.count % 4 != 1 else { return nil }
+        var out: [UInt8] = []
+        out.reserveCapacity((bytes.count * 3) / 4)
+        var i = 0
+        while i + 4 <= bytes.count {
+            guard let a = b64CharValue(bytes[i]),
+                  let b = b64CharValue(bytes[i + 1]),
+                  let c = b64CharValue(bytes[i + 2]),
+                  let d = b64CharValue(bytes[i + 3]) else { return nil }
+            let triple = (UInt32(a) << 18) | (UInt32(b) << 12) | (UInt32(c) << 6) | UInt32(d)
+            out.append(UInt8((triple >> 16) & 0xFF))
+            out.append(UInt8((triple >> 8) & 0xFF))
+            out.append(UInt8(triple & 0xFF))
+            i += 4
+        }
+        let rem = bytes.count - i
+        if rem == 2 {
+            guard let a = b64CharValue(bytes[i]),
+                  let b = b64CharValue(bytes[i + 1]) else { return nil }
+            let triple = (UInt32(a) << 18) | (UInt32(b) << 12)
+            out.append(UInt8((triple >> 16) & 0xFF))
+        } else if rem == 3 {
+            guard let a = b64CharValue(bytes[i]),
+                  let b = b64CharValue(bytes[i + 1]),
+                  let c = b64CharValue(bytes[i + 2]) else { return nil }
+            let triple = (UInt32(a) << 18) | (UInt32(b) << 12) | (UInt32(c) << 6)
+            out.append(UInt8((triple >> 16) & 0xFF))
+            out.append(UInt8((triple >> 8) & 0xFF))
+        }
+        return out
+    }
+
+    private static func writeSection(_ out: inout [UInt8], map: [String: Int]) {
+        var entries: [(keyId: UInt8, keyName: String, value: UInt32)] = []
+        entries.reserveCapacity(map.count)
+        for (k, v) in map where v >= 0 {
+            let kid = keyToId[k] ?? 0xFF
+            entries.append((kid, k, UInt32(v)))
+        }
+        entries.sort {
+            if $0.keyId != $1.keyId { return $0.keyId < $1.keyId }
+            return $0.keyName < $1.keyName
+        }
+        if entries.count > 64 { entries = Array(entries.prefix(64)) }
+        out.append(UInt8(entries.count))
+        for e in entries {
+            out.append(e.keyId)
+            if e.keyId == 0xFF {
+                let keyBytes = truncateUtf8Bytes(e.keyName, maxBytes: 255)
+                out.append(UInt8(keyBytes.count))
+                out.append(contentsOf: keyBytes)
+            }
+            appendVarint(&out, value: e.value)
+        }
+    }
+
+    private static func readSection(_ data: [UInt8], pos: inout Int, end: Int) -> [String: Int]? {
+        guard pos < end else { return nil }
+        let count = Int(data[pos])
+        pos += 1
+        guard count <= 64 else { return nil }
+        var out: [String: Int] = [:]
+        for _ in 0..<count {
+            guard pos < end else { return nil }
+            let keyId = data[pos]
+            pos += 1
+            var keyName: String?
+            if keyId == 0xFF {
+                guard pos < end else { return nil }
+                let keyLen = Int(data[pos])
+                pos += 1
+                guard pos + keyLen <= end else { return nil }
+                keyName = String(decoding: data[pos..<(pos + keyLen)], as: UTF8.self)
+                pos += keyLen
+            } else {
+                keyName = idToKey[keyId]
+            }
+            guard let val = readVarint(data, pos: &pos, end: end) else { return nil }
+            if let keyName, val <= UInt32(Int32.max) {
+                out[keyName] = Int(val)
+            }
+        }
+        return out
+    }
+
+    private enum BinaryDecodeResult {
+        case ok(PresetGroup, MonitorModel)
+        case corrupt
+        case futureVersion
+    }
+
+    private static func decodeBinary(_ data: [UInt8]) -> BinaryDecodeResult {
+        guard data.count >= 8 else { return .corrupt }
+        let end = data.count - 2
+        let expectedCrc = (UInt16(data[end]) << 8) | UInt16(data[end + 1])
+        let actualCrc = crc16CcittFalse(data, length: end)
+        guard actualCrc == expectedCrc else { return .corrupt }
+
+        var pos = 0
+        let header = data[pos]; pos += 1
+        let version = (header >> 4) & 0x0F
+        if version == 0 { return .corrupt }
+        if version > 1 { return .futureVersion }
+
+        let modelCode = (header >> 2) & 0x03
+        let sysHdr = Int(header & 0x03)
+        guard sysHdr <= 2 else { return .corrupt }
+
+        let optMask = data[pos]; pos += 1
+        let nameLen = Int(data[pos]); pos += 1
+        guard nameLen <= 60, pos + nameLen <= end else { return .corrupt }
+
+        let nameStr = String(decoding: data[pos..<(pos + nameLen)], as: UTF8.self)
+        pos += nameLen
+
+        guard let sdr = readSection(data, pos: &pos, end: end),
+              let hdr = readSection(data, pos: &pos, end: end),
+              let shared = readSection(data, pos: &pos, end: end),
+              pos == end else {
+            return .corrupt
+        }
+
+        let opts = PresetOptions(
+            picture: (optMask & 0x01) != 0,
+            displaySync: (optMask & 0x02) != 0,
+            gameTools: (optMask & 0x04) != 0,
+            screenLight: (optMask & 0x08) != 0,
+            audio: (optMask & 0x10) != 0,
+            inputSource: (optMask & 0x20) != 0
+        )
+
+        let preset = PresetGroup(
+            id: "",
+            name: nameStr.isEmpty ? "导入预设" : nameStr,
+            systemHdr: PresetSchema.systemHdrString(fromInt: sysHdr),
+            options: opts,
+            sdr: sdr,
+            hdr: hdr,
+            shared: shared
+        )
+        return .ok(preset, codeToModel(modelCode))
+    }
+
+    static func encode(_ preset: PresetGroup, sourceModel: MonitorModel) -> String {
+        let clean = PresetSchema.sanitizeForExport(preset)
+        var bin: [UInt8] = []
+        bin.reserveCapacity(128)
+
+        let modelCode = modelToCode(sourceModel)
+        let sysHdr = UInt8(PresetSchema.systemHdrInt(fromString: clean.systemHdr) & 0x03)
+        let header = UInt8((1 << 4) | ((modelCode & 0x03) << 2) | sysHdr)
+        bin.append(header)
+
+        var optMask: UInt8 = 0
+        if clean.options.picture { optMask |= 0x01 }
+        if clean.options.displaySync { optMask |= 0x02 }
+        if clean.options.gameTools { optMask |= 0x04 }
+        if clean.options.screenLight { optMask |= 0x08 }
+        if clean.options.audio { optMask |= 0x10 }
+        if clean.options.inputSource { optMask |= 0x20 }
+        bin.append(optMask)
+
+        let nameBytes = truncateUtf8Bytes(clean.name, maxBytes: 60)
+        bin.append(UInt8(nameBytes.count))
+        bin.append(contentsOf: nameBytes)
+
+        writeSection(&bin, map: clean.sdr)
+        writeSection(&bin, map: clean.hdr)
+        writeSection(&bin, map: clean.shared)
+
+        let crc = crc16CcittFalse(bin, length: bin.count)
+        bin.append(UInt8((crc >> 8) & 0xFF))
+        bin.append(UInt8(crc & 0xFF))
+
+        return "GPROU:" + base64UrlEncode(bin)
+    }
+
+    private static func matchesPrefix(in bytes: [UInt8], at idx: Int) -> Bool {
+        let pLen = prefixLower.count
+        guard idx + pLen <= bytes.count else { return false }
+        for j in 0..<pLen {
+            var b = bytes[idx + j]
+            if b >= 65 && b <= 90 { b += 32 } // ASCII lowercase
+            if b != prefixLower[j] { return false }
+        }
+        return true
+    }
+
+    static func decodeAll(_ text: String) -> (results: [(PresetGroup, MonitorModel)], error: String) {
+        let bytes = Array(text.utf8)
+        let pLen = prefixLower.count
+        var results: [(PresetGroup, MonitorModel)] = []
+        var foundPrefix = false
+        var sawFutureVersion = false
+
+        var searchPos = 0
+        while searchPos + pLen <= bytes.count {
+            var matchIdx: Int?
+            for i in searchPos...(bytes.count - pLen) {
+                if matchesPrefix(in: bytes, at: i) {
+                    matchIdx = i
+                    break
+                }
+            }
+            guard let pos = matchIdx else { break }
+            foundPrefix = true
+            let payloadStart = pos + pLen
+            searchPos = payloadStart
+
+            func tryCandidate(_ cand: [UInt8]) -> (PresetGroup, MonitorModel)? {
+                guard !cand.isEmpty, let decoded = base64UrlDecode(cand) else { return nil }
+                switch decodeBinary(decoded) {
+                case .ok(let p, let m): return (p, m)
+                case .futureVersion:
+                    sawFutureVersion = true
+                    return nil
+                case .corrupt:
+                    return nil
+                }
+            }
+
+            var contiguous: [UInt8] = []
+            var c1End = payloadStart
+            while c1End < bytes.count && isB64UrlOrPad(bytes[c1End]) {
+                contiguous.append(bytes[c1End])
+                c1End += 1
+            }
+            if let ok = tryCandidate(contiguous) {
+                results.append(ok)
+                searchPos = c1End
+                continue
+            }
+
+            var wrapped: [UInt8] = []
+            var c2End = payloadStart
+            var j = payloadStart
+            while j < bytes.count {
+                let b = bytes[j]
+                if b == 32 || b == 9 || b == 13 || b == 10 {
+                    j += 1
+                    continue
+                }
+                if matchesPrefix(in: bytes, at: j) { break }
+                if !isB64UrlOrPad(b) { break }
+                wrapped.append(b)
+                c2End = j + 1
+                j += 1
+            }
+            if wrapped != contiguous, let ok = tryCandidate(wrapped) {
+                results.append(ok)
+                searchPos = c2End
+                continue
+            }
+        }
+
+        if results.isEmpty {
+            if !foundPrefix {
+                return ([], "未找到 GPROU: 分享码")
+            }
+            if sawFutureVersion {
+                return ([], "分享码版本较新，请升级 GProControl 后导入")
+            }
+            return ([], "分享码不完整或已损坏，请检查是否复制完整")
+        }
+        return (results, "")
+    }
+
+    static func decode(_ text: String) -> (result: (PresetGroup, MonitorModel)?, error: String) {
+        let all = decodeAll(text)
+        return (all.results.first, all.error)
     }
 }
 
 final class PresetStore {
     struct FileDocument: Codable {
-        var version: Int = 1
+        var version: Int = 2
         var activePresetId: String = ""
+        var baseline: PresetGroup? = nil
         var presets: [PresetGroup] = []
+
+        enum CodingKeys: String, CodingKey {
+            case version, activePresetId, baseline, presets
+        }
+
+        init(version: Int = 2, activePresetId: String = "", baseline: PresetGroup? = nil, presets: [PresetGroup] = []) {
+            self.version = version
+            self.activePresetId = activePresetId
+            self.baseline = baseline
+            self.presets = presets
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 1
+            activePresetId = try c.decodeIfPresent(String.self, forKey: .activePresetId) ?? ""
+            baseline = try? c.decodeIfPresent(PresetGroup.self, forKey: .baseline)
+            presets = try c.decode([PresetGroup].self, forKey: .presets)
+        }
+    }
+
+    private struct ExportDocument: Codable {
+        var format: String = "gpro-presets"
+        var version: Int = 2
+        var sourceModel: String
+        var presets: [PresetGroup]
     }
 
     private(set) var presets: [PresetGroup] = []
+    private(set) var baseline: PresetGroup? = nil
+    private(set) var loadedVersion: Int = 2
     var activePresetId: String = ""
 
     init() {
@@ -60,6 +993,7 @@ final class PresetStore {
                 id: "office",
                 name: "日常办公",
                 systemHdr: "unchanged",
+                options: PresetOptions(picture: true, gameTools: true),
                 sdr: [
                     "picture_mode": 14, "backlight": 45, "local_dimming": 0,
                     "color_temp": 1, "gamut": 3, "response_time": 2,
@@ -74,6 +1008,7 @@ final class PresetStore {
                 id: "fps",
                 name: "FPS 竞技",
                 systemHdr: "unchanged",
+                options: PresetOptions(picture: true, gameTools: true),
                 sdr: [
                     "picture_mode": 10, "backlight": 85, "local_dimming": 0,
                     "color_temp": 1, "response_time": 3, "black_level": 56,
@@ -88,6 +1023,7 @@ final class PresetStore {
                 id: "cinema",
                 name: "HDR 影院",
                 systemHdr: "hdr",
+                options: PresetOptions(picture: true, gameTools: true),
                 sdr: [
                     "picture_mode": 12, "backlight": 75, "local_dimming": 3,
                     "color_temp": 2, "gamut": 6,
@@ -102,6 +1038,7 @@ final class PresetStore {
                 id: "night",
                 name: "夜间护眼",
                 systemHdr: "sdr",
+                options: PresetOptions(picture: true, gameTools: true, screenLight: true),
                 sdr: [
                     "picture_mode": 14, "backlight": 22, "local_dimming": 1,
                     "color_temp": 2, "gamut": 3,
@@ -116,18 +1053,50 @@ final class PresetStore {
     }
 
     func load(from url: URL) {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: url.path) else {
+            presets = Self.defaultPresets()
+            baseline = nil
+            activePresetId = ""
+            loadedVersion = 2
+            return
+        }
         guard let data = try? Data(contentsOf: url),
               let doc = try? JSONDecoder().decode(FileDocument.self, from: data),
               !doc.presets.isEmpty else {
+            // Do NOT overwrite an existing corrupt presets.json on disk.
+            presets = Self.defaultPresets()
+            baseline = nil
+            activePresetId = ""
+            loadedVersion = 2
+            return
+        }
+
+        var seenIds = Set<String>()
+        presets = doc.presets.filter { !$0.id.isEmpty && seenIds.insert($0.id).inserted }
+        if presets.isEmpty {
             presets = Self.defaultPresets()
             return
         }
-        presets = doc.presets
-        activePresetId = doc.activePresetId
+        baseline = doc.baseline
+        activePresetId = presets.contains(where: { $0.id == doc.activePresetId }) ? doc.activePresetId : ""
+        loadedVersion = doc.version
+
+        if doc.version < 2 {
+            let ext = url.pathExtension
+            let stem = url.deletingPathExtension().lastPathComponent
+            let bakName = ext.isEmpty ? "\(stem).v1.bak" : "\(stem).v1.bak.\(ext)"
+            let bakURL = url.deletingLastPathComponent().appendingPathComponent(bakName)
+            if !fm.fileExists(atPath: bakURL.path) {
+                try? data.write(to: bakURL, options: .atomic)
+            }
+            save(to: url)
+            loadedVersion = 2
+        }
     }
 
     func save(to url: URL) {
-        let doc = FileDocument(version: 1, activePresetId: activePresetId, presets: presets)
+        let doc = FileDocument(version: 2, activePresetId: activePresetId, baseline: baseline, presets: presets)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         if let data = try? encoder.encode(doc) {
@@ -139,34 +1108,76 @@ final class PresetStore {
         presets.first(where: { $0.id == id })
     }
 
-    func captureNew(name: String, from state: MonitorState) -> PresetGroup {
-        let slot: [String: Int] = [
-            "picture_mode": state.pictureMode,
-            "backlight": state.backlight,
-            "local_dimming": state.localDimming,
+    func captureNew(name: String, from state: MonitorState, options: PresetOptions = PresetOptions()) -> PresetGroup {
+        let isHdr = state.effectiveHdr
+        var slot: [String: Int] = [
+            "picture_mode": PresetSchema.resolveTargetPictureMode(state.pictureMode, isHdr: isHdr),
+            "light_sensor": state.lightSensor != 0 ? 1 : 0,
+            "backlight": min(max(state.backlight > 0 ? state.backlight : 50, 1), 100),
+            "black_level": min(max(state.blackLevel, 0), 100),
+            "contrast": min(max(state.contrast, 0), 100),
+            "saturation": min(max(state.saturation, 0), 100),
+            "hue": min(max(state.hue, 0), 100),
+            "sharpness": min(max(state.sharpness, 0), 100),
             "color_temp": state.colorTemp,
-            "black_level": state.blackLevel,
-            "contrast": state.contrast,
-            "saturation": state.saturation,
-            "sharpness": state.sharpness,
-            "gamut": state.gamut,
-            "response_time": state.responseTime,
+            "local_dimming": min(max(state.localDimming, 0), 3),
+            "dynamic_definition": state.dynamicDefinition != 0 ? 1 : 0,
+            "memc": min(max(state.memc, 0), 4),
+            "response_time": min(max(state.responseTime, 1), 3),
+            "gamut": min(max(state.gamut, 0), 7),
         ]
-        let shared: [String: Int] = [
-            "crosshair": state.crosshair,
-            "fps_counter": state.fpsCounter,
-            "light_mode": state.lightMode,
-            "light_brightness": state.lightBrightness,
-            "light_temp": state.lightTemp,
-            "light_color": state.lightColor,
+        if state.colorTemp == 3 {
+            slot["red_gain"] = min(max(state.redGain, 524), 1524)
+            slot["green_gain"] = min(max(state.greenGain, 524), 1524)
+            slot["blue_gain"] = min(max(state.blueGain, 524), 1524)
+        }
+        if isHdr || MonitorMappings.isHdrPictureMode(slot["picture_mode"] ?? 14) {
+            slot["hdr_tone_mapping"] = min(max(state.hdrToneMapping, 0), 3)
+        }
+        if state.blackStretch >= 0 {
+            slot["black_stretch"] = min(max(state.blackStretch, 0), 3)
+        }
+
+        var shared: [String: Int] = [
+            "freesync": state.freesync != 0 ? 1 : 0,
+            "mode_320": state.mode320 != 0 ? 1 : 0,
+            "crosshair": min(max(state.crosshair, 0), 5),
+            "dynamic_crosshair": state.dynamicCrosshair != 0 ? 1 : 0,
+            "sniper_scope": state.sniperScope,
+            "sniper_night": state.sniperNight != 0 ? 1 : 0,
+            "fps_counter": min(max(state.fpsCounter, 0), 2),
+            "stopwatch": state.stopwatch != 0 ? 1 : 0,
+            "game_timer": state.gameTimer,
+            "light_mode": min(max(state.lightMode, 0), 4),
+            "light_brightness": min(max(state.lightBrightness, 0), 14),
+            "light_temp": min(max(state.lightTemp, 0), 2),
+            "light_color": min(max(state.lightColor, 0), 4),
             "sound_output": state.soundOutput,
+            "volume": min(max(state.volume, 0), 100),
+            "muted": state.muted ? 1 : 0,
         ]
+        if SourceItem.isValid(state.source) {
+            shared["source"] = state.source
+        }
+        if state.fpsCounterLegacy >= 0 {
+            shared["fps_counter_legacy"] = state.fpsCounterLegacy != 0 ? 1 : 0
+        }
+        if state.backLightMode >= 0 {
+            shared["back_light_mode"] = min(max(state.backLightMode, 0), 5)
+        }
+        if state.backLightColor >= 0 {
+            shared["back_light_color"] = min(max(state.backLightColor, 0), 11)
+        }
+
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let group = PresetGroup(
-            id: "custom_\(UUID().uuidString.lowercased())",
-            name: name.isEmpty ? "自定义预设" : name,
+            id: generateUniqueId(prefix: "preset"),
+            name: makeUniqueName(trimmedName.isEmpty ? "自定义预设" : trimmedName),
+            showInQuickPanel: true,
             systemHdr: "unchanged",
-            sdr: state.effectiveHdr ? [:] : slot,
-            hdr: state.effectiveHdr ? slot : [:],
+            options: options,
+            sdr: isHdr ? [:] : slot,
+            hdr: isHdr ? slot : [:],
             shared: shared
         )
         presets.append(group)
@@ -174,9 +1185,227 @@ final class PresetStore {
         return group
     }
 
+    @discardableResult
+    func updateOptions(id: String, options: PresetOptions) -> Bool {
+        guard let idx = presets.firstIndex(where: { $0.id == id }) else { return false }
+        presets[idx].options = options
+        return true
+    }
+
     func delete(id: String) {
         presets.removeAll(where: { $0.id == id })
         if activePresetId == id { activePresetId = "" }
+    }
+
+    func exportPresetsToJson(ids: [String] = [], sourceModel: MonitorModel) -> String {
+        let selected: [PresetGroup]
+        if ids.isEmpty {
+            selected = presets.map { PresetSchema.sanitizeForExport($0) }
+        } else {
+            selected = ids.compactMap { find(id: $0) }.map { PresetSchema.sanitizeForExport($0) }
+        }
+        let doc = ExportDocument(sourceModel: sourceModel.rawValue, presets: selected)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        guard let data = try? encoder.encode(doc),
+              let str = String(data: data, encoding: .utf8) else { return "" }
+        return str
+    }
+
+    func exportShareCode(id: String, sourceModel: MonitorModel) -> String? {
+        guard let preset = find(id: id) else { return nil }
+        return PresetShareCodec.encode(preset, sourceModel: sourceModel)
+    }
+
+    func importFromJson(_ jsonText: String, targetModel: MonitorModel) -> PresetImportResult {
+        var result = PresetImportResult()
+        guard let data = jsonText.data(using: .utf8),
+              let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            result.error = "JSON 格式无效，无法解析预设文件"
+            return result
+        }
+
+        if let sm = obj["sourceModel"] as? String {
+            result.sourceModel = MonitorModel(rawValue: sm) ?? .auto
+        }
+
+        let decoder = JSONDecoder()
+        var rawPresets: [PresetGroup] = []
+        if let rawList = obj["presets"] {
+            guard let arr = rawList as? [Any] else {
+                result.error = "JSON 格式无效：presets 字段不是数组"
+                return result
+            }
+            for item in arr {
+                guard item is [String: Any] else { continue }
+                if let itemData = try? JSONSerialization.data(withJSONObject: item),
+                   let p = try? decoder.decode(PresetGroup.self, from: itemData) {
+                    rawPresets.append(p)
+                }
+            }
+        } else if obj["sdr"] != nil || obj["sdrPicture"] != nil ||
+                  obj["hdr"] != nil || obj["hdrPicture"] != nil ||
+                  obj["shared"] != nil {
+            if let p = try? decoder.decode(PresetGroup.self, from: data) {
+                rawPresets.append(p)
+            }
+        }
+
+        guard !rawPresets.isEmpty else {
+            result.error = "文件中未找到有效的预设数据"
+            return result
+        }
+
+        result.modelMismatch = (result.sourceModel != .auto && targetModel != .auto && result.sourceModel != targetModel)
+
+        var lastError = ""
+        for raw in rawPresets {
+            let filtered = filterForImport(raw, targetModel: targetModel)
+            result.droppedUnsupportedKeys += filtered.dropped
+            guard var clean = filtered.preset else {
+                lastError = filtered.error
+                continue
+            }
+            clean.id = generateUniqueId(prefix: "preset")
+            clean.name = makeUniqueName(clean.name)
+            result.importedIds.append(clean.id)
+            result.importedNames.append(clean.name)
+            presets.append(clean)
+        }
+
+        guard !result.importedIds.isEmpty else {
+            result.error = lastError.isEmpty ? "文件中未找到有效的预设数据" : lastError
+            return result
+        }
+        result.ok = true
+        return result
+    }
+
+    func importFromShareCode(_ text: String, targetModel: MonitorModel) -> PresetImportResult {
+        var result = PresetImportResult()
+        let decoded = PresetShareCodec.decodeAll(text)
+        guard !decoded.results.isEmpty else {
+            result.error = decoded.error
+            return result
+        }
+
+        var firstNonAutoModel: MonitorModel = .auto
+        var firstMismatchModel: MonitorModel = .auto
+        var lastError = ""
+
+        for (rawPreset, srcModel) in decoded.results {
+            if srcModel != .auto && firstNonAutoModel == .auto {
+                firstNonAutoModel = srcModel
+            }
+            if srcModel != .auto && targetModel != .auto && srcModel != targetModel {
+                result.modelMismatch = true
+                if firstMismatchModel == .auto {
+                    firstMismatchModel = srcModel
+                }
+            }
+
+            let filtered = filterForImport(rawPreset, targetModel: targetModel)
+            result.droppedUnsupportedKeys += filtered.dropped
+            guard var clean = filtered.preset else {
+                lastError = filtered.error
+                continue
+            }
+
+            clean.id = generateUniqueId(prefix: "preset")
+            clean.name = makeUniqueName(clean.name)
+            result.importedIds.append(clean.id)
+            result.importedNames.append(clean.name)
+            presets.append(clean)
+        }
+
+        result.sourceModel = (firstMismatchModel != .auto) ? firstMismatchModel : firstNonAutoModel
+        guard !result.importedIds.isEmpty else {
+            result.error = lastError.isEmpty ? "未找到有效的分享码预设" : lastError
+            return result
+        }
+        result.ok = true
+        return result
+    }
+
+    private func filterForImport(_ raw: PresetGroup, targetModel: MonitorModel) -> (preset: PresetGroup?, dropped: Int, error: String) {
+        let originalCount = raw.sdr.count + raw.hdr.count + raw.shared.count
+        guard originalCount > 0 else {
+            return (nil, 0, "预设不包含有效参数")
+        }
+
+        var dropped = 0
+        func filterSlot(_ src: [String: Int], isHdr: Bool) -> [String: Int] {
+            var dst: [String: Int] = [:]
+            for (k, v) in src where PresetSchema.isPictureKey(k) {
+                guard let clamped = PresetSchema.sanitizeValue(key: k, value: v) else { continue }
+                if raw.options.picture && !PresetSchema.isKeySupported(key: k, value: clamped, model: targetModel) {
+                    dropped += 1
+                    continue
+                }
+                if !raw.options.picture { continue }
+                dst[k] = clamped
+            }
+            if !isHdr {
+                dst.removeValue(forKey: "hdr_tone_mapping")
+            }
+            if dst["color_temp"] != 3 {
+                dst.removeValue(forKey: "red_gain")
+                dst.removeValue(forKey: "green_gain")
+                dst.removeValue(forKey: "blue_gain")
+            }
+            return dst
+        }
+
+        let sdrClean = filterSlot(raw.sdr, isHdr: false)
+        let hdrClean = filterSlot(raw.hdr, isHdr: true)
+
+        var sharedClean: [String: Int] = [:]
+        for (k, v) in raw.shared {
+            let group = PresetSchema.keyOptionGroup(k)
+            if group == "picture" || !raw.options.isEnabled(group: group) { continue }
+            guard let clamped = PresetSchema.sanitizeValue(key: k, value: v) else { continue }
+            if !PresetSchema.isKeySupported(key: k, value: clamped, model: targetModel) {
+                dropped += 1
+                continue
+            }
+            sharedClean[k] = clamped
+        }
+
+        if sdrClean.isEmpty && hdrClean.isEmpty && sharedClean.isEmpty {
+            let msg = dropped > 0 ? "当前机型不支持该预设中的任何参数" : "预设不包含有效参数"
+            return (nil, dropped, msg)
+        }
+
+        let clean = PresetGroup(
+            id: "",
+            name: raw.name.isEmpty ? "导入预设" : raw.name,
+            icon: raw.icon?.isEmpty == false ? raw.icon : "E7F4",
+            showInQuickPanel: true,
+            systemHdr: raw.systemHdr,
+            options: raw.options,
+            hotkey: nil,
+            sdr: sdrClean,
+            hdr: hdrClean,
+            shared: sharedClean
+        )
+        return (clean, dropped, "")
+    }
+
+    private func generateUniqueId(prefix: String) -> String {
+        for i in 1..<10_000 {
+            let candidate = "\(prefix)_\(i)"
+            if find(id: candidate) == nil { return candidate }
+        }
+        return "\(prefix)_\(UUID().uuidString.lowercased())"
+    }
+
+    private func makeUniqueName(_ baseName: String) -> String {
+        if !presets.contains(where: { $0.name == baseName }) { return baseName }
+        for i in 2..<1_000 {
+            let candidate = "\(baseName) (\(i))"
+            if !presets.contains(where: { $0.name == candidate }) { return candidate }
+        }
+        return "\(baseName) (新)"
     }
 
     static func encodePayloadJson(_ payload: [String: Int]) -> String? {

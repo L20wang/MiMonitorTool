@@ -9,7 +9,9 @@
 #include <cassert>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -390,6 +392,248 @@ static int TestUpdateCore()
     return 0;
 }
 
+static int TestPresetUpgradeAndShare()
+{
+    auto tmpDir = std::filesystem::temp_directory_path() / "gpro_v2_migration_test";
+    std::error_code ec;
+    std::filesystem::remove_all(tmpDir, ec);
+    std::filesystem::create_directories(tmpDir, ec);
+
+    // 1. v1-Windows file upgrade + one-time backup + lossless reload
+    const std::string v1WinJson =
+        R"json({"version":1,"activePresetId":"cinema","baseline":{"id":"__baseline__","name":"无预设 (切换前快照)","icon":"E7F4","showInQuickPanel":false,"systemHdr":0,"options":{"picture":true,"displaySync":true,"gameTools":true,"screenLight":true,"audio":true,"inputSource":false},"hotkey":{"modifiers":0,"vk":0},"sdrPopulated":true,"sdrPicture":{"picture_mode":14,"backlight":50},"hdrPopulated":false,"hdrPicture":{},"shared":{"volume":30}},"presets":[{"id":"cinema","name":"影院定制","icon":"E714","showInQuickPanel":true,"systemHdr":2,"options":{"picture":true,"displaySync":true,"gameTools":false,"screenLight":true,"audio":false,"inputSource":false},"hotkey":{"modifiers":3,"vk":51},"sdrPopulated":true,"sdrPicture":{"picture_mode":9,"backlight":60},"hdrPopulated":true,"hdrPicture":{"picture_mode":17,"backlight":100,"local_dimming":3,"hdr_tone_mapping":0},"shared":{"freesync":0,"light_mode":1,"volume":80}}]})json";
+
+    auto v1Path = tmpDir / "presets.json";
+    auto bakPath = tmpDir / "presets.v1.bak.json";
+    {
+        std::ofstream out(v1Path, std::ios::binary | std::ios::trunc);
+        out.write(v1WinJson.data(), static_cast<std::streamsize>(v1WinJson.size()));
+    }
+
+    PresetStore migrated;
+    CHECK(migrated.LoadFromFile(v1Path.string()));
+    CHECK(migrated.LoadedVersion() == 2);
+    CHECK(migrated.ActivePresetId() == "cinema");
+    CHECK(migrated.Baseline().has_value());
+    CHECK(migrated.Baseline()->sdrPicture.values.at("backlight") == 50);
+    auto const* cinema = migrated.FindById("cinema");
+    CHECK(cinema != nullptr);
+    CHECK(cinema->systemHdr == SystemHdrAction::ForceHdr);
+    CHECK(cinema->hotkey.modifiers == 3 && cinema->hotkey.vkCode == 51);
+    CHECK(cinema->options.displaySync && !cinema->options.gameTools && cinema->options.screenLight && !cinema->options.audio);
+    CHECK(cinema->hdrPicture.values.at("local_dimming") == 3);
+
+    CHECK(std::filesystem::exists(bakPath));
+    {
+        std::ifstream bakIn(bakPath, std::ios::binary);
+        std::ostringstream ss;
+        ss << bakIn.rdbuf();
+        CHECK(ss.str() == v1WinJson);
+    }
+    {
+        std::ifstream upIn(v1Path, std::ios::binary);
+        std::ostringstream ss;
+        ss << upIn.rdbuf();
+        std::string upgraded = ss.str();
+        CHECK(upgraded.find("\"version\":2") != std::string::npos);
+        CHECK(upgraded.find("\"systemHdr\":\"hdr\"") != std::string::npos);
+        CHECK(upgraded.find("\"sdrPicture\"") == std::string::npos);
+        PresetStore reloaded;
+        CHECK(reloaded.LoadFromJson(upgraded));
+        CHECK(reloaded.LoadedVersion() == 2);
+        CHECK(reloaded.FindById("cinema")->systemHdr == SystemHdrAction::ForceHdr);
+        CHECK(reloaded.FindById("cinema")->hotkey.vkCode == 51);
+        CHECK(reloaded.Baseline().has_value());
+    }
+    std::filesystem::remove_all(tmpDir, ec);
+
+    // 2. v1-macOS JSON (no "options", string systemHdr, "sdr"/"hdr" keys)
+    const std::string v1MacJson = R"json({
+        "version": 1,
+        "activePresetId": "night",
+        "presets": [{
+            "id": "night",
+            "name": "Mac夜间",
+            "systemHdr": "hdr",
+            "sdr": { "picture_mode": 14, "backlight": 22 },
+            "hdr": { "picture_mode": 18, "backlight": 35 },
+            "shared": { "crosshair": 0, "light_mode": 0, "light_brightness": 4 }
+        }]
+    })json";
+    PresetStore macLoaded;
+    CHECK(macLoaded.LoadFromJson(v1MacJson));
+    auto const* macNight = macLoaded.FindById("night");
+    CHECK(macNight != nullptr);
+    CHECK(macNight->systemHdr == SystemHdrAction::ForceHdr);
+    CHECK(macNight->options.picture);
+    CHECK(macNight->options.gameTools);
+    CHECK(macNight->options.screenLight);
+    CHECK(!macNight->options.audio);
+    CHECK(!macNight->options.inputSource);
+    CHECK(!macNight->options.displaySync);
+    auto macPayload = ComposePresetPayload(*macNight, false);
+    CHECK(macPayload.at("backlight") == 22 && macPayload.at("light_brightness") == 4 && macPayload.at("crosshair") == 0);
+
+    // 3. Export trimming & privacy + Golden GPROU share code vector
+    PresetGroup golden;
+    golden.id = "secret_id";
+    golden.name = "夜间护眼";
+    golden.systemHdr = SystemHdrAction::ForceSdr;
+    golden.hotkey = { kModControl | kModAlt, '4' };
+    golden.options = { true, false, false, true, false, false };
+    golden.sdrPicture.populated = true;
+    golden.sdrPicture.values = {
+        { "picture_mode", 14 }, { "backlight", 22 }, { "color_temp", 3 },
+        { "red_gain", 1020 }, { "green_gain", 1000 }, { "blue_gain", 950 },
+        { "local_dimming", 1 }, { "gamut", 3 },
+        { "hdr_tone_mapping", 1 } // MUST be stripped from SDR slot
+    };
+    golden.hdrPicture.populated = true;
+    golden.hdrPicture.values = {
+        { "picture_mode", 18 }, { "backlight", 40 },
+        { "local_dimming", 2 }, { "hdr_tone_mapping", 0 }
+    };
+    golden.sharedValues = {
+        { "light_mode", 0 }, { "light_brightness", 4 }, { "light_temp", 2 },
+        { "volume", 55 } // audio option is false -> MUST be stripped
+    };
+
+    PresetStore expStore;
+    expStore.Presets().clear();
+    expStore.AddOrUpdate(golden);
+    std::string expJson = expStore.ExportPresetsToJson({}, MonitorModel::RedmiGPro32U_2026);
+    CHECK(expJson.find("\"format\":\"gpro-presets\"") != std::string::npos);
+    CHECK(expJson.find("\"sourceModel\":\"32u_2026\"") != std::string::npos);
+    CHECK(expJson.find("secret_id") == std::string::npos);
+    CHECK(expJson.find("hotkey") == std::string::npos);
+    CHECK(expJson.find("volume") == std::string::npos);
+    CHECK(expJson.find("\"hdr_tone_mapping\":1") == std::string::npos);
+
+    // Strip RGB gains when color_temp != 3
+    PresetGroup nonCustomCt = golden;
+    nonCustomCt.sdrPicture.values["color_temp"] = 1;
+    auto cleanedCt = SanitizePresetForExport(nonCustomCt);
+    CHECK(cleanedCt.sdrPicture.values.count("red_gain") == 0);
+    CHECK(cleanedCt.sdrPicture.values.count("green_gain") == 0);
+    CHECK(cleanedCt.sdrPicture.values.count("blue_gain") == 0);
+
+    // Exact cross-platform golden share code vector
+    const std::string expectedGolden = "GPROU:HQkM5aSc6Ze05oqk55y8CAEOAxYJAwr8BwvoBwy2Bw0BEwMEARIDKA0CDgADKwAsBC0CLGs";
+    std::string code = PresetStore::EncodeShareCode(golden, MonitorModel::RedmiGPro32U_2026);
+    CHECK(code == expectedGolden);
+    CHECK(code.size() <= 120);
+
+    // Prose extraction & line-wrapped extraction
+    std::string err;
+    auto proseDecoded = PresetStore::DecodeShareCode("我的32U调色作业：" + code + " 亲测很护眼！", &err);
+    CHECK(proseDecoded.has_value());
+    CHECK(proseDecoded->second == MonitorModel::RedmiGPro32U_2026);
+    CHECK(proseDecoded->first.name == "夜间护眼");
+    CHECK(proseDecoded->first.systemHdr == SystemHdrAction::ForceSdr);
+    CHECK(proseDecoded->first.sdrPicture.values.at("red_gain") == 1020);
+    CHECK(proseDecoded->first.sdrPicture.values.count("hdr_tone_mapping") == 0);
+    CHECK(proseDecoded->first.sharedValues.count("volume") == 0);
+    CHECK(proseDecoded->first.sharedValues.at("light_brightness") == 4);
+
+    std::string wrapped = code.substr(0, 28) + "\r\n  " + code.substr(28);
+    auto wrappedDecoded = PresetStore::DecodeShareCode("看这里：\n" + wrapped + "\n结束", &err);
+    CHECK(wrappedDecoded.has_value() && wrappedDecoded->first.name == "夜间护眼");
+
+    // Corruption, truncation, missing prefix, future key, and future version
+    std::string mutatedCrc = code;
+    mutatedCrc[mutatedCrc.size() - 2] = (mutatedCrc[mutatedCrc.size() - 2] == 'G') ? 'H' : 'G';
+    CHECK(!PresetStore::DecodeShareCode(mutatedCrc, &err).has_value());
+    std::string mutatedPayload = code;
+    mutatedPayload[12] = (mutatedPayload[12] == 'A') ? 'B' : 'A';
+    CHECK(!PresetStore::DecodeShareCode(mutatedPayload, &err).has_value());
+    CHECK(!PresetStore::DecodeShareCode(code.substr(0, code.size() - 1), &err).has_value());
+    CHECK(!PresetStore::DecodeShareCode("没有分享码的普通文本", &err).has_value());
+    CHECK(err == "未找到 GPROU: 分享码");
+
+    auto futureKey = PresetStore::DecodeShareCode("GPROU:HQkM5aSc6Ze05oqk55y8AgEOAxYAAisAyCpBYg", &err);
+    CHECK(futureKey.has_value());
+    CHECK(futureKey->first.sdrPicture.values.at("backlight") == 22);
+    CHECK(futureKey->first.sharedValues.size() == 1 && futureKey->first.sharedValues.at("light_mode") == 0);
+
+    CHECK(!PresetStore::DecodeShareCode("GPROU:LAEAAAAAmqo", &err).has_value());
+    CHECK(err == "分享码版本较新，请升级 GProControl 后导入");
+
+    // 4. Capability filtering, value clamping, and append-merge import
+    const std::string src32uJson = R"json({
+        "format": "gpro-presets",
+        "version": 2,
+        "sourceModel": "32u_2026",
+        "presets": [{
+            "name": "日常办公",
+            "systemHdr": "unchanged",
+            "options": { "picture": true, "displaySync": true, "gameTools": true, "screenLight": true, "audio": true, "inputSource": true },
+            "sdr": { "picture_mode": 14, "backlight": 200, "color_temp": 99, "black_stretch": 3, "dynamic_definition": 1 },
+            "hdr": {},
+            "shared": { "light_mode": 1, "source": 30, "sound_output": 8, "game_timer": 60 }
+        }]
+    })json";
+
+    PresetStore target25;
+    size_t origCount = target25.Presets().size();
+    auto imp = target25.ImportFromJson(src32uJson, MonitorModel::RedmiGPro27U_2025);
+    CHECK(imp.ok);
+    CHECK(imp.modelMismatch);
+    CHECK(imp.sourceModel == MonitorModel::RedmiGPro32U_2026);
+    CHECK(imp.droppedUnsupportedKeys >= 5);
+    CHECK(target25.Presets().size() == origCount + 1);
+    CHECK(imp.importedNames.front() == "日常办公 (2)"); // Deduplicated name!
+    auto const* added = target25.FindById(imp.importedIds.front());
+    CHECK(added != nullptr);
+    CHECK(added->sdrPicture.values.at("backlight") == 100); // Clamped 200 -> 100
+    CHECK(added->sdrPicture.values.count("color_temp") == 0); // Invalid 99 dropped
+    CHECK(added->sdrPicture.values.count("black_stretch") == 0);
+    CHECK(added->sdrPicture.values.count("dynamic_definition") == 0);
+    CHECK(added->sharedValues.count("light_mode") == 0);
+    CHECK(added->sharedValues.count("source") == 0);
+    CHECK(added->sharedValues.count("sound_output") == 0);
+    CHECK(added->sharedValues.count("game_timer") == 0);
+
+    // 5. Batch multi-code GPROU share-code decoding & import
+    PresetGroup secondShare;
+    secondShare.name = "日常办公";
+    secondShare.systemHdr = SystemHdrAction::Unchanged;
+    secondShare.options = { true, false, true, false, false, false };
+    secondShare.sdrPicture.populated = true;
+    secondShare.sdrPicture.values = { { "picture_mode", 14 }, { "backlight", 45 }, { "black_stretch", 2 } };
+    secondShare.sharedValues = { { "game_timer", 60 } };
+    std::string code2 = PresetStore::EncodeShareCode(secondShare, MonitorModel::RedmiGPro32U_2026);
+
+    // 5a. Two distinct presets in one prose block
+    PresetStore batchStore1;
+    auto b1 = batchStore1.ImportFromShareCode("办公：" + code2 + "\n观影：" + code, MonitorModel::RedmiGPro32U_2026);
+    CHECK(b1.ok && b1.importedIds.size() == 2);
+    CHECK(b1.importedNames[0] == "日常办公 (2)" && b1.importedNames[1] == "夜间护眼 (2)");
+    CHECK(batchStore1.FindById(b1.importedIds[0])->sdrPicture.values.at("backlight") == 45);
+    CHECK(batchStore1.FindById(b1.importedIds[1])->sdrPicture.values.at("red_gain") == 1020);
+
+    // 5b. Two line-wrapped codes stacked directly on consecutive lines
+    std::string wrapped1 = code.substr(0, 26) + "\n" + code.substr(26);
+    std::string wrapped2 = code2.substr(0, 20) + "\r\n  " + code2.substr(20);
+    auto wrappedAll = PresetStore::DecodeShareCodes(wrapped1 + "\n" + wrapped2, &err);
+    CHECK(wrappedAll.size() == 2);
+    CHECK(wrappedAll[0].first.name == "夜间护眼" && wrappedAll[1].first.name == "日常办公");
+
+    // 5c. Mixed truncated/corrupted + valid code (truncated must not swallow valid)
+    PresetStore batchStore2;
+    std::string corruptPrefix = code.substr(0, code.size() - 5) + "\n" + code2;
+    auto b2 = batchStore2.ImportFromShareCode(corruptPrefix, MonitorModel::RedmiGPro32U_2026);
+    CHECK(b2.ok && b2.importedIds.size() == 1 && b2.importedNames[0] == "日常办公 (2)");
+
+    // 5d. Batch cross-model mismatch, dropped unsupported keys, and duplicate name handling
+    PresetStore batch25;
+    auto b3 = batch25.ImportFromShareCode(code2 + " " + code, MonitorModel::RedmiGPro27U_2025);
+    CHECK(b3.ok && b3.importedIds.size() == 2);
+    CHECK(b3.modelMismatch && b3.sourceModel == MonitorModel::RedmiGPro32U_2026);
+    CHECK(b3.droppedUnsupportedKeys >= 5); // black_stretch + game_timer + light_mode/brightness/temp
+    CHECK(b3.importedNames[0] == "日常办公 (2)" && b3.importedNames[1] == "夜间护眼 (2)");
+    return 0;
+}
+
 int main()
 {
     if (TestMonitorMappings() != 0) return 1;
@@ -398,6 +642,7 @@ int main()
     if (TestVolumeAndPlacement() != 0) return 1;
     if (TestMonitorModelDetection() != 0) return 1;
     if (TestUpdateCore() != 0) return 1;
+    if (TestPresetUpgradeAndShare() != 0) return 1;
     std::cout << "ALL CORE TESTS PASSED (" << g_passed << " assertions)\n";
     return 0;
 }

@@ -1,4 +1,6 @@
+import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct SettingsView: View {
     @ObservedObject var state: AppState
@@ -13,6 +15,13 @@ struct SettingsView: View {
     @State private var modelOverride: MonitorModel = Config.monitorModelOverride
     @State private var errorMsg: String = ""
     @State private var newPresetName: String = ""
+    @State private var newPresetOptions: PresetOptions = PresetOptions()
+    @State private var expandedOptionsPresetId: String? = nil
+    @State private var showShareImport: Bool = false
+    @State private var shareCodeInput: String = ""
+    @State private var presetFeedback: String = ""
+    @State private var presetFeedbackIsError: Bool = false
+    @State private var presetFeedbackIsWarning: Bool = false
 
     var body: some View {
         VStack(spacing: 12) {
@@ -52,7 +61,7 @@ struct SettingsView: View {
             }
         }
         .padding(16)
-        .frame(width: 480, height: 540)
+        .frame(width: 520, height: 560)
         .onAppear { syncFromConfig() }
         .onChange(of: state.settingsOpenNonce) { _ in syncFromConfig() }
     }
@@ -65,6 +74,11 @@ struct SettingsView: View {
         modelOverride = Config.monitorModelOverride
         let seed = !adbAddress.isEmpty ? adbAddress : lanAddress
         installIp = String(seed.split(separator: ":").first ?? "")
+        presetFeedback = ""
+        presetFeedbackIsError = false
+        presetFeedbackIsWarning = false
+        showShareImport = false
+        expandedOptionsPresetId = nil
     }
 
     private var connectionTab: some View {
@@ -250,33 +264,251 @@ struct SettingsView: View {
 
     private var presetsTab: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                TextField("新预设名称（如 夜间编码）", text: $newPresetName)
-                    .textFieldStyle(.roundedBorder)
-                Button("+ 保存当前状态") {
-                    state.captureCurrentAsPreset(name: newPresetName.trimmingCharacters(in: .whitespaces))
-                    newPresetName = ""
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    TextField("新预设名称（如 夜间编码）", text: $newPresetName)
+                        .textFieldStyle(.roundedBorder)
+                    Button("+ 保存当前状态") {
+                        state.captureCurrentAsPreset(
+                            name: newPresetName.trimmingCharacters(in: .whitespaces),
+                            options: newPresetOptions
+                        )
+                        newPresetName = ""
+                        showPresetFeedback("已保存新预设（包含：\(newPresetOptions.summaryText)）。")
+                    }
+                    .disabled(!state.online)
                 }
-                .disabled(!state.online)
+                presetOptionsGrid(
+                    picture: $newPresetOptions.picture,
+                    displaySync: $newPresetOptions.displaySync,
+                    gameTools: $newPresetOptions.gameTools,
+                    screenLight: $newPresetOptions.screenLight,
+                    audio: $newPresetOptions.audio,
+                    inputSource: $newPresetOptions.inputSource
+                )
+            }
+            .padding(10)
+            .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.04)))
+
+            HStack(spacing: 8) {
+                Button("导入分享码") {
+                    showShareImport.toggle()
+                    if showShareImport && shareCodeInput.isEmpty,
+                       let clip = NSPasteboard.general.string(forType: .string),
+                       clip.range(of: "GPROU:", options: .caseInsensitive) != nil {
+                        shareCodeInput = clip
+                    }
+                }
+                Button("导入文件") { importPresetsFile() }
+                Button("导出全部") { exportPresetsFile() }
+                    .disabled(state.presets.isEmpty)
+                Spacer()
+            }
+
+            if showShareImport {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("粘贴预设分享码（支持整段评论，也支持一次粘贴多条 GPROU:... 批量导入）")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                    TextEditor(text: $shareCodeInput)
+                        .font(.system(size: 11, design: .monospaced))
+                        .frame(height: 64)
+                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.primary.opacity(0.15)))
+                    HStack(spacing: 8) {
+                        Button("确认导入") { importShareCode() }
+                            .buttonStyle(.borderedProminent)
+                        Button("从剪贴板粘贴") {
+                            if let clip = NSPasteboard.general.string(forType: .string), !clip.isEmpty {
+                                shareCodeInput = clip
+                            } else {
+                                showPresetFeedback("剪贴板中没有文本内容。", isWarning: true)
+                            }
+                        }
+                        Button("取消") {
+                            shareCodeInput = ""
+                            showShareImport = false
+                        }
+                        Spacer()
+                    }
+                }
+                .padding(10)
+                .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.05)))
+            }
+
+            if !presetFeedback.isEmpty {
+                Text(presetFeedback)
+                    .font(.system(size: 11))
+                    .foregroundStyle(presetFeedbackIsError ? .red : (presetFeedbackIsWarning ? .orange : .green))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6)
+                            .fill((presetFeedbackIsError ? Color.red : (presetFeedbackIsWarning ? Color.orange : Color.green)).opacity(0.1))
+                    )
             }
 
             ForEach(state.presets) { preset in
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(preset.name).font(.system(size: 13, weight: .medium))
-                        Text("SDR \(preset.sdr.count) 项 · HDR \(preset.hdr.count) 项 · 公共 \(preset.shared.count) 项")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(preset.name).font(.system(size: 13, weight: .medium))
+                            Text("分组：\(preset.options.summaryText) · SDR \(preset.sdr.count) · HDR \(preset.hdr.count)")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("应用") { state.applyPreset(id: preset.id) }
+                            .disabled(!state.online)
+                        Button("分享码") { copyShareCode(for: preset) }
+                        Button(expandedOptionsPresetId == preset.id ? "收起" : "分组") {
+                            expandedOptionsPresetId = (expandedOptionsPresetId == preset.id) ? nil : preset.id
+                        }
+                        if !["office", "fps", "cinema", "night"].contains(preset.id) {
+                            Button("删除", role: .destructive) {
+                                if expandedOptionsPresetId == preset.id {
+                                    expandedOptionsPresetId = nil
+                                }
+                                state.deletePreset(id: preset.id)
+                            }
+                        }
                     }
-                    Spacer()
-                    Button("应用") { state.applyPreset(id: preset.id) }
-                        .disabled(!state.online)
-                    if !["office", "fps", "cinema", "night"].contains(preset.id) {
-                        Button("删除", role: .destructive) { state.deletePreset(id: preset.id) }
+                    if expandedOptionsPresetId == preset.id {
+                        presetOptionsGrid(
+                            picture: presetOptionBinding(id: preset.id, keyPath: \.picture, fallback: true),
+                            displaySync: presetOptionBinding(id: preset.id, keyPath: \.displaySync, fallback: false),
+                            gameTools: presetOptionBinding(id: preset.id, keyPath: \.gameTools, fallback: false),
+                            screenLight: presetOptionBinding(id: preset.id, keyPath: \.screenLight, fallback: false),
+                            audio: presetOptionBinding(id: preset.id, keyPath: \.audio, fallback: false),
+                            inputSource: presetOptionBinding(id: preset.id, keyPath: \.inputSource, fallback: false)
+                        )
+                        .padding(.top, 2)
                     }
                 }
-                .padding(.vertical, 4)
+                .padding(.vertical, 6)
+                .padding(.horizontal, 8)
+                .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.03)))
             }
+        }
+    }
+
+    private func presetOptionsGrid(
+        picture: Binding<Bool>,
+        displaySync: Binding<Bool>,
+        gameTools: Binding<Bool>,
+        screenLight: Binding<Bool>,
+        audio: Binding<Bool>,
+        inputSource: Binding<Bool>
+    ) -> some View {
+        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 4) {
+            Toggle("画面参数", isOn: picture)
+            Toggle("320Hz/同步", isOn: displaySync)
+            Toggle("游戏工具", isOn: gameTools)
+            Toggle("屏幕灯", isOn: screenLight)
+            Toggle("音频设置", isOn: audio)
+            Toggle("信号源", isOn: inputSource)
+        }
+        .font(.system(size: 11))
+        .toggleStyle(.checkbox)
+    }
+
+    private func presetOptionBinding(
+        id: String,
+        keyPath: WritableKeyPath<PresetOptions, Bool>,
+        fallback: Bool
+    ) -> Binding<Bool> {
+        Binding(
+            get: { state.presets.first(where: { $0.id == id })?.options[keyPath: keyPath] ?? fallback },
+            set: { newValue in
+                guard var opts = state.presets.first(where: { $0.id == id })?.options else { return }
+                opts[keyPath: keyPath] = newValue
+                state.updatePresetOptions(id: id, options: opts)
+            }
+        )
+    }
+
+    private func showPresetFeedback(_ message: String, isError: Bool = false, isWarning: Bool = false) {
+        presetFeedback = message
+        presetFeedbackIsError = isError
+        presetFeedbackIsWarning = isWarning
+    }
+
+    private func formatImportMessage(_ res: PresetImportResult) -> String {
+        var msg = "已导入 \(res.importedIds.count) 条预设"
+        if res.importedNames.count == 1 {
+            msg += "「\(res.importedNames[0])」"
+        }
+        if res.modelMismatch {
+            msg += "（来源机型：\(res.sourceModel.displayName)）"
+        }
+        if res.droppedUnsupportedKeys > 0 {
+            msg += "，已自动跳过 \(res.droppedUnsupportedKeys) 项当前机型不支持的参数"
+        }
+        return msg + "。"
+    }
+
+    private func copyShareCode(for preset: PresetGroup) {
+        guard let code = state.exportShareCode(id: preset.id), !code.isEmpty else {
+            showPresetFeedback("生成分享码失败。", isError: true)
+            return
+        }
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(code, forType: .string)
+        showPresetFeedback("已复制「\(preset.name)」分享码（\(code.count) 字符），可直接粘贴到评论区或群聊。")
+    }
+
+    private func importShareCode() {
+        let res = state.importPresetFromShareCode(shareCodeInput)
+        guard res.ok else {
+            showPresetFeedback(res.error, isError: true)
+            return
+        }
+        shareCodeInput = ""
+        showShareImport = false
+        showPresetFeedback(formatImportMessage(res), isWarning: res.modelMismatch || res.droppedUnsupportedKeys > 0)
+    }
+
+    private func exportPresetsFile() {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.json]
+        panel.nameFieldStringValue = "gpro-presets.json"
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let json = state.exportPresetsJson()
+        do {
+            try Data(json.utf8).write(to: url, options: .atomic)
+            showPresetFeedback("已导出 \(state.presets.count) 条预设至：\(url.lastPathComponent)")
+        } catch {
+            showPresetFeedback("写入导出文件失败：\(error.localizedDescription)", isError: true)
+        }
+    }
+
+    private func importPresetsFile() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
+            if let size = attrs[.size] as? NSNumber, size.intValue > 1_048_576 {
+                showPresetFeedback("文件过大（上限 1 MB），请选择有效的预设 JSON 文件。", isError: true)
+                return
+            }
+            let data = try Data(contentsOf: url)
+            guard let text = String(data: data, encoding: .utf8) else {
+                showPresetFeedback("预设文件不是有效的 UTF-8 文本。", isError: true)
+                return
+            }
+            let res = state.importPresetsFromJson(text)
+            guard res.ok else {
+                showPresetFeedback(res.error, isError: true)
+                return
+            }
+            showPresetFeedback(formatImportMessage(res), isWarning: res.modelMismatch || res.droppedUnsupportedKeys > 0)
+        } catch {
+            showPresetFeedback("无法读取预设文件：\(error.localizedDescription)", isError: true)
         }
     }
 

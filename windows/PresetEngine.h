@@ -71,9 +71,26 @@ namespace GPro
         bool showInQuickPanel{ true };
     };
 
-    // Key classification helpers
+    struct PresetImportResult
+    {
+        bool ok{ false };
+        std::string error;
+        std::vector<std::string> importedIds;
+        std::vector<std::string> importedNames;
+        MonitorModel sourceModel{ MonitorModel::Auto };
+        bool modelMismatch{ false };
+        int droppedUnsupportedKeys{ 0 };
+    };
+
+    // Key classification & schema helpers
     bool IsPictureKey(std::string_view key);
     std::string_view KeyOptionGroup(std::string_view key);
+    char const* SystemHdrToString(SystemHdrAction action);
+    std::optional<SystemHdrAction> ParseSystemHdrString(std::string_view s);
+    std::optional<int> SanitizePresetValue(std::string_view key, int rawValue);
+    bool IsKeySupportedByModel(std::string_view key, int value, MonitorModel targetModel);
+    PresetGroup SanitizePresetForExport(PresetGroup const& preset);
+    PresetOptions InferOptionsFromPreset(PresetGroup const& preset);
 
     // Captures MonitorState into a PresetGroup's SDR/HDR picture slot + shared values
     PictureSlot CapturePictureSlot(MonitorState const& state, bool isHdr);
@@ -102,6 +119,17 @@ namespace GPro
 
         bool LoadFromFile(std::string const& path);
         bool SaveToFile(std::string const& path) const;
+        int LoadedVersion() const { return m_loadedVersion; }
+
+        std::string ExportPresetsToJson(std::vector<std::string> const& ids, MonitorModel sourceModel) const;
+        std::string ExportShareCode(std::string_view id, MonitorModel sourceModel) const;
+        static std::string EncodeShareCode(PresetGroup const& preset, MonitorModel sourceModel);
+        static std::optional<std::pair<PresetGroup, MonitorModel>> DecodeShareCode(
+            std::string_view text, std::string* outError = nullptr);
+        static std::vector<std::pair<PresetGroup, MonitorModel>> DecodeShareCodes(
+            std::string_view text, std::string* outError = nullptr);
+        PresetImportResult ImportFromJson(std::string const& jsonText, MonitorModel targetModel);
+        PresetImportResult ImportFromShareCode(std::string_view text, MonitorModel targetModel);
 
         std::vector<PresetGroup> const& Presets() const { return m_presets; }
         std::vector<PresetGroup>& Presets() { return m_presets; }
@@ -139,5 +167,6 @@ namespace GPro
         std::vector<PresetGroup> m_presets;
         std::optional<PresetGroup> m_baseline;
         std::string m_activePresetId;
+        int m_loadedVersion{ 2 };
     };
 }
