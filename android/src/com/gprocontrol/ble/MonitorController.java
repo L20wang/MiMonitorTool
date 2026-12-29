@@ -829,8 +829,15 @@ final class MonitorController {
             case "fps_counter":
                 return (value >= 0 && value <= 2) ? putGameUi("monitor_menu_fps_counter", value) : "invalid_argument";
 
-            case "fps_counter_legacy":
-                return (value == 0 || value == 1) ? putGameUi("key_free_sync_frame_enable", value) : "invalid_argument";
+            case "fps_counter_legacy": {
+                if (value != 0 && value != 1) return "invalid_argument";
+                String err = putGameUi("key_free_sync_frame_enable", value);
+                if (err != null) return err;
+                if (isOs4OrNewer()) {
+                    triggerOs4FrameView();
+                }
+                return null;
+            }
 
             case "stopwatch":
                 return (value == 0 || value == 1) ? putGameUi("monitor_menu_stopwatch", value) : "invalid_argument";
@@ -865,6 +872,36 @@ final class MonitorController {
         if (!putGlobal(key, value)) return "unavailable";
         refreshGameUi();
         return null;
+    }
+
+    private static boolean isOs4OrNewer() {
+        String inc = Build.VERSION.INCREMENTAL;
+        if (inc == null || !inc.startsWith("OS")) return false;
+        int i = 2;
+        int major = 0;
+        while (i < inc.length() && inc.charAt(i) >= '0' && inc.charAt(i) <= '9') {
+            major = major * 10 + (inc.charAt(i) - '0');
+            i++;
+        }
+        return i > 2 && major >= 4;
+    }
+
+    private void triggerOs4FrameView() {
+        if (TvServiceBridge.runArgs(
+                "am", "startservice",
+                "-n", "com.xiaomi.mitv.tvplayer/com.xiaomi.mitv.tvplayer.service.TVPlayerService",
+                "-a", "com.xiaomi.intent.action.frameview")) {
+            return;
+        }
+        try {
+            Intent intent = new Intent("com.xiaomi.intent.action.frameview");
+            intent.setComponent(new android.content.ComponentName(
+                    "com.xiaomi.mitv.tvplayer",
+                    "com.xiaomi.mitv.tvplayer.service.TVPlayerService"));
+            context.startService(intent);
+        } catch (RuntimeException error) {
+            Log.w(TAG, "Failed to start TVPlayerService for OS4 frameview", error);
+        }
     }
 
     String setSyncMode(Boolean want320, Boolean wantFreesync) {

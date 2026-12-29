@@ -110,7 +110,14 @@ enum Device {
         case "fps_counter":
             return Adb.shell("settings put global monitor_menu_fps_counter \(value) && am broadcast -a mitv.picture.change.picmode --user all") != nil
         case "fps_counter_legacy":
-            return Adb.shell("settings put global key_free_sync_frame_enable \(value == 1 ? 1 : 0) && am broadcast -a mitv.picture.change.picmode --user all") != nil
+            return Adb.shell(
+                "settings put global key_free_sync_frame_enable \(value == 1 ? 1 : 0) && " +
+                "am broadcast -a mitv.picture.change.picmode --user all; " +
+                "v=$(getprop ro.build.version.incremental); " +
+                "case \"$v\" in OS[4-9]*|OS[1-9][0-9]*) " +
+                "am startservice -n com.xiaomi.mitv.tvplayer/com.xiaomi.mitv.tvplayer.service.TVPlayerService " +
+                "-a com.xiaomi.intent.action.frameview ;; esac"
+            ) != nil
         case "black_stretch":
             let v = max(0, min(3, value))
             let curStr = Adb.shell("settings get global picture_gamma_mode")?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "0"
