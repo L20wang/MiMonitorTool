@@ -895,21 +895,24 @@ final class MonitorController {
     }
 
     private void triggerOs4FrameView() {
-        if (TvServiceBridge.runArgs(
-                "am", "startservice", "--user", "0",
-                "-n", "com.xiaomi.mitv.tvplayer/com.xiaomi.mitv.tvplayer.service.TVPlayerService",
-                "-a", "com.xiaomi.intent.action.frameview")) {
-            return;
-        }
         try {
             Intent intent = new Intent("com.xiaomi.intent.action.frameview");
             intent.setComponent(new android.content.ComponentName(
                     "com.xiaomi.mitv.tvplayer",
                     "com.xiaomi.mitv.tvplayer.service.TVPlayerService"));
-            context.startService(intent);
-        } catch (RuntimeException error) {
-            Log.w(TAG, "Failed to start TVPlayerService for OS4 frameview", error);
+            android.content.ComponentName started = context.startService(intent);
+            if (started != null) {
+                Log.i(TAG, "Triggered OS4 frameview via startService: " + started.flattenToShortString());
+                return;
+            }
+            Log.w(TAG, "startService returned null for OS4 frameview, falling back to TvService");
+        } catch (Throwable error) {
+            Log.w(TAG, "Direct startService failed for OS4 frameview, falling back to TvService", error);
         }
+        TvServiceBridge.runArgs(
+                "am", "startservice", "--user", "0",
+                "-n", "com.xiaomi.mitv.tvplayer/com.xiaomi.mitv.tvplayer.service.TVPlayerService",
+                "-a", "com.xiaomi.intent.action.frameview");
     }
 
     String setSyncMode(Boolean want320, Boolean wantFreesync) {
