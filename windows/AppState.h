@@ -99,7 +99,7 @@ private:
     void ShowActionHud(std::wstring const& title, std::wstring const& subtitle);
     void ShowVolumeHud();
 
-    void PollOnce(bool needDeploy, bool full, uint64_t volumeRevision, uint64_t paramRevision, uint64_t connection);
+    void PollOnce(GPro::MonitorState polled, bool needDeploy, bool full, uint64_t volumeRevision, uint64_t paramRevision, uint64_t connection);
     void HoldParam(std::string const& key, std::chrono::milliseconds duration = std::chrono::milliseconds(2500));
     bool IsParamHeld(std::string const& key, std::chrono::steady_clock::time_point now) const;
     void RestoreHeldParams(GPro::MonitorState const& previous, std::chrono::steady_clock::time_point now);

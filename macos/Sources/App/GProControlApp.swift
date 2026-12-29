@@ -39,6 +39,7 @@ final class FloatingWindows {
     private var remotePanel: NSPanel?
 
     func showSettings(state: AppState) {
+        state.settingsOpenNonce += 1
         if let win = settingsWindow {
             win.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
@@ -60,6 +61,7 @@ final class FloatingWindows {
 
     func showRemote(state: AppState) {
         if let panel = remotePanel {
+            panel.title = "\(state.monitorName) · 遥控器"
             panel.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             return

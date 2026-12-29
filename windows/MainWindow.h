@@ -114,6 +114,10 @@ private:
     void StopCommit(bool volume);
     void CommitVolume();
     void CommitBacklight();
+    void ScheduleDebouncedParam(std::string const& key, int value);
+    void ScheduleDebouncedRgbGains(int r, int g, int b);
+    void ScheduleDebouncedLight(int mode, int brightness, int colorTemp, int colorValue);
+    void FlushDebouncedSliders();
     double ScaleFactor() const;
 
     TrayProtocol::Snapshot const& m_state;
@@ -221,6 +225,10 @@ private:
 
     winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer m_volumeCommitTimer{ nullptr };
     winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer m_backlightCommitTimer{ nullptr };
+    winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer m_paramDebounceTimer{ nullptr };
+    std::map<std::string, int> m_pendingParams;
+    std::optional<std::array<int, 3>> m_pendingRgbGains;
+    std::optional<std::array<int, 4>> m_pendingScreenLight;
 
     std::function<bool(RECT&)> m_trayRectProvider;
     bool m_volumeDragging{ false };

@@ -56,8 +56,8 @@ final class LanControlServer {
     private volatile boolean running;
     private volatile ServerSocket serverSocket;
     private volatile DatagramSocket udpSocket;
-    private Thread acceptThread;
-    private Thread udpThread;
+    private volatile Thread acceptThread;
+    private volatile Thread udpThread;
 
     volatile String status = "未运行";
 
@@ -108,6 +108,12 @@ final class LanControlServer {
         activeClients.clear();
     }
 
+    boolean isHealthy() {
+        Thread at = acceptThread;
+        Thread ut = udpThread;
+        return running && at != null && at.isAlive() && ut != null && ut.isAlive();
+    }
+
     private void runTcpAcceptLoop() {
         ServerSocket ss = null;
         try {
@@ -142,7 +148,7 @@ final class LanControlServer {
         } finally {
             closeQuietly(ss);
             if (serverSocket == ss) serverSocket = null;
-            if (!running) setStatus("已关闭");
+            if (!running) status = "已关闭";
         }
     }
 
@@ -151,30 +157,39 @@ final class LanControlServer {
         boolean[] authorized = new boolean[]{false};
         try {
             socket.setTcpNoDelay(true);
+            socket.setKeepAlive(true);
             socket.setSoTimeout(CLIENT_SO_TIMEOUT_MS);
             BufferedInputStream in = new BufferedInputStream(socket.getInputStream());
             OutputStream out = socket.getOutputStream();
             ByteArrayOutputStream lineBuf = new ByteArrayOutputStream(256);
+            int idleTimeouts = 0;
 
             while (running && !socket.isClosed()) {
                 int b;
                 try {
                     b = in.read();
                 } catch (SocketTimeoutException timeout) {
+                    if (++idleTimeouts >= 3) {
+                        Log.i(TAG, "Closing idle LAN client " + remoteIp);
+                        break;
+                    }
                     continue;
                 }
                 if (b < 0) break;
+                idleTimeouts = 0;
                 if (b == '\r') continue;
                 if (b == '\n') {
                     if (lineBuf.size() == 0) continue;
                     byte[] line = lineBuf.toByteArray();
                     lineBuf.reset();
 
-                    byte[] replyBytes = dispatchLine(remoteIp, authorized, line);
+                    boolean[] timedOut = new boolean[]{false};
+                    byte[] replyBytes = dispatchLine(remoteIp, authorized, line, timedOut);
                     if (replyBytes != null) {
                         out.write(replyBytes);
                         out.flush();
                     }
+                    if (timedOut[0]) break;
                     continue;
                 }
                 if (b < 32 || b == 127 || lineBuf.size() >= MAX_LINE_BYTES) {
@@ -194,7 +209,7 @@ final class LanControlServer {
         }
     }
 
-    private byte[] dispatchLine(String remoteIp, boolean[] authorized, byte[] line) {
+    private byte[] dispatchLine(String remoteIp, boolean[] authorized, byte[] line, boolean[] timedOut) {
         boolean isAuth = line.length >= 4
                 && line[0] == 'A' && line[1] == 'U' && line[2] == 'T' && line[3] == 'H'
                 && (line.length == 4 || line[4] == ' ');
@@ -229,6 +244,7 @@ final class LanControlServer {
         }
         try {
             if (!latch.await(12, TimeUnit.SECONDS)) {
+                timedOut[0] = true;
                 return "{\"ok\":false,\"cmd\":\"TIMEOUT\",\"err\":\"timeout\"}\n"
                         .getBytes(StandardCharsets.UTF_8);
             }
@@ -276,7 +292,11 @@ final class LanControlServer {
                 if (DISCOVERY_REQUEST.equals(msg)) {
                     DatagramPacket reply = new DatagramPacket(
                             responsePayload, responsePayload.length, pkt.getAddress(), pkt.getPort());
-                    ds.send(reply);
+                    try {
+                        ds.send(reply);
+                    } catch (IOException sendErr) {
+                        Log.w(TAG, "UDP discovery reply failed", sendErr);
+                    }
                 }
             }
         } catch (IOException e) {

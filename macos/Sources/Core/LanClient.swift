@@ -138,8 +138,8 @@ final class LanClient {
         status = .authenticating
         receiveLoop()
         pending.append(Request(command: .auth, data: authData) { [weak self] reply in
-            guard let self, self.status == .authenticating else { return }
-            guard let reply, reply.ok else {
+            guard let self, self.status == .authenticating, let reply else { return }
+            guard reply.ok else {
                 self.status = .authFailed
                 self.closeConnection()
                 return
@@ -167,6 +167,7 @@ final class LanClient {
                     }
                 }
             }
+            guard self.connection === conn else { return }
             if error != nil || isComplete {
                 if self.status != .stopped && self.status != .authFailed {
                     self.recover()
@@ -199,8 +200,8 @@ final class LanClient {
 
     private func recover() {
         guard authData != nil else { return }
-        closeConnection()
         status = .retrying
+        closeConnection()
         let delay = retryDelay
         retryDelay = min(retryDelay * 2, 15)
         scheduleTimeout(delay) { [weak self] in self?.connectNow() }

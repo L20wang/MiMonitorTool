@@ -259,12 +259,13 @@ final class MonitorController {
     }
 
     private Map<String, Integer> daemonQueryJni(String... keys) {
-        Map<String, Integer> map = new HashMap<>();
-        if (keys == null || keys.length == 0) return map;
+        if (keys == null || keys.length == 0) return new HashMap<>();
         StringBuilder jniLine = new StringBuilder("JNI");
         for (String k : keys) jniLine.append(' ').append(k);
         for (int attempt = 0; attempt < 2; attempt++) {
-            if (attempt == 1 && !ensureDaemon()) return map;
+            if (attempt == 1 && !ensureDaemon()) return null;
+            Map<String, Integer> map = new HashMap<>();
+            boolean sawEnd = false;
             try (Socket sock = openDaemonSocket(400);
                  BufferedReader in = new BufferedReader(new InputStreamReader(sock.getInputStream(), StandardCharsets.UTF_8));
                  BufferedWriter out = new BufferedWriter(new OutputStreamWriter(sock.getOutputStream(), StandardCharsets.UTF_8))) {
@@ -275,7 +276,10 @@ final class MonitorController {
 
                 String line;
                 while ((line = in.readLine()) != null) {
-                    if ("END".equals(line)) break;
+                    if ("END".equals(line)) {
+                        sawEnd = true;
+                        break;
+                    }
                     if (line.startsWith("J ")) {
                         int eq = line.indexOf('=', 2);
                         if (eq > 2) {
@@ -287,14 +291,14 @@ final class MonitorController {
                         }
                     }
                 }
-                if (!map.isEmpty()) return map;
+                if (sawEnd) return map;
             } catch (IOException error) {
                 if (attempt == 1) {
                     Log.w(TAG, "Daemon QUERY IO error: " + error.getMessage());
                 }
             }
         }
-        return map;
+        return null;
     }
 
     // MARK: Low-level helpers
@@ -435,7 +439,7 @@ final class MonitorController {
 
     private Map<String, Integer> batchGetJni(String... keys) {
         Map<String, Integer> fast = daemonQueryJni(keys);
-        if (!fast.isEmpty()) return fast;
+        if (fast != null) return fast;
 
         Map<String, Integer> map = new HashMap<>();
         if (!TvServiceBridge.isAvailable() || keys.length == 0) return map;
@@ -1145,12 +1149,17 @@ final class MonitorController {
             }
         }
 
+        boolean hasCustomGains = payload.has("color_temp") && payload.getInt("color_temp") == 3
+                && payload.has("red_gain") && payload.has("green_gain") && payload.has("blue_gain");
+        boolean effectiveHdr = isHdrMode(effectiveMode) || cur.optBoolean("isHdr", false);
+
         String[] pictureOrder = {
                 "light_sensor", "backlight", "black_level", "contrast",
                 "saturation", "hue", "sharpness", "color_temp"
         };
         for (String key : pictureOrder) {
             if (!payload.has(key)) continue;
+            if ("color_temp".equals(key) && hasCustomGains) continue;
             int val = payload.getInt(key);
             if (!pictureModeChanged && sameInt(cur, stateKeyForPayload(key), val)) {
                 applied++;
@@ -1160,8 +1169,7 @@ final class MonitorController {
             if (err == null) applied++; else failed.put(key + ":" + err);
         }
 
-        if (payload.has("color_temp") && payload.getInt("color_temp") == 3
-                && payload.has("red_gain") && payload.has("green_gain") && payload.has("blue_gain")) {
+        if (hasCustomGains) {
             int r = payload.getInt("red_gain");
             int g = payload.getInt("green_gain");
             int b = payload.getInt("blue_gain");
@@ -1183,7 +1191,7 @@ final class MonitorController {
         };
         for (String key : advancedOrder) {
             if (!payload.has(key)) continue;
-            if ("hdr_tone_mapping".equals(key) && !isHdrMode(effectiveMode)) continue;
+            if ("hdr_tone_mapping".equals(key) && !effectiveHdr) continue;
             int val = payload.getInt(key);
             if (!pictureModeChanged && sameInt(cur, stateKeyForPayload(key), val)) {
                 applied++;
@@ -1340,15 +1348,24 @@ final class MonitorController {
         return "";
     }
 
+    private boolean identityCached;
+    private String cachedProductModel = "";
+    private String cachedDeviceCode = "";
+    private String cachedMarketName = "";
+    private String cachedModelId = "";
+
     private void addDeviceIdentity(JSONObject body) throws JSONException {
-        String pm = Build.MODEL != null ? Build.MODEL.trim() : "";
-        String dc = Build.DEVICE != null ? Build.DEVICE.trim() : "";
-        String mn = readMarketName();
-        String mid = detectModelId(pm, dc, mn);
-        if (!pm.isEmpty()) body.put("productModel", pm);
-        if (!dc.isEmpty()) body.put("deviceCode", dc);
-        if (!mn.isEmpty()) body.put("marketName", mn);
-        if (!mid.isEmpty()) body.put("modelId", mid);
+        if (!identityCached) {
+            cachedProductModel = Build.MODEL != null ? Build.MODEL.trim() : "";
+            cachedDeviceCode = Build.DEVICE != null ? Build.DEVICE.trim() : "";
+            cachedMarketName = readMarketName();
+            cachedModelId = detectModelId(cachedProductModel, cachedDeviceCode, cachedMarketName);
+            identityCached = true;
+        }
+        if (!cachedProductModel.isEmpty()) body.put("productModel", cachedProductModel);
+        if (!cachedDeviceCode.isEmpty()) body.put("deviceCode", cachedDeviceCode);
+        if (!cachedMarketName.isEmpty()) body.put("marketName", cachedMarketName);
+        if (!cachedModelId.isEmpty()) body.put("modelId", cachedModelId);
     }
 
     void addFullState(JSONObject body) throws JSONException {
@@ -1398,9 +1415,11 @@ final class MonitorController {
         body.put("lightSensor", ls == 1 ? 1 : 0);
 
         int pm = body.optInt("pictureMode", 14);
-        String memcKey = MEMC_GAME_MODES.contains(pm)
+        boolean isMemcGame = MEMC_GAME_MODES.contains(pm);
+        String memcKey = isMemcGame
                 ? "g_video__vid_game_mode_with_memc_switch" : "g_video__vid_mjc_effect";
-        int memc = jni.containsKey(memcKey) ? jni.get(memcKey) : setting(MEMC_SETTINGS_KEY, 0);
+        String memcSettingFallback = isMemcGame ? MEMC_GAME_SETTINGS_KEY : MEMC_SETTINGS_KEY;
+        int memc = jni.containsKey(memcKey) ? jni.get(memcKey) : setting(memcSettingFallback, 0);
         body.put("memc", Math.max(0, Math.min(4, memc)));
 
         if (isDpSource(source)) {

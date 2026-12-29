@@ -336,14 +336,17 @@ struct Ble::Client::Impl
             return;
         }
         session = service.Session();
-        if (session.CanMaintainConnection()) session.MaintainConnection(true);
-        sessionStatus = session.SessionStatusChanged(auto_revoke, Callback([](Impl& self, auto const&, auto const& args) {
-            if (self.status == Status::Ready && args.Status() == GattSessionStatus::Closed)
-            {
-                Log::Line(L"BLE GATT session closed");
-                self.Recover();
-            }
-        }));
+        if (session)
+        {
+            if (session.CanMaintainConnection()) session.MaintainConnection(true);
+            sessionStatus = session.SessionStatusChanged(auto_revoke, Callback([](Impl& self, auto const&, auto const& args) {
+                if (self.status == Status::Ready && args.Status() == GattSessionStatus::Closed)
+                {
+                    Log::Line(L"BLE GATT session closed");
+                    self.Recover();
+                }
+            }));
+        }
         notified = notifier.ValueChanged(auto_revoke, Callback([](Impl& self, auto const&, auto const& args) {
             self.Receive(args.CharacteristicValue());
         }));
@@ -381,8 +384,9 @@ struct Ble::Client::Impl
     void Write()
     {
         if (current->sent == current->line.size()) { Complete(); return; }
+        int maxPdu = session ? static_cast<int>(session.MaxPduSize()) : 23;
         auto size = std::min(current->line.size() - current->sent,
-            static_cast<size_t>(std::max<int>(23, session.MaxPduSize()) - 3));
+            static_cast<size_t>(std::max<int>(23, maxPdu) - 3));
         DataWriter data;
         auto bytes = reinterpret_cast<uint8_t const*>(current->line.data() + current->sent);
         data.WriteBytes({ bytes, bytes + size });

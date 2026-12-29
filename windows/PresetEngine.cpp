@@ -2,9 +2,19 @@
 
 #include <algorithm>
 #include <cctype>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <unordered_set>
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 namespace GPro
 {
@@ -459,9 +469,11 @@ namespace GPro
         if (key == "source") return "input_source";
         if (key == "freesync" || key == "mode_320") return "display_sync";
         if (key == "crosshair" || key == "dynamic_crosshair" || key == "sniper_scope" ||
-            key == "sniper_night" || key == "fps_counter" || key == "stopwatch" || key == "game_timer")
+            key == "sniper_night" || key == "fps_counter" || key == "fps_counter_legacy" ||
+            key == "stopwatch" || key == "game_timer")
             return "game_tools";
-        if (key == "light_mode" || key == "light_brightness" || key == "light_temp" || key == "light_color")
+        if (key == "light_mode" || key == "light_brightness" || key == "light_temp" ||
+            key == "light_color" || key == "back_light_mode" || key == "back_light_color")
             return "screen_light";
         if (key == "sound_output" || key == "volume" || key == "muted")
             return "audio";
@@ -497,6 +509,8 @@ namespace GPro
         if (isHdr || IsHdrPictureMode(mode))
             slot.values["hdr_tone_mapping"] = std::clamp(state.hdrToneMapping, 0, 3);
         slot.values["dynamic_definition"] = state.dynamicDefinition ? 1 : 0;
+        if (state.blackStretch >= 0)
+            slot.values["black_stretch"] = std::clamp(state.blackStretch, 0, 3);
         slot.values["memc"] = std::clamp(state.memc, 0, 4);
         slot.values["response_time"] = std::clamp(state.responseTime, 1, 3);
         slot.values["gamut"] = std::clamp(state.gamut, 0, 7);
@@ -515,12 +529,18 @@ namespace GPro
         shared["sniper_scope"] = state.sniperScope;
         shared["sniper_night"] = state.sniperNight ? 1 : 0;
         shared["fps_counter"] = std::clamp(state.fpsCounter, 0, 2);
+        if (state.fpsCounterLegacy >= 0)
+            shared["fps_counter_legacy"] = state.fpsCounterLegacy ? 1 : 0;
         shared["stopwatch"] = state.stopwatch ? 1 : 0;
         shared["game_timer"] = state.gameTimer;
         shared["light_mode"] = std::clamp(state.lightMode, 0, 4);
         shared["light_brightness"] = std::clamp(state.lightBrightness, 0, 14);
         shared["light_temp"] = std::clamp(state.lightTemp, 0, 2);
         shared["light_color"] = std::clamp(state.lightColor, 0, 4);
+        if (state.backLightMode >= 0)
+            shared["back_light_mode"] = std::clamp(state.backLightMode, 0, 5);
+        if (state.backLightColor >= 0)
+            shared["back_light_color"] = std::clamp(state.backLightColor, 0, 11);
         shared["sound_output"] = state.soundOutput;
         shared["volume"] = std::clamp(state.volume, 0, 100);
         shared["muted"] = state.muted ? 1 : 0;
@@ -822,7 +842,8 @@ namespace GPro
 
     bool PresetStore::LoadFromFile(std::string const& path)
     {
-        std::ifstream file(path, std::ios::binary);
+        auto fsPath = std::filesystem::u8path(path);
+        std::ifstream file(fsPath, std::ios::binary);
         if (!file) return false;
         std::ostringstream ss;
         ss << file.rdbuf();
@@ -831,16 +852,23 @@ namespace GPro
 
     bool PresetStore::SaveToFile(std::string const& path) const
     {
-        std::string tmp = path + ".tmp";
+        auto dstPath = std::filesystem::u8path(path);
+        auto tmpPath = std::filesystem::u8path(path + ".tmp");
         {
-            std::ofstream file(tmp, std::ios::binary | std::ios::trunc);
+            std::ofstream file(tmpPath, std::ios::binary | std::ios::trunc);
             if (!file) return false;
             auto text = SaveToJson();
             file.write(text.data(), static_cast<std::streamsize>(text.size()));
+            file.flush();
             if (!file.good()) return false;
         }
-        std::remove(path.c_str());
-        return std::rename(tmp.c_str(), path.c_str()) == 0;
+#ifdef _WIN32
+        return MoveFileExW(tmpPath.c_str(), dstPath.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+#else
+        std::error_code ec;
+        std::filesystem::rename(tmpPath, dstPath, ec);
+        return !ec;
+#endif
     }
 
     PresetGroup const* PresetStore::FindById(std::string_view id) const

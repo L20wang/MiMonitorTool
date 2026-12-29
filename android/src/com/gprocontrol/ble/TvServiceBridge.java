@@ -93,6 +93,10 @@ final class TvServiceBridge {
         return transact("sh -c eval" + encoded + IFS + "&");
     }
 
+    private static volatile Method cachedGetService;
+    private static volatile IBinder cachedBinder;
+    private static volatile String cachedDescriptor;
+
     private static boolean transact(String command) {
         IBinder service = binder();
         if (service == null) return false;
@@ -105,6 +109,8 @@ final class TvServiceBridge {
             if (!handled) Log.w(TAG, "TvService did not accept command: " + command);
             return handled;
         } catch (Throwable error) {
+            cachedBinder = null;
+            cachedDescriptor = null;
             Log.w(TAG, "TvService execution failed: " + command, error);
             return false;
         } finally {
@@ -114,9 +120,14 @@ final class TvServiceBridge {
     }
 
     private static String descriptor(IBinder service) {
+        String desc = cachedDescriptor;
+        if (desc != null) return desc;
         try {
             String actual = service.getInterfaceDescriptor();
-            if (actual != null && !actual.isEmpty()) return actual;
+            if (actual != null && !actual.isEmpty()) {
+                cachedDescriptor = actual;
+                return actual;
+            }
         } catch (Throwable error) {
             Log.w(TAG, "Failed to read TvService descriptor, using fallback", error);
         }
@@ -124,11 +135,22 @@ final class TvServiceBridge {
     }
 
     private static IBinder binder() {
+        IBinder b = cachedBinder;
+        if (b != null && b.isBinderAlive()) return b;
         try {
-            Class<?> manager = Class.forName("android.os.ServiceManager");
-            Method getService = manager.getMethod("getService", String.class);
+            Method getService = cachedGetService;
+            if (getService == null) {
+                Class<?> manager = Class.forName("android.os.ServiceManager");
+                getService = manager.getMethod("getService", String.class);
+                cachedGetService = getService;
+            }
             Object service = getService.invoke(null, SERVICE);
-            return service instanceof IBinder ? (IBinder) service : null;
+            if (service instanceof IBinder) {
+                cachedBinder = (IBinder) service;
+                cachedDescriptor = null;
+                return cachedBinder;
+            }
+            return null;
         } catch (Throwable error) {
             Log.w(TAG, "Unable to locate system " + SERVICE, error);
             return null;

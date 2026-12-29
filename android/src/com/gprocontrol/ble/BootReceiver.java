@@ -31,11 +31,18 @@ public final class BootReceiver extends BroadcastReceiver {
     }
 
     static void scheduleCheck(Context context) {
-        if (!BleControlService.hasBluetoothPermissions(context)) return;
         AlarmManager alarms = context.getSystemService(AlarmManager.class);
         if (alarms == null) return;
         Intent intent = new Intent(context, BootReceiver.class).setAction(KEEP_ALIVE);
         PendingIntent pending = PendingIntent.getBroadcast(context, 0, intent, PendingIntent.FLAG_IMMUTABLE);
+
+        boolean lanOn = MainActivity.isLanEnabled(context);
+        boolean bleOn = MainActivity.isBleEnabled(context) && BleControlService.hasBluetoothPermissions(context);
+        if (!lanOn && !bleOn) {
+            alarms.cancel(pending);
+            return;
+        }
+
         long deadline = SystemClock.elapsedRealtime() + 60_000L;
         if (alarms.canScheduleExactAlarms()) {
             try {

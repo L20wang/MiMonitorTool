@@ -69,7 +69,7 @@ public final class BleControlService extends Service {
     private Handler worker;
     private BluetoothManager bluetooth;
     private MonitorController monitor;
-    private LanControlServer lanServer;
+    private volatile LanControlServer lanServer;
     private boolean jarsReady;
     private long jarsAttemptAt;
     private byte[] token;
@@ -211,12 +211,13 @@ public final class BleControlService extends Service {
     public void onDestroy() {
         destroyed = true;
         unregisterReceiver(wakeReceiver);
+        LanControlServer serverToStop = lanServer;
+        lanServer = null;
+        if (serverToStop != null) {
+            serverToStop.stop();
+        }
         worker.post(() -> {
             closeGatt();
-            if (lanServer != null) {
-                lanServer.stop();
-                lanServer = null;
-            }
             worker.removeCallbacksAndMessages(null);
             if (foreground) {
                 status = "未运行";
@@ -281,7 +282,10 @@ public final class BleControlService extends Service {
         // 1. Manage LAN TCP/UDP server independently
         boolean lanEnabled = MainActivity.isLanEnabled(this);
         if (lanEnabled) {
-            if (lanServer == null) {
+            if (lanServer == null || !lanServer.isHealthy()) {
+                if (lanServer != null) {
+                    lanServer.stop();
+                }
                 lanServer = new LanControlServer(worker, this::executeLine, deviceModelName(), appVersionName());
                 lanServer.start();
             }
@@ -541,7 +545,7 @@ public final class BleControlService extends Service {
         public void onCharacteristicWriteRequest(BluetoothDevice device, int id,
                 BluetoothGattCharacteristic characteristic, boolean prepared, boolean needsResponse,
                 int offset, byte[] value) {
-            byte[] bytes = value.clone();
+            byte[] bytes = value != null ? value.clone() : new byte[0];
             dispatch(() -> {
                 Session session = sessions.get(device);
                 if (!COMMAND.equals(characteristic.getUuid()) || session == null) {
@@ -569,7 +573,7 @@ public final class BleControlService extends Service {
         @Override
         public void onDescriptorWriteRequest(BluetoothDevice device, int id, BluetoothGattDescriptor descriptor,
                 boolean prepared, boolean needsResponse, int offset, byte[] value) {
-            byte[] bytes = value.clone();
+            byte[] bytes = value != null ? value.clone() : new byte[0];
             dispatch(() -> {
                 Session session = sessions.get(device);
                 int result = BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED;

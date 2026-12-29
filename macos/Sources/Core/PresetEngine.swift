@@ -162,7 +162,7 @@ final class PresetStore {
             "sound_output": state.soundOutput,
         ]
         let group = PresetGroup(
-            id: "custom_\(Int(Date().timeIntervalSince1970))",
+            id: "custom_\(UUID().uuidString.lowercased())",
             name: name.isEmpty ? "自定义预设" : name,
             systemHdr: "unchanged",
             sdr: state.effectiveHdr ? [:] : slot,

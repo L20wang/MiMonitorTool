@@ -159,7 +159,11 @@ enum Device {
         return Adb.tvServiceRun(["CLASSPATH=\(ledJar)", "/system/bin/app_process", cacheDir, "ColorfulLedTool", "raw", "\(mode)", "\(hwColor)"]) != nil
     }
 
-    static func quickQueryAdb() -> (state: MonitorState, marketName: String)? {
+    private static func shellQuote(_ s: String) -> String {
+        "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+
+    static func quickQueryAdb(merging base: MonitorState = MonitorState()) -> (state: MonitorState, marketName: String)? {
         guard let out = Adb.shell(
             "echo SRC=$(settings get global mitv.tvplayer.hdmi.last.source);" +
             "echo BL=$(settings get global xiaomi_picture_backlight);" +
@@ -170,13 +174,14 @@ enum Device {
             "echo MN=$(getprop ro.product.marketname)"
         ) else { return nil }
 
-        var s = MonitorState()
+        var s = base
+        var hasBacklight = false
         var marketName = ""
         for line in out.split(separator: "\n") {
             let str = String(line).trimmingCharacters(in: .whitespacesAndNewlines)
             if str.hasPrefix("SRC="), let v = Int(str.dropFirst(4)), SourceItem.isValid(v) { s.source = v }
-            else if str.hasPrefix("BL="), let v = Int(str.dropFirst(3)), (1...100).contains(v) { s.backlight = v }
-            else if str.hasPrefix("BL2="), s.backlight == 50, let v = Int(str.dropFirst(4)), (1...100).contains(v) { s.backlight = v }
+            else if str.hasPrefix("BL="), let v = Int(str.dropFirst(3)), (1...100).contains(v) { s.backlight = v; hasBacklight = true }
+            else if str.hasPrefix("BL2="), !hasBacklight, let v = Int(str.dropFirst(4)), (1...100).contains(v) { s.backlight = v; hasBacklight = true }
             else if str.hasPrefix("PM="), let v = Int(str.dropFirst(3)), v >= 0 { s.pictureMode = v }
             else if str.hasPrefix("LD="), let v = Int(str.dropFirst(3)), (0...3).contains(v) { s.localDimming = v }
             else if str.hasPrefix("VOL="), let v = Int(str.dropFirst(4)), (0...100).contains(v) { s.volume = v }
@@ -232,7 +237,7 @@ enum Device {
         let existingAcc = Adb.shellOn(adbAddress, "settings get secure enabled_accessibility_services") ?? ""
         if !existingAcc.contains(acc) {
             let next = (existingAcc.isEmpty || existingAcc == "null") ? acc : "\(existingAcc):\(acc)"
-            _ = Adb.shellOn(adbAddress, "settings put secure enabled_accessibility_services \(next)")
+            _ = Adb.shellOn(adbAddress, "settings put secure enabled_accessibility_services \(shellQuote(next))")
             _ = Adb.shellOn(adbAddress, "settings put secure accessibility_enabled 1")
         }
 
@@ -240,7 +245,7 @@ enum Device {
         _ = Adb.shellOn(
             adbAddress,
             "am start-foreground-service -n \(pkg)/\(pkg).BleControlService " +
-            "-a \(pkg).ACTION_CONFIGURE --es token \(token) --ez lan_enabled true --ez ble_enabled true"
+            "-a \(pkg).ACTION_CONFIGURE --es token \(shellQuote(token)) --ez lan_enabled true --ez ble_enabled true"
         )
         _ = Adb.shellOn(adbAddress, "am start -n \(pkg)/\(pkg).MainActivity")
         if Config.connectionMode != .adb {

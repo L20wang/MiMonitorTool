@@ -53,15 +53,18 @@ struct SettingsView: View {
         }
         .padding(16)
         .frame(width: 480, height: 540)
-        .onAppear {
-            mode = Config.connectionMode
-            lanAddress = Config.lanAddress ?? ""
-            token = Config.bleToken
-            adbAddress = Config.adbAddress ?? ""
-            modelOverride = Config.monitorModelOverride
-            let seed = !adbAddress.isEmpty ? adbAddress : lanAddress
-            installIp = String(seed.split(separator: ":").first ?? "")
-        }
+        .onAppear { syncFromConfig() }
+        .onChange(of: state.settingsOpenNonce) { _ in syncFromConfig() }
+    }
+
+    private func syncFromConfig() {
+        mode = Config.connectionMode
+        lanAddress = Config.lanAddress ?? ""
+        token = Config.bleToken
+        adbAddress = Config.adbAddress ?? ""
+        modelOverride = Config.monitorModelOverride
+        let seed = !adbAddress.isEmpty ? adbAddress : lanAddress
+        installIp = String(seed.split(separator: ":").first ?? "")
     }
 
     private var connectionTab: some View {
@@ -191,7 +194,7 @@ struct SettingsView: View {
 
             Toggle("macOS 外接屏切换 SDR / HDR 时自动应用当前预设对应槽位", isOn: Binding(
                 get: { Config.hdrAutoFollowPreset },
-                set: { Config.hdrAutoFollowPreset = $0 }
+                set: { Config.hdrAutoFollowPreset = $0; state.objectWillChange.send() }
             ))
 
             Picker("键盘音量键控制模式", selection: Binding(

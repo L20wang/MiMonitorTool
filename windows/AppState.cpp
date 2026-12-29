@@ -338,11 +338,12 @@ void AppState::Refresh(bool fromTimer)
     auto volumeRevision = m_volumeRevision;
     auto paramRevision = m_paramWriteRevision;
     auto connection = m_connection.load();
+    auto snapshot = m_monitor;
     auto self = shared_from_this();
     try
     {
-        std::thread([self, needDeploy, volumeRevision, paramRevision, connection] {
-            self->PollOnce(needDeploy, false, volumeRevision, paramRevision, connection);
+        std::thread([self, snapshot, needDeploy, volumeRevision, paramRevision, connection] {
+            self->PollOnce(snapshot, needDeploy, false, volumeRevision, paramRevision, connection);
         }).detach();
     }
     catch (...) { m_polling = false; }
@@ -361,23 +362,23 @@ void AppState::RefreshFull()
     auto volumeRevision = m_volumeRevision;
     auto paramRevision = m_paramWriteRevision;
     auto connection = m_connection.load();
+    auto snapshot = m_monitor;
     auto self = shared_from_this();
     try
     {
-        std::thread([self, needDeploy, volumeRevision, paramRevision, connection] {
-            self->PollOnce(needDeploy, true, volumeRevision, paramRevision, connection);
+        std::thread([self, snapshot, needDeploy, volumeRevision, paramRevision, connection] {
+            self->PollOnce(snapshot, needDeploy, true, volumeRevision, paramRevision, connection);
         }).detach();
     }
     catch (...) { m_polling = false; }
 }
 
-void AppState::PollOnce(bool needDeploy, bool full, uint64_t volumeRevision, uint64_t paramRevision, uint64_t connection)
+void AppState::PollOnce(GPro::MonitorState polled, bool needDeploy, bool full, uint64_t volumeRevision, uint64_t paramRevision, uint64_t connection)
 {
     std::optional<std::wstring> address;
     bool adbFound = false;
     bool online = false;
     bool deployedOk = false;
-    GPro::MonitorState polled = m_monitor;
 
     try
     {
@@ -497,24 +498,26 @@ void AppState::SwitchSource(int sourceId)
     Notify();
     if (IsCompanion())
     {
-        SendBluetooth(Ble::Command::Source, sourceId, [this, sourceId](auto reply) {
-            if (!m_online || !reply) return;
-            if (reply->source) m_monitor.source = *reply->source;
-            else if (reply->ok) m_monitor.source = sourceId;
-            RefreshBluetooth(false, m_bleError, Ble::Command::Source);
+        auto weak = weak_from_this();
+        SendBluetooth(Ble::Command::Source, sourceId, [weak, sourceId](auto reply) {
+            auto self = weak.lock();
+            if (!self || !self->m_online || !reply) return;
+            if (reply->source) self->m_monitor.source = *reply->source;
+            else if (reply->ok) self->m_monitor.source = sourceId;
+            self->RefreshBluetooth(false, self->m_bleError, Ble::Command::Source);
         });
         return;
     }
     auto self = shared_from_this();
     auto connection = m_connection.load();
-    std::thread([self, sourceId, connection] {
+    auto initialSnap = m_monitor;
+    std::thread([self, initialSnap, sourceId, connection]() mutable {
         if (connection != self->m_connection) return;
         if (!Adb::Connect()) return;
         Device::SwitchSource(sourceId);
         std::this_thread::sleep_for(std::chrono::milliseconds(900));
-        GPro::MonitorState st = self->m_monitor;
-        Device::QueryQuickStateAdb(st);
-        self->Post([self, st, sourceId, connection] {
+        Device::QueryQuickStateAdb(initialSnap);
+        self->Post([self, st = initialSnap, sourceId, connection] {
             if (connection != self->m_connection) return;
             self->m_monitor.source = GPro::IsValidSource(st.source) ? st.source : sourceId;
             self->Notify();
@@ -1392,9 +1395,14 @@ void AppState::StartLan()
     m_configured = true;
     if (!m_lanClient)
     {
+        auto weak = weak_from_this();
         m_lanClient = std::make_shared<Lan::Client>(m_dispatch);
-        m_lanClient->OnStatus = [this](auto status) { BluetoothStatus(status); };
-        m_lanClient->OnState = [this](auto const& reply) { ApplyBluetoothState(reply); Notify(); };
+        m_lanClient->OnStatus = [weak](auto status) {
+            if (auto self = weak.lock()) self->BluetoothStatus(status);
+        };
+        m_lanClient->OnState = [weak](auto const& reply) {
+            if (auto self = weak.lock()) { self->ApplyBluetoothState(reply); self->Notify(); }
+        };
     }
     m_lanClient->Start(*addr, Config::BleToken());
 }
@@ -1413,11 +1421,18 @@ void AppState::StartBluetooth()
 {
     if (!m_ble)
     {
+        auto weak = weak_from_this();
         m_ble = std::make_shared<Ble::Client>(m_dispatch);
-        m_ble->OnDeadlineChanged = [this] { if (OnBluetoothDeadlineChanged) OnBluetoothDeadlineChanged(); };
-        m_ble->OnStatus = [this](auto status) { BluetoothStatus(status); };
+        m_ble->OnDeadlineChanged = [weak] {
+            if (auto self = weak.lock(); self && self->OnBluetoothDeadlineChanged) self->OnBluetoothDeadlineChanged();
+        };
+        m_ble->OnStatus = [weak](auto status) {
+            if (auto self = weak.lock()) self->BluetoothStatus(status);
+        };
         m_ble->OnRemember = [](auto peer) { Config::RememberBlePeer({ peer.address, peer.addressType }); };
-        m_ble->OnState = [this](auto const& reply) { ApplyBluetoothState(reply); Notify(); };
+        m_ble->OnState = [weak](auto const& reply) {
+            if (auto self = weak.lock()) { self->ApplyBluetoothState(reply); self->Notify(); }
+        };
     }
     auto remembered = Config::RememberedBlePeer();
     m_ble->Start(Config::BleToken(), remembered ? std::optional<Ble::Peer>({ remembered->address, remembered->type }) : std::nullopt);
@@ -1430,6 +1445,8 @@ void AppState::StopBluetooth()
     {
         m_online = false;
         ble->OnStatus = {};
+        ble->OnState = {};
+        ble->OnRemember = {};
         ble->Stop();
         ble->OnDeadlineChanged = {};
     }

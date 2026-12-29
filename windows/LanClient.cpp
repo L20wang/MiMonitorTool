@@ -51,7 +51,7 @@ namespace
         return true;
     }
 
-    SOCKET ConnectTcpTimeout(std::string const& host, uint16_t port, int timeoutMs)
+    SOCKET ConnectTcpTimeout(std::string const& host, uint16_t port, int timeoutMs, std::atomic<bool> const& cancel)
     {
         addrinfo hints{};
         hints.ai_family = AF_INET;
@@ -75,22 +75,37 @@ namespace
         connect(sock, res->ai_addr, static_cast<int>(res->ai_addrlen));
         freeaddrinfo(res);
 
-        fd_set writeSet;
-        FD_ZERO(&writeSet);
-        FD_SET(sock, &writeSet);
-        timeval tv{};
-        tv.tv_sec = timeoutMs / 1000;
-        tv.tv_usec = (timeoutMs % 1000) * 1000;
-
         bool connected = false;
-        if (select(0, nullptr, &writeSet, nullptr, &tv) > 0)
+        int remaining = std::max(1, timeoutMs);
+        while (remaining > 0 && !cancel.load())
         {
-            int err = 0;
-            int len = sizeof(err);
-            if (getsockopt(sock, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&err), &len) == 0 && err == 0)
-                connected = true;
+            int slice = std::min(remaining, 150);
+            fd_set writeSet;
+            fd_set exceptSet;
+            FD_ZERO(&writeSet);
+            FD_ZERO(&exceptSet);
+            FD_SET(sock, &writeSet);
+            FD_SET(sock, &exceptSet);
+            timeval tv{};
+            tv.tv_sec = slice / 1000;
+            tv.tv_usec = (slice % 1000) * 1000;
+
+            int sel = select(0, nullptr, &writeSet, &exceptSet, &tv);
+            if (sel > 0)
+            {
+                int err = 0;
+                int len = sizeof(err);
+                if (FD_ISSET(sock, &writeSet) &&
+                    getsockopt(sock, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&err), &len) == 0 && err == 0)
+                {
+                    connected = true;
+                }
+                break;
+            }
+            if (sel < 0) break;
+            remaining -= slice;
         }
-        if (!connected)
+        if (!connected || cancel.load())
         {
             closesocket(sock);
             return INVALID_SOCKET;
@@ -119,19 +134,23 @@ namespace
         return true;
     }
 
-    std::optional<std::string> ReadLine(SOCKET sock)
+    std::optional<std::string> ReadLine(SOCKET sock, std::string& rxBuf)
     {
-        std::string line;
-        line.reserve(256);
-        char ch = 0;
         for (;;)
         {
-            int n = recv(sock, &ch, 1, 0);
+            auto nl = rxBuf.find('\n');
+            if (nl != std::string::npos)
+            {
+                std::string line = rxBuf.substr(0, nl);
+                rxBuf.erase(0, nl + 1);
+                if (!line.empty() && line.back() == '\r') line.pop_back();
+                return line;
+            }
+            if (rxBuf.size() >= 16384) return std::nullopt;
+            char chunk[4096];
+            int n = recv(sock, chunk, sizeof(chunk), 0);
             if (n <= 0) return std::nullopt;
-            if (ch == '\r') continue;
-            if (ch == '\n') return line;
-            if (line.size() >= 16384) return std::nullopt;
-            line.push_back(ch);
+            rxBuf.append(chunk, static_cast<size_t>(n));
         }
     }
 
@@ -143,14 +162,16 @@ namespace
         ULONG bufSize = 16384;
         std::vector<BYTE> buffer(bufSize);
         auto* adapters = reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buffer.data());
-        if (GetAdaptersAddresses(AF_INET, GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER,
-                nullptr, adapters, &bufSize) == ERROR_BUFFER_OVERFLOW)
+        ULONG rc = GetAdaptersAddresses(AF_INET, GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER,
+                nullptr, adapters, &bufSize);
+        if (rc == ERROR_BUFFER_OVERFLOW)
         {
             buffer.resize(bufSize);
             adapters = reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buffer.data());
+            rc = GetAdaptersAddresses(AF_INET, GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER,
+                    nullptr, adapters, &bufSize);
         }
-        if (GetAdaptersAddresses(AF_INET, GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER,
-                nullptr, adapters, &bufSize) == NO_ERROR)
+        if (rc == NO_ERROR)
         {
             for (auto* a = adapters; a != nullptr; a = a->Next)
             {
@@ -292,8 +313,8 @@ struct Lan::Client::Impl
 
     std::mutex mutex;
     std::condition_variable cv;
-    bool stopping{ false };
-    uint64_t generation{ 0 };
+    std::atomic<bool> stopping{ false };
+    std::atomic<uint64_t> generation{ 0 };
     std::string host;
     uint16_t port{ kDefaultPort };
     std::string authLine;
@@ -314,7 +335,7 @@ struct Lan::Client::Impl
         dispatch([weak, status, gen] {
             if (auto self = weak.lock())
             {
-                if (self->m_impl->generation != gen) return;
+                if (self->m_impl->generation.load() != gen) return;
                 if (self->OnStatus) self->OnStatus(status);
             }
         });
@@ -327,7 +348,7 @@ struct Lan::Client::Impl
         dispatch([weak, completion = std::move(completion), resp = std::move(resp), gen]() mutable {
             if (auto self = weak.lock())
             {
-                if (self->m_impl->generation != gen) return;
+                if (self->m_impl->generation.load() != gen) return;
                 completion(std::move(resp));
             }
         });
@@ -363,21 +384,21 @@ struct Lan::Client::Impl
         uint16_t p = kDefaultPort;
         if (!ParseHostPort(hostPort, h, p))
         {
-            NotifyStatus(Ble::Status::Waiting, generation);
+            NotifyStatus(Ble::Status::Waiting, generation.load());
             return;
         }
 
         auto auth = Ble::AuthLineUtf8(Config::WideToUtf8(token));
         if (!auth)
         {
-            NotifyStatus(Ble::Status::InvalidToken, generation);
+            NotifyStatus(Ble::Status::InvalidToken, generation.load());
             return;
         }
 
         uint64_t gen = 0;
         {
             std::lock_guard lock(mutex);
-            stopping = false;
+            stopping.store(false);
             gen = ++generation;
             host = std::move(h);
             port = p;
@@ -389,35 +410,40 @@ struct Lan::Client::Impl
 
     void Stop()
     {
-        uint64_t gen = 0;
         {
             std::lock_guard lock(mutex);
-            stopping = true;
-            gen = ++generation;
+            stopping.store(true);
+            ++generation;
             CloseActiveSocketLocked();
             queue.clear();
         }
         cv.notify_all();
         if (worker.joinable()) worker.join();
-        (void)gen;
     }
 
     void Enqueue(Ble::Command command, std::string line, Completion completion)
     {
+        Completion dropped{};
         uint64_t gen = 0;
         {
             std::lock_guard lock(mutex);
-            if (stopping)
+            gen = generation.load();
+            if (stopping.load())
             {
-                gen = generation;
-                CompleteCommand(std::move(completion), std::nullopt, gen);
-                return;
+                dropped = std::move(completion);
             }
-            if (queue.size() >= 48)
-                queue.pop_front();
-            queue.push_back({ command, std::move(line), std::move(completion) });
+            else
+            {
+                if (queue.size() >= 48)
+                {
+                    dropped = std::move(queue.front().completion);
+                    queue.pop_front();
+                }
+                queue.push_back({ command, std::move(line), std::move(completion) });
+            }
         }
-        cv.notify_one();
+        if (dropped) CompleteCommand(std::move(dropped), std::nullopt, gen);
+        if (!stopping.load()) cv.notify_one();
     }
 
     void WorkerLoop(uint64_t gen)
@@ -430,21 +456,21 @@ struct Lan::Client::Impl
             std::string auth;
             {
                 std::lock_guard lock(mutex);
-                if (stopping || generation != gen) return;
+                if (stopping.load() || generation.load() != gen) return;
                 h = host;
                 p = port;
                 auth = authLine;
             }
 
             NotifyStatus(Ble::Status::Connecting, gen);
-            SOCKET sock = ConnectTcpTimeout(h, p, 3000);
+            SOCKET sock = ConnectTcpTimeout(h, p, 3000, stopping);
             if (sock == INVALID_SOCKET)
             {
                 FailPending(gen);
                 NotifyStatus(Ble::Status::Retrying, gen);
                 std::unique_lock lock(mutex);
                 cv.wait_for(lock, std::chrono::milliseconds(backoffMs), [this, gen] {
-                    return stopping || generation != gen;
+                    return stopping.load() || generation.load() != gen;
                 });
                 backoffMs = std::min(backoffMs + 1000, 5000);
                 continue;
@@ -452,7 +478,7 @@ struct Lan::Client::Impl
 
             {
                 std::lock_guard lock(mutex);
-                if (stopping || generation != gen)
+                if (stopping.load() || generation.load() != gen)
                 {
                     closesocket(sock);
                     return;
@@ -460,18 +486,29 @@ struct Lan::Client::Impl
                 activeSocket = sock;
             }
 
+            std::string rxBuf;
+            rxBuf.reserve(4096);
+
             NotifyStatus(Ble::Status::Authenticating, gen);
             if (!SendAll(sock, auth))
             {
-                std::lock_guard lock(mutex);
-                CloseActiveSocketLocked();
+                {
+                    std::lock_guard lock(mutex);
+                    CloseActiveSocketLocked();
+                }
+                FailPending(gen);
+                NotifyStatus(Ble::Status::Retrying, gen);
+                std::unique_lock lock(mutex);
+                cv.wait_for(lock, std::chrono::milliseconds(backoffMs), [this, gen] {
+                    return stopping.load() || generation.load() != gen;
+                });
+                backoffMs = std::min(backoffMs + 1000, 5000);
                 continue;
             }
-            auto authReplyRaw = ReadLine(sock);
+            auto authReplyRaw = ReadLine(sock, rxBuf);
             auto authReply = authReplyRaw ? Ble::Decode(*authReplyRaw) : std::nullopt;
             if (!authReply || !authReply->ok)
             {
-                bool authDenied = authReply && authReply->error == Ble::Error::Unsupported;
                 {
                     std::lock_guard lock(mutex);
                     CloseActiveSocketLocked();
@@ -482,12 +519,12 @@ struct Lan::Client::Impl
                     NotifyStatus(Ble::Status::AuthFailed, gen);
                     return; // Stop retrying until user updates token
                 }
-                (void)authDenied;
                 NotifyStatus(Ble::Status::Retrying, gen);
                 std::unique_lock lock(mutex);
                 cv.wait_for(lock, std::chrono::milliseconds(backoffMs), [this, gen] {
-                    return stopping || generation != gen;
+                    return stopping.load() || generation.load() != gen;
                 });
+                backoffMs = std::min(backoffMs + 1000, 5000);
                 continue;
             }
 
@@ -502,9 +539,9 @@ struct Lan::Client::Impl
                 {
                     std::unique_lock lock(mutex);
                     cv.wait_for(lock, std::chrono::seconds(12), [this, gen] {
-                        return stopping || generation != gen || !queue.empty();
+                        return stopping.load() || generation.load() != gen || !queue.empty();
                     });
-                    if (stopping || generation != gen)
+                    if (stopping.load() || generation.load() != gen)
                     {
                         CloseActiveSocketLocked();
                         return;
@@ -520,7 +557,7 @@ struct Lan::Client::Impl
                 if (!hasCmd)
                 {
                     // Periodic keepalive PING
-                    if (!SendAll(sock, "PING\n") || !ReadLine(sock))
+                    if (!SendAll(sock, "PING\n") || !ReadLine(sock, rxBuf))
                     {
                         std::lock_guard lock(mutex);
                         CloseActiveSocketLocked();
@@ -537,7 +574,7 @@ struct Lan::Client::Impl
                     break;
                 }
 
-                auto replyRaw = ReadLine(sock);
+                auto replyRaw = ReadLine(sock, rxBuf);
                 if (!replyRaw)
                 {
                     CompleteCommand(std::move(next.completion), std::nullopt, gen);
@@ -554,7 +591,7 @@ struct Lan::Client::Impl
             NotifyStatus(Ble::Status::Retrying, gen);
             std::unique_lock lock(mutex);
             cv.wait_for(lock, std::chrono::milliseconds(backoffMs), [this, gen] {
-                return stopping || generation != gen;
+                return stopping.load() || generation.load() != gen;
             });
         }
     }

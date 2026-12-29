@@ -3,15 +3,17 @@ import SwiftUI
 
 final class VolumeHUD {
     private var panel: NSPanel?
+    private var hostingView: NSHostingView<HudCardView>?
+    private var lastSize: NSSize = .zero
     private var hideWork: DispatchWorkItem?
 
     func show(title: String, subtitle: String, progress: Double? = nil, muted: Bool = false) {
         let content = HudCardView(title: title, subtitle: subtitle, progress: progress, muted: muted)
-        let host = NSHostingView(rootView: content)
         let size = NSSize(width: 240, height: progress != nil ? 76 : 62)
-        host.frame = NSRect(origin: .zero, size: size)
 
         if panel == nil {
+            let host = NSHostingView(rootView: content)
+            host.frame = NSRect(origin: .zero, size: size)
             let p = NSPanel(
                 contentRect: NSRect(origin: .zero, size: size),
                 styleMask: [.nonactivatingPanel, .borderless],
@@ -24,12 +26,20 @@ final class VolumeHUD {
             p.ignoresMouseEvents = true
             p.hasShadow = true
             p.collectionBehavior = [.canJoinAllSpaces, .transient, .ignoresCycle]
+            p.contentView = host
+            hostingView = host
+            lastSize = size
             panel = p
+        } else {
+            hostingView?.rootView = content
+            if size != lastSize {
+                hostingView?.frame = NSRect(origin: .zero, size: size)
+                panel?.setContentSize(size)
+                lastSize = size
+            }
         }
 
         guard let panel else { return }
-        panel.contentView = host
-        panel.setContentSize(size)
 
         if let screen = NSScreen.main ?? NSScreen.screens.first {
             let vf = screen.visibleFrame

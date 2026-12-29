@@ -35,6 +35,7 @@ final class AppState: ObservableObject {
     @Published var updateUrl = UpdateChecker.releasesPageURL.absoluteString
     @Published var updateMessage = ""
     @Published var updateBannerVisible = false
+    @Published var settingsOpenNonce = 0
 
     var currentVersion: String {
         if let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String, !v.isEmpty {
@@ -60,7 +61,9 @@ final class AppState: ObservableObject {
     private var hdrTimer: Timer?
     private var volumeDebounceWork: DispatchWorkItem?
     private var backlightDebounceWork: DispatchWorkItem?
+    private var paramDebounceWork: [String: DispatchWorkItem] = [:]
     private var jarsDeployed = false
+    private var adbRefreshInFlight = false
     private var updateCheckInFlight = false
 
     init() {
@@ -100,12 +103,17 @@ final class AppState: ObservableObject {
         pollHostDisplay()
         reconnect()
 
-        pollTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
+        let pt = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refresh(full: false) }
         }
-        hdrTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
+        pt.tolerance = 2.0
+        pollTimer = pt
+
+        let ht = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.pollHostDisplay() }
         }
+        ht.tolerance = 0.5
+        hdrTimer = ht
 
         if Config.autoCheckUpdates {
             Task { @MainActor [weak self] in
@@ -184,10 +192,12 @@ final class AppState: ObservableObject {
                 transportStatus = .stopped
             }
         case .adb:
+            jarsDeployed = false
             configured = Config.adbAddress != nil
-            adbMissing = Adb.binary() == nil
-            if configured && !adbMissing {
+            if configured {
                 refresh(full: true)
+            } else {
+                adbMissing = false
             }
         }
     }
@@ -209,33 +219,49 @@ final class AppState: ObservableObject {
                 }
             }
         case .adb:
-            guard configured, Adb.binary() != nil else {
-                adbMissing = Adb.binary() == nil
-                online = false
-                return
-            }
+            guard configured, !adbRefreshInFlight else { return }
+            adbRefreshInFlight = true
             let needDeploy = !jarsDeployed
+            let baseState = monitor
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-                guard Adb.connect() else {
-                    DispatchQueue.main.async { self?.online = false }
+                guard Adb.binary() != nil else {
+                    DispatchQueue.main.async {
+                        guard let self else { return }
+                        self.adbRefreshInFlight = false
+                        if !self.adbMissing { self.adbMissing = true }
+                        if self.online { self.online = false }
+                    }
                     return
                 }
-                if needDeploy { _ = Device.deployJars() }
-                let queried = Device.quickQueryAdb()
+                guard Adb.connect() else {
+                    DispatchQueue.main.async {
+                        guard let self else { return }
+                        self.adbRefreshInFlight = false
+                        if self.adbMissing { self.adbMissing = false }
+                        if self.online { self.online = false }
+                    }
+                    return
+                }
+                let deployedOk = needDeploy ? Device.deployJars() : true
+                let queried = Device.quickQueryAdb(merging: baseState)
                 DispatchQueue.main.async {
                     guard let self else { return }
-                    if needDeploy { self.jarsDeployed = true }
+                    self.adbRefreshInFlight = false
+                    if self.adbMissing { self.adbMissing = false }
+                    if needDeploy && deployedOk { self.jarsDeployed = true }
                     if let queried {
-                        self.online = true
+                        if !self.online { self.online = true }
                         var next = queried.state
                         next.hostHdr = self.monitor.hostHdr
-                        self.monitor = next
-                        if !queried.marketName.isEmpty {
+                        if self.volumeDebounceWork != nil { next.volume = self.monitor.volume }
+                        if self.backlightDebounceWork != nil { next.backlight = self.monitor.backlight }
+                        if self.monitor != next { self.monitor = next }
+                        if !queried.marketName.isEmpty && queried.marketName != self.androidMarketName {
                             self.androidMarketName = queried.marketName
                             self.updateResolvedModel()
                         }
                     } else {
-                        self.online = false
+                        if self.online { self.online = false }
                     }
                 }
             }
@@ -244,8 +270,9 @@ final class AppState: ObservableObject {
 
     private func handleTransportStatus(_ status: TransportStatus, isLan: Bool) {
         guard (isLan && mode == .lan) || (!isLan && mode == .bluetooth) else { return }
-        transportStatus = status
-        online = (status == .ready)
+        if transportStatus != status { transportStatus = status }
+        let nowOnline = (status == .ready)
+        if online != nowOnline { online = nowOnline }
         if status == .ready {
             refresh(full: true)
         }
@@ -255,12 +282,15 @@ final class AppState: ObservableObject {
         var next = monitor
         resp.apply(to: &next)
         next.hostHdr = monitor.hostHdr
-        monitor = next
+        if volumeDebounceWork != nil { next.volume = monitor.volume }
+        if backlightDebounceWork != nil { next.backlight = monitor.backlight }
+        if monitor != next { monitor = next }
 
-        if let pm = resp.productModel, !pm.isEmpty { androidProductModel = pm }
-        if let mn = resp.marketName, !mn.isEmpty { androidMarketName = mn }
-        if let mid = resp.modelId, !mid.isEmpty { androidModelId = mid }
-        updateResolvedModel()
+        var identityChanged = false
+        if let pm = resp.productModel, !pm.isEmpty, pm != androidProductModel { androidProductModel = pm; identityChanged = true }
+        if let mn = resp.marketName, !mn.isEmpty, mn != androidMarketName { androidMarketName = mn; identityChanged = true }
+        if let mid = resp.modelId, !mid.isEmpty, mid != androidModelId { androidModelId = mid; identityChanged = true }
+        if identityChanged { updateResolvedModel() }
     }
 
     private func updateResolvedModel() {
@@ -273,38 +303,42 @@ final class AppState: ObservableObject {
         let overrideModel = Config.monitorModelOverride
         let effective = (overrideModel != .auto) ? overrideModel : detected
 
-        detectedModel = detected
-        effectiveModel = effective
-        capabilities = effective.capabilities
+        if detectedModel != detected { detectedModel = detected }
+        if effectiveModel != effective { effectiveModel = effective }
+        let newCaps = effective.capabilities
+        if capabilities != newCaps { capabilities = newCaps }
 
+        let newName: String
         if overrideModel != .auto {
-            monitorName = overrideModel.displayName
+            newName = overrideModel.displayName
         } else if detected != .auto {
-            monitorName = detected.displayName
+            newName = detected.displayName
         } else if !edidFriendlyName.isEmpty {
-            monitorName = edidFriendlyName
+            newName = edidFriendlyName
         } else if !edidProductCode.isEmpty {
-            monitorName = edidProductCode
+            newName = edidProductCode
         } else {
-            monitorName = "小米显示器"
+            newName = "小米显示器"
         }
+        if monitorName != newName { monitorName = newName }
 
         var detail = detected != .auto ? detected.displayName : "未识别到已知机型（默认全功能）"
         var tags: [String] = []
         if !edidProductCode.isEmpty { tags.append("EDID: \(edidProductCode)") }
         if !androidProductModel.isEmpty { tags.append("设备: \(androidProductModel)") }
         if !tags.isEmpty { detail += "（\(tags.joined(separator: " · "))）" }
-        detectedModelDetail = detail
+        if detectedModelDetail != detail { detectedModelDetail = detail }
     }
 
     func pollHostDisplay() {
         let snap = DisplayDetector.queryTargetDisplay()
+        let edidChanged = (edidProductCode != snap.edidProductCode || edidFriendlyName != snap.friendlyName)
         edidProductCode = snap.edidProductCode
         edidFriendlyName = snap.friendlyName
-        displayWidth = snap.pixelWidth
-        displayHeight = snap.pixelHeight
-        displayRefreshHz = snap.refreshHz
-        updateResolvedModel()
+        if displayWidth != snap.pixelWidth { displayWidth = snap.pixelWidth }
+        if displayHeight != snap.pixelHeight { displayHeight = snap.pixelHeight }
+        if displayRefreshHz != snap.refreshHz { displayRefreshHz = snap.refreshHz }
+        if edidChanged { updateResolvedModel() }
 
         guard let hdr = snap.hdrEnabled else {
             lastHostHdr = nil
@@ -312,7 +346,7 @@ final class AppState: ObservableObject {
         }
         let changed = (lastHostHdr != nil && lastHostHdr != hdr)
         lastHostHdr = hdr
-        monitor.hostHdr = hdr
+        if monitor.hostHdr != hdr { monitor.hostHdr = hdr }
 
         if changed && online && !monitor.screenOff && Config.hdrAutoFollowPreset,
            let preset = presetStore.find(id: activePresetId) {
@@ -354,6 +388,7 @@ final class AppState: ObservableObject {
         backlightDebounceWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
+            self.backlightDebounceWork = nil
             if self.mode == .adb {
                 DispatchQueue.global(qos: .userInitiated).async { _ = Device.setBacklightAdb(v) }
             } else {
@@ -374,6 +409,7 @@ final class AppState: ObservableObject {
         volumeDebounceWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
+            self.volumeDebounceWork = nil
             if self.mode == .adb {
                 DispatchQueue.global(qos: .userInitiated).async { _ = Device.setVolumeAdb(v) }
             } else {
@@ -446,10 +482,22 @@ final class AppState: ObservableObject {
         default: break
         }
 
-        if mode == .adb {
-            DispatchQueue.global(qos: .userInitiated).async { _ = Device.setParamAdb(key, value: value) }
+        let debouncedKeys: Set<String> = ["black_level", "contrast", "saturation", "hue", "sharpness"]
+        let dispatchSend: () -> Void = { [weak self] in
+            guard let self else { return }
+            if self.mode == .adb {
+                DispatchQueue.global(qos: .userInitiated).async { _ = Device.setParamAdb(key, value: value) }
+            } else {
+                self.sendCompanion(.set(key, value))
+            }
+        }
+        if debouncedKeys.contains(key) {
+            paramDebounceWork[key]?.cancel()
+            let work = DispatchWorkItem(block: dispatchSend)
+            paramDebounceWork[key] = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08, execute: work)
         } else {
-            sendCompanion(.set(key, value))
+            dispatchSend()
         }
     }
 
@@ -459,7 +507,12 @@ final class AppState: ObservableObject {
         monitor.greenGain = g
         monitor.blueGain = b
         if mode != .adb {
-            sendCompanion(.colorGains(r, g, b))
+            paramDebounceWork["color_gains"]?.cancel()
+            let work = DispatchWorkItem { [weak self] in
+                self?.sendCompanion(.colorGains(r, g, b))
+            }
+            paramDebounceWork["color_gains"] = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08, execute: work)
         }
     }
 
@@ -469,7 +522,12 @@ final class AppState: ObservableObject {
         monitor.lightTemp = temp
         monitor.lightColor = color
         if mode != .adb {
-            sendCompanion(.light(lm, brightness, temp, color))
+            paramDebounceWork["screen_light"]?.cancel()
+            let work = DispatchWorkItem { [weak self] in
+                self?.sendCompanion(.light(lm, brightness, temp, color))
+            }
+            paramDebounceWork["screen_light"] = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08, execute: work)
         }
     }
 

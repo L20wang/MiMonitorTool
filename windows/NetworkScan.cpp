@@ -64,14 +64,16 @@ std::vector<NetworkScan::DiscoveredDevice> NetworkScan::ScanLanAdbDevices(int ti
     ULONG bufSize = 16384;
     std::vector<BYTE> buffer(bufSize);
     auto* adapters = reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buffer.data());
-    if (GetAdaptersAddresses(AF_INET, GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER,
-            nullptr, adapters, &bufSize) == ERROR_BUFFER_OVERFLOW)
+    ULONG rc = GetAdaptersAddresses(AF_INET, GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER,
+            nullptr, adapters, &bufSize);
+    if (rc == ERROR_BUFFER_OVERFLOW)
     {
         buffer.resize(bufSize);
         adapters = reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buffer.data());
+        rc = GetAdaptersAddresses(AF_INET, GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER,
+                nullptr, adapters, &bufSize);
     }
-    if (GetAdaptersAddresses(AF_INET, GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER,
-            nullptr, adapters, &bufSize) == NO_ERROR)
+    if (rc == NO_ERROR)
     {
         for (auto* a = adapters; a != nullptr; a = a->Next)
         {

@@ -18,11 +18,25 @@ private final class PipeCollector {
 }
 
 final class Adb {
+    private static let binaryLock = NSLock()
     private static var cachedBinary: String?
+    private static var binaryChecked = false
     private static let ioQueue = DispatchQueue(label: "gprocontrol.adb.io", qos: .userInitiated)
 
-    static func binary() -> String? {
-        if let cached = cachedBinary, FileManager.default.isExecutableFile(atPath: cached) { return cached }
+    static func binary(forceRefresh: Bool = false) -> String? {
+        binaryLock.lock()
+        if !forceRefresh {
+            if let cached = cachedBinary, FileManager.default.isExecutableFile(atPath: cached) {
+                binaryLock.unlock()
+                return cached
+            }
+            if binaryChecked && cachedBinary == nil {
+                binaryLock.unlock()
+                return nil
+            }
+        }
+        binaryLock.unlock()
+
         var candidates: [String] = []
         if let bundled = Bundle.main.resourceURL?.appendingPathComponent("adb").path {
             candidates.append(bundled)
@@ -32,16 +46,23 @@ final class Adb {
             "/usr/local/bin/adb",
             NSHomeDirectory() + "/Library/Android/sdk/platform-tools/adb",
         ])
+        var resolved: String?
         for path in candidates where FileManager.default.isExecutableFile(atPath: path) {
-            cachedBinary = path
-            return path
+            resolved = path
+            break
         }
-        let which = run("/bin/zsh", ["-lc", "command -v adb"])
-        if which.code == 0, !which.out.isEmpty, FileManager.default.isExecutableFile(atPath: which.out) {
-            cachedBinary = which.out
-            return which.out
+        if resolved == nil {
+            let which = run("/bin/zsh", ["-lc", "command -v adb"])
+            if which.code == 0, !which.out.isEmpty, FileManager.default.isExecutableFile(atPath: which.out) {
+                resolved = which.out
+            }
         }
-        return nil
+
+        binaryLock.lock()
+        cachedBinary = resolved
+        binaryChecked = true
+        binaryLock.unlock()
+        return resolved
     }
 
     static func usesBundledBinary() -> Bool {
@@ -66,34 +87,52 @@ final class Adb {
 
         let out = PipeCollector()
         let err = PipeCollector()
-        stdoutPipe.fileHandleForReading.readabilityHandler = { h in
-            let chunk = h.availableData
-            out.append(chunk)
-            if chunk.isEmpty { h.readabilityHandler = nil }
+        let outReader = stdoutPipe.fileHandleForReading
+        let errReader = stderrPipe.fileHandleForReading
+
+        defer {
+            outReader.readabilityHandler = nil
+            errReader.readabilityHandler = nil
+            try? outReader.close()
+            try? errReader.close()
         }
-        stderrPipe.fileHandleForReading.readabilityHandler = { h in
+
+        outReader.readabilityHandler = { h in
             let chunk = h.availableData
-            err.append(chunk)
             if chunk.isEmpty { h.readabilityHandler = nil }
+            else { out.append(chunk) }
         }
+        errReader.readabilityHandler = { h in
+            let chunk = h.availableData
+            if chunk.isEmpty { h.readabilityHandler = nil }
+            else { err.append(chunk) }
+        }
+
+        let done = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in done.signal() }
 
         do {
             try process.run()
         } catch {
+            process.terminationHandler = nil
             return (-1, "")
         }
 
-        let deadline = Date().addingTimeInterval(timeout)
-        while process.isRunning && Date() < deadline {
-            Thread.sleep(forTimeInterval: 0.05)
-        }
-        if process.isRunning {
+        let waitResult = done.wait(timeout: .now() + timeout)
+        if waitResult == .timedOut {
             process.terminate()
-            Thread.sleep(forTimeInterval: 0.25)
-            if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+            if done.wait(timeout: .now() + 0.25) == .timedOut, process.isRunning {
+                kill(process.processIdentifier, SIGKILL)
+                _ = done.wait(timeout: .now() + 0.25)
+            }
             return (-1, "")
         }
-        Thread.sleep(forTimeInterval: 0.04)
+        // Drain any remaining buffered bytes after process exit
+        outReader.readabilityHandler = nil
+        errReader.readabilityHandler = nil
+        if let rem = try? outReader.readToEnd(), !rem.isEmpty {
+            out.append(rem)
+        }
         let text = out.text.trimmingCharacters(in: .whitespacesAndNewlines)
         return (process.terminationStatus, text)
     }

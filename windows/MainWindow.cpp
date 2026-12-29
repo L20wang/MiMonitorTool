@@ -571,7 +571,7 @@ Grid MainWindow::BuildFineSliderRow(std::wstring const& label, std::string const
     slider.ValueChanged([this, key, valTxt](auto const&, RangeBaseValueChangedEventArgs const& args) {
         int v = static_cast<int>(std::lround(args.NewValue()));
         valTxt.Text(std::to_wstring(v));
-        if (!m_syncingControls) m_sendParam(key, v);
+        if (!m_syncingControls) ScheduleDebouncedParam(key, v);
     });
 
     m_fineSliders.push_back({ key, slider, valTxt });
@@ -648,9 +648,9 @@ StackPanel MainWindow::BuildPictureTab()
     m_rgbGainsSection.Spacing(6);
     m_rgbGainsSection.Visibility(Visibility::Collapsed);
     auto commitRgb = [this] {
-        if (!m_syncingControls && OnSetColorGains)
+        if (!m_syncingControls)
         {
-            OnSetColorGains(
+            ScheduleDebouncedRgbGains(
                 static_cast<int>(m_redGainSlider.Value()),
                 static_cast<int>(m_greenGainSlider.Value()),
                 static_cast<int>(m_blueGainSlider.Value()));
@@ -902,11 +902,11 @@ StackPanel MainWindow::BuildLightRemoteTab()
     m_lightBrightSlider = Slider();
     m_lightBrightSlider.Minimum(1); m_lightBrightSlider.Maximum(15); m_lightBrightSlider.StepFrequency(1);
     m_lightBrightSlider.Value(10); m_lightBrightSlider.IsThumbToolTipEnabled(false);
-    m_lightBrightSlider.ValueChanged([this, applyLight](auto const&, RangeBaseValueChangedEventArgs const& args) {
+    m_lightBrightSlider.ValueChanged([this](auto const&, RangeBaseValueChangedEventArgs const& args) {
         int ui = static_cast<int>(std::lround(args.NewValue()));
         if (m_lightBrightValue) m_lightBrightValue.Text(std::to_wstring(ui));
         if (!m_syncingControls)
-            applyLight(m_state.monitor.lightMode, ui - 1, m_state.monitor.lightTemp, m_state.monitor.lightColor);
+            ScheduleDebouncedLight(m_state.monitor.lightMode, ui - 1, m_state.monitor.lightTemp, m_state.monitor.lightColor);
     });
     Grid::SetColumn(m_lightBrightSlider, 1);
     m_lightBrightRow.Children().Append(m_lightBrightSlider);
@@ -1157,6 +1157,55 @@ void MainWindow::CreateCommitTimers()
     m_backlightCommitTimer.Interval(std::chrono::milliseconds(250));
     m_backlightCommitTimer.IsRepeating(false);
     m_backlightCommitTimer.Tick([this](auto const&, auto const&) { m_backlightCommitTimer.Stop(); CommitBacklight(); });
+
+    m_paramDebounceTimer = dispatcher.CreateTimer();
+    m_paramDebounceTimer.Interval(std::chrono::milliseconds(120));
+    m_paramDebounceTimer.IsRepeating(false);
+    m_paramDebounceTimer.Tick([this](auto const&, auto const&) { m_paramDebounceTimer.Stop(); FlushDebouncedSliders(); });
+}
+
+void MainWindow::ScheduleDebouncedParam(std::string const& key, int value)
+{
+    m_pendingParams[key] = value;
+    if (m_paramDebounceTimer) { m_paramDebounceTimer.Stop(); m_paramDebounceTimer.Start(); }
+    else FlushDebouncedSliders();
+}
+
+void MainWindow::ScheduleDebouncedRgbGains(int r, int g, int b)
+{
+    m_pendingRgbGains = std::array<int, 3>{ r, g, b };
+    if (m_paramDebounceTimer) { m_paramDebounceTimer.Stop(); m_paramDebounceTimer.Start(); }
+    else FlushDebouncedSliders();
+}
+
+void MainWindow::ScheduleDebouncedLight(int mode, int brightness, int colorTemp, int colorValue)
+{
+    m_pendingScreenLight = std::array<int, 4>{ mode, brightness, colorTemp, colorValue };
+    if (m_paramDebounceTimer) { m_paramDebounceTimer.Stop(); m_paramDebounceTimer.Start(); }
+    else FlushDebouncedSliders();
+}
+
+void MainWindow::FlushDebouncedSliders()
+{
+    if (!m_pendingParams.empty())
+    {
+        auto params = std::move(m_pendingParams);
+        m_pendingParams.clear();
+        for (auto const& [k, v] : params)
+            m_sendParam(k, v);
+    }
+    if (m_pendingRgbGains)
+    {
+        auto rgb = *m_pendingRgbGains;
+        m_pendingRgbGains.reset();
+        if (OnSetColorGains) OnSetColorGains(rgb[0], rgb[1], rgb[2]);
+    }
+    if (m_pendingScreenLight)
+    {
+        auto lt = *m_pendingScreenLight;
+        m_pendingScreenLight.reset();
+        if (OnSetScreenLight) OnSetScreenLight(lt[0], lt[1], lt[2], lt[3]);
+    }
 }
 
 void MainWindow::WireSliders()
@@ -1695,6 +1744,8 @@ void MainWindow::ShowPanel()
 
 void MainWindow::HidePanel()
 {
+    if (m_paramDebounceTimer) m_paramDebounceTimer.Stop();
+    FlushDebouncedSliders();
     if (!m_appWindow || !m_appWindow.IsVisible()) return;
     m_lastHidden = std::chrono::steady_clock::now();
     m_appWindow.Hide();

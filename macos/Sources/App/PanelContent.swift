@@ -48,9 +48,13 @@ struct PanelContent: View {
                 )
             }
             .onPreferenceChange(ContentHeightKey.self) { h in
-                if h > 1 { contentHeight = h }
+                guard h > 1 else { return }
+                let clamped = min(max(h.rounded(), 120), 430)
+                if abs(contentHeight - clamped) > 0.5 {
+                    contentHeight = clamped
+                }
             }
-            .frame(height: min(max(contentHeight, 120), 430))
+            .frame(height: contentHeight)
 
             Divider()
             footerBar

@@ -225,6 +225,8 @@ namespace
                 GetWindowThreadProcessId(sender, &pid);
                 if (!host.child || host.retiring || pid != GetProcessId(host.child.get()) || host.endpoint) return 0;
                 host.endpoint = sender;
+                host.lastSentPresetsJson.clear();
+                host.lastSentScanJson.clear();
                 host.QueuePublish();
                 return 1;
             }
@@ -345,11 +347,15 @@ namespace
             return 1;
         }
 
-        void SyncPresetsToSystem()
+        void SyncPresetsToSystem(bool syncHotkeys = true)
         {
-            hotkeys.SyncFromPresets(state->Presets());
+            if (syncHotkeys)
+                hotkeys.SyncFromPresets(state->Presets());
+            std::string activeId = state->Snapshot().activePresetId;
+            if (!syncHotkeys && activeId == lastMenuActivePresetId)
+                return;
+            lastMenuActivePresetId = activeId;
             std::vector<TrayPresetMenuEntry> entries;
-            auto activeId = state->Snapshot().activePresetId;
             for (auto const& p : state->Presets())
             {
                 entries.push_back({ p.id, Config::Utf8ToWide(p.name), p.id == activeId });
@@ -377,7 +383,7 @@ namespace
         void Changed()
         {
             keys.SetCapture(captureMode != VolumeKeyMode::Off && state->CanCaptureVolumeKeys());
-            SyncPresetsToSystem();
+            SyncPresetsToSystem(false);
             TrayVisualState visual = TrayVisualState::NotConfigured;
             auto snap = state->Snapshot();
             std::wstring prefix = snap.monitorName[0] ? std::wstring(snap.monitorName) : L"小米显示器";
@@ -448,11 +454,17 @@ namespace
             auto snap = state->Snapshot();
             if (!SendCopyData(SnapshotId, &snap, sizeof(snap))) return false;
             auto presetsJson = state->PresetsJson();
-            if (!presetsJson.empty())
-                SendCopyData(PresetsJsonId, presetsJson.data(), presetsJson.size());
+            if (!presetsJson.empty() && presetsJson != lastSentPresetsJson)
+            {
+                if (SendCopyData(PresetsJsonId, presetsJson.data(), presetsJson.size()))
+                    lastSentPresetsJson = std::move(presetsJson);
+            }
             auto scanJson = state->LastScanResultsJson();
-            if (!scanJson.empty())
-                SendCopyData(ScanResultsJsonId, scanJson.data(), scanJson.size());
+            if (!scanJson.empty() && scanJson != lastSentScanJson)
+            {
+                if (SendCopyData(ScanResultsJsonId, scanJson.data(), scanJson.size()))
+                    lastSentScanJson = std::move(scanJson);
+            }
             return true;
         }
 
@@ -530,6 +542,9 @@ namespace
         bool publishQueued{};
         bool retiring{};
         std::vector<View> pendingViews;
+        std::string lastMenuActivePresetId;
+        std::string lastSentPresetsJson;
+        std::string lastSentScanJson;
     };
 }
 
