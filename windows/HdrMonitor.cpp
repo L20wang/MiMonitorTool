@@ -225,6 +225,64 @@ std::optional<bool> HdrMonitor::QueryWindowsHdrEnabled(std::wstring const& targe
     return anyOutput ? std::optional<bool>(anyHdr) : std::nullopt;
 }
 
+namespace
+{
+    // Windows 11 24H2+ (Build 26100+) separated HDR/WCG DisplayConfig API.
+    // Declared locally so builds succeed on both older and 26100+ Windows SDKs.
+    constexpr DISPLAYCONFIG_DEVICE_INFO_TYPE kGetAdvancedColorInfo2 =
+        static_cast<DISPLAYCONFIG_DEVICE_INFO_TYPE>(15);
+    constexpr DISPLAYCONFIG_DEVICE_INFO_TYPE kSetHdrState =
+        static_cast<DISPLAYCONFIG_DEVICE_INFO_TYPE>(16);
+
+    enum GProAdvancedColorMode : UINT32
+    {
+        GProAdvancedColorModeSdr = 0,
+        GProAdvancedColorModeWcg = 1,
+        GProAdvancedColorModeHdr = 2,
+    };
+
+    struct GProDisplayConfigGetAdvancedColorInfo2
+    {
+        DISPLAYCONFIG_DEVICE_INFO_HEADER header;
+        union
+        {
+            struct
+            {
+                UINT32 advancedColorSupported : 1;
+                UINT32 advancedColorActive : 1;
+                UINT32 reserved1 : 1;
+                UINT32 advancedColorLimitedByPolicy : 1;
+                UINT32 highDynamicRangeSupported : 1;
+                UINT32 highDynamicRangeUserEnabled : 1;
+                UINT32 wideColorSupported : 1;
+                UINT32 wideColorUserEnabled : 1;
+                UINT32 reserved : 24;
+            };
+            UINT32 value;
+        };
+        DISPLAYCONFIG_COLOR_ENCODING colorEncoding;
+        UINT32 bitsPerColorChannel;
+        GProAdvancedColorMode activeColorMode;
+    };
+
+    struct GProDisplayConfigSetHdrState
+    {
+        DISPLAYCONFIG_DEVICE_INFO_HEADER header;
+        union
+        {
+            struct
+            {
+                UINT32 enableHdr : 1;
+                UINT32 reserved : 31;
+            };
+            UINT32 value;
+        };
+    };
+
+    static_assert(sizeof(GProDisplayConfigGetAdvancedColorInfo2) == 36, "Unexpected DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2 size");
+    static_assert(sizeof(GProDisplayConfigSetHdrState) == 24, "Unexpected DISPLAYCONFIG_SET_HDR_STATE size");
+}
+
 HdrMonitor::HdrToggleResult HdrMonitor::SetWindowsHdrEnabled(bool enable, std::wstring const& targetDeviceName)
 {
     // Strictly require a resolved target display — never toggle HDR on all connected monitors
@@ -254,6 +312,34 @@ HdrMonitor::HdrToggleResult HdrMonitor::SetWindowsHdrEnabled(bool enable, std::w
         if (targetDeviceName != sourceName.viewGdiDeviceName)
             continue;
 
+        // Prefer Windows 11 24H2+ separated HDR API so Auto Color Management (ACM / WCG)
+        // in SDR mode is not misidentified as HDR already enabled.
+        GProDisplayConfigGetAdvancedColorInfo2 getInfo2{};
+        getInfo2.header.type = kGetAdvancedColorInfo2;
+        getInfo2.header.size = sizeof(getInfo2);
+        getInfo2.header.adapterId = path.targetInfo.adapterId;
+        getInfo2.header.id = path.targetInfo.id;
+        if (DisplayConfigGetDeviceInfo(&getInfo2.header) == ERROR_SUCCESS)
+        {
+            if (!getInfo2.highDynamicRangeSupported)
+                return HdrToggleResult::Failed;
+
+            bool const hdrActive = (getInfo2.activeColorMode == GProAdvancedColorModeHdr);
+            if (hdrActive == enable)
+                return HdrToggleResult::AlreadyMatched;
+
+            GProDisplayConfigSetHdrState setHdr{};
+            setHdr.header.type = kSetHdrState;
+            setHdr.header.size = sizeof(setHdr);
+            setHdr.header.adapterId = path.targetInfo.adapterId;
+            setHdr.header.id = path.targetInfo.id;
+            setHdr.enableHdr = enable ? 1u : 0u;
+            return DisplayConfigSetDeviceInfo(&setHdr.header) == ERROR_SUCCESS
+                ? HdrToggleResult::Changed
+                : HdrToggleResult::Failed;
+        }
+
+        // Fallback for Windows 10 / Windows 11 <= 23H2
         DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO getInfo{};
         getInfo.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO;
         getInfo.header.size = sizeof(getInfo);
@@ -264,7 +350,8 @@ HdrMonitor::HdrToggleResult HdrMonitor::SetWindowsHdrEnabled(bool enable, std::w
         if (!getInfo.advancedColorSupported)
             return HdrToggleResult::Failed;
 
-        if (static_cast<bool>(getInfo.advancedColorEnabled) == enable)
+        bool const legacyHdrActive = getInfo.advancedColorEnabled && !getInfo.wideColorEnforced;
+        if (legacyHdrActive == enable)
             return HdrToggleResult::AlreadyMatched;
 
         DISPLAYCONFIG_SET_ADVANCED_COLOR_STATE setState{};
