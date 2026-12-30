@@ -598,7 +598,6 @@ StackPanel SettingsWindow::BuildPresetsTab()
     StackPanel tab;
     tab.Spacing(10);
     auto resources = Application::Current().Resources();
-    auto secondaryBrush = resources.Lookup(box_value(L"TextFillColorSecondaryBrush")).as<Brush>();
     auto cardBg = resources.Lookup(box_value(L"CardBackgroundFillColorDefaultBrush")).as<Brush>();
     auto cardBorder = resources.Lookup(box_value(L"CardStrokeColorDefaultBrush")).as<Brush>();
 
@@ -679,16 +678,11 @@ StackPanel SettingsWindow::BuildPresetsTab()
     actions.Children().Append(delBtn);
     topToolbar.Children().Append(actions);
 
-    // Row 2: Share / Import / Export action bar + preset count
-    Grid shareRow;
-    shareRow.Margin(Thickness{ 0, 6, 0, 0 });
-    shareRow.ColumnSpacing(8);
-    AddCol(shareRow, GridUnitType::Star, 1);
-    AddCol(shareRow, GridUnitType::Auto, 0);
-
+    // Row 2: Share / Import / Export action bar
     StackPanel shareActions;
     shareActions.Orientation(Orientation::Horizontal);
     shareActions.Spacing(6);
+    shareActions.Margin(Thickness{ 0, 6, 0, 0 });
 
     auto copyShareBtn = makeActBtn(L"复制分享码");
     copyShareBtn.Click([this](auto const&, auto const&) { CopySelectedShareCode(); });
@@ -719,17 +713,7 @@ StackPanel SettingsWindow::BuildPresetsTab()
     auto importFileBtn = makeActBtn(L"导入文件");
     importFileBtn.Click([this](auto const&, auto const&) { ImportPresetsFile(); });
     shareActions.Children().Append(importFileBtn);
-    shareRow.Children().Append(shareActions);
-
-    m_presetCountText = TextBlock();
-    m_presetCountText.Text(L"共 0 条预设");
-    m_presetCountText.FontSize(12);
-    m_presetCountText.Foreground(secondaryBrush);
-    m_presetCountText.VerticalAlignment(VerticalAlignment::Center);
-    m_presetCountText.HorizontalAlignment(HorizontalAlignment::Right);
-    Grid::SetColumn(m_presetCountText, 1);
-    shareRow.Children().Append(m_presetCountText);
-    topToolbar.Children().Append(shareRow);
+    topToolbar.Children().Append(shareActions);
 
     // Collapsible inline share-code paste card (no ContentDialog / co_await)
     m_shareImportCard = Border();
@@ -1561,8 +1545,6 @@ void SettingsWindow::RebuildPresetList()
         m_presetList.Items().Append(item);
         if (p.id == m_selectedPresetId) selectIdx = static_cast<int>(i);
     }
-    if (m_presetCountText)
-        m_presetCountText.Text(L"共 " + std::to_wstring(presets.size()) + L" 条预设");
     if (selectIdx < 0 && !presets.empty())
     {
         selectIdx = 0;

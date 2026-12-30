@@ -122,7 +122,6 @@ private:
     TrayProtocol::Snapshot m_lastSnapshot{};
 
     winrt::Microsoft::UI::Xaml::Controls::ListView m_presetList{ nullptr };
-    winrt::Microsoft::UI::Xaml::Controls::TextBlock m_presetCountText{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::TextBox m_presetNameBox{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::CheckBox m_showQuickCheck{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ComboBox m_hkModCombo{ nullptr };
