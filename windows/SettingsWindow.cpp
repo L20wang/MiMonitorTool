@@ -567,6 +567,7 @@ StackPanel SettingsWindow::BuildConnectionTab()
     m_errorInfo.Severity(InfoBarSeverity::Error);
     m_errorInfo.IsClosable(false);
     m_errorInfo.IsOpen(false);
+    m_errorInfo.Visibility(Visibility::Collapsed);
     tab.Children().Append(m_errorInfo);
 
     StackPanel footerBtns;
@@ -595,9 +596,16 @@ StackPanel SettingsWindow::BuildConnectionTab()
 StackPanel SettingsWindow::BuildPresetsTab()
 {
     StackPanel tab;
-    tab.Spacing(12);
+    tab.Spacing(10);
+    auto resources = Application::Current().Resources();
+    auto secondaryBrush = resources.Lookup(box_value(L"TextFillColorSecondaryBrush")).as<Brush>();
+    auto cardBg = resources.Lookup(box_value(L"CardBackgroundFillColorDefaultBrush")).as<Brush>();
+    auto cardBorder = resources.Lookup(box_value(L"CardStrokeColorDefaultBrush")).as<Brush>();
 
-    // Top action bar
+    // Compact toolbar container with Spacing(0) so collapsed import/feedback controls leave zero gap
+    StackPanel topToolbar;
+
+    // Row 1: Preset management actions
     StackPanel actions;
     actions.Orientation(Orientation::Horizontal);
     actions.Spacing(6);
@@ -669,9 +677,15 @@ StackPanel SettingsWindow::BuildPresetsTab()
         }
     });
     actions.Children().Append(delBtn);
-    tab.Children().Append(actions);
+    topToolbar.Children().Append(actions);
 
-    // Share / Import / Export action bar
+    // Row 2: Share / Import / Export action bar + preset count
+    Grid shareRow;
+    shareRow.Margin(Thickness{ 0, 6, 0, 0 });
+    shareRow.ColumnSpacing(8);
+    AddCol(shareRow, GridUnitType::Star, 1);
+    AddCol(shareRow, GridUnitType::Auto, 0);
+
     StackPanel shareActions;
     shareActions.Orientation(Orientation::Horizontal);
     shareActions.Spacing(6);
@@ -705,14 +719,26 @@ StackPanel SettingsWindow::BuildPresetsTab()
     auto importFileBtn = makeActBtn(L"导入文件");
     importFileBtn.Click([this](auto const&, auto const&) { ImportPresetsFile(); });
     shareActions.Children().Append(importFileBtn);
+    shareRow.Children().Append(shareActions);
 
-    tab.Children().Append(shareActions);
+    m_presetCountText = TextBlock();
+    m_presetCountText.Text(L"共 0 条预设");
+    m_presetCountText.FontSize(12);
+    m_presetCountText.Foreground(secondaryBrush);
+    m_presetCountText.VerticalAlignment(VerticalAlignment::Center);
+    m_presetCountText.HorizontalAlignment(HorizontalAlignment::Right);
+    Grid::SetColumn(m_presetCountText, 1);
+    shareRow.Children().Append(m_presetCountText);
+    topToolbar.Children().Append(shareRow);
 
     // Collapsible inline share-code paste card (no ContentDialog / co_await)
     m_shareImportCard = Border();
     m_shareImportCard.CornerRadius(CornerRadius{ 8, 8, 8, 8 });
     m_shareImportCard.Padding(Thickness{ 12, 10, 12, 10 });
-    m_shareImportCard.Background(Application::Current().Resources().Lookup(box_value(L"CardBackgroundFillColorDefaultBrush")).as<Brush>());
+    m_shareImportCard.Margin(Thickness{ 0, 8, 0, 0 });
+    m_shareImportCard.Background(cardBg);
+    m_shareImportCard.BorderBrush(cardBorder);
+    m_shareImportCard.BorderThickness(Thickness{ 1, 1, 1, 1 });
     m_shareImportCard.Visibility(Visibility::Collapsed);
 
     StackPanel shareBody;
@@ -755,15 +781,30 @@ StackPanel SettingsWindow::BuildPresetsTab()
     shareBtns.Children().Append(cancelShareBtn);
     shareBody.Children().Append(shareBtns);
     m_shareImportCard.Child(shareBody);
-    tab.Children().Append(m_shareImportCard);
+    topToolbar.Children().Append(m_shareImportCard);
 
     m_presetActionInfo = InfoBar();
     m_presetActionInfo.IsOpen(false);
     m_presetActionInfo.IsClosable(true);
-    tab.Children().Append(m_presetActionInfo);
+    m_presetActionInfo.Visibility(Visibility::Collapsed);
+    m_presetActionInfo.Margin(Thickness{ 0, 8, 0, 0 });
+    m_presetActionInfo.Closed([this](auto const&, auto const&) {
+        if (m_presetActionInfo) m_presetActionInfo.Visibility(Visibility::Collapsed);
+        if (IsVisible()) ResizeToContent();
+    });
+    topToolbar.Children().Append(m_presetActionInfo);
+
+    tab.Children().Append(topToolbar);
+
+    Border presetListCard;
+    presetListCard.CornerRadius(CornerRadius{ 8, 8, 8, 8 });
+    presetListCard.Padding(Thickness{ 4, 4, 4, 4 });
+    presetListCard.Background(cardBg);
+    presetListCard.BorderBrush(cardBorder);
+    presetListCard.BorderThickness(Thickness{ 1, 1, 1, 1 });
 
     m_presetList = ListView();
-    m_presetList.MaxHeight(130);
+    m_presetList.MaxHeight(196);
     m_presetList.SelectionMode(ListViewSelectionMode::Single);
     m_presetList.SelectionChanged([this](auto const&, auto const&) {
         if (m_syncingEditor) return;
@@ -771,7 +812,8 @@ StackPanel SettingsWindow::BuildPresetsTab()
         if (idx >= 0 && idx < static_cast<int>(m_store.Presets().size()))
             LoadPresetIntoEditor(m_store.Presets()[idx].id);
     });
-    tab.Children().Append(m_presetList);
+    presetListCard.Child(m_presetList);
+    tab.Children().Append(presetListCard);
 
     // Editor Card
     Border editorCard;
@@ -1085,6 +1127,11 @@ StackPanel SettingsWindow::BuildPresetsTab()
     m_presetInfo = InfoBar();
     m_presetInfo.Severity(InfoBarSeverity::Success);
     m_presetInfo.IsOpen(false);
+    m_presetInfo.Visibility(Visibility::Collapsed);
+    m_presetInfo.Closed([this](auto const&, auto const&) {
+        if (m_presetInfo) m_presetInfo.Visibility(Visibility::Collapsed);
+        if (IsVisible()) ResizeToContent();
+    });
     ed.Children().Append(m_presetInfo);
 
     Button savePresetBtn;
@@ -1265,7 +1312,12 @@ void SettingsWindow::ApplyTheme()
 
 void SettingsWindow::ClearError()
 {
-    if (m_errorInfo && m_errorInfo.IsOpen()) { m_errorInfo.IsOpen(false); ResizeToContent(); }
+    if (m_errorInfo && m_errorInfo.IsOpen())
+    {
+        m_errorInfo.IsOpen(false);
+        m_errorInfo.Visibility(Visibility::Collapsed);
+        ResizeToContent();
+    }
 }
 
 void SettingsWindow::ChangeMode()
@@ -1280,12 +1332,18 @@ void SettingsWindow::ChangeMode()
     if (m_installCard) m_installCard.Visibility((lan || ble) ? Visibility::Visible : Visibility::Collapsed);
     if (m_adbSection) m_adbSection.Visibility(adb ? Visibility::Visible : Visibility::Collapsed);
     m_errorInfo.IsOpen(false);
+    m_errorInfo.Visibility(Visibility::Collapsed);
     ResizeToContent();
 }
 
 void SettingsWindow::SaveConnection(bool close)
 {
-    auto err = [this](wchar_t const* msg) { m_errorInfo.Message(msg); m_errorInfo.IsOpen(true); ResizeToContent(); };
+    auto err = [this](wchar_t const* msg) {
+        m_errorInfo.Message(msg);
+        m_errorInfo.Visibility(Visibility::Visible);
+        m_errorInfo.IsOpen(true);
+        ResizeToContent();
+    };
     int idx = m_mode.SelectedIndex();
     bool ok = false;
     if (idx == 0)
@@ -1495,9 +1553,16 @@ void SettingsWindow::RebuildPresetList()
         else if (p.hdrPicture.populated) row += L"  [HDR]";
         else if (p.sdrPicture.populated) row += L"  [SDR]";
         if (!p.hotkey.Empty()) row += L"  (" + Config::Utf8ToWide(p.hotkey.FormatUtf8()) + L")";
-        m_presetList.Items().Append(box_value(row));
+        ListViewItem item;
+        item.Content(box_value(row));
+        item.MinHeight(32);
+        item.Padding(Thickness{ 10, 4, 10, 4 });
+        item.FontSize(13);
+        m_presetList.Items().Append(item);
         if (p.id == m_selectedPresetId) selectIdx = static_cast<int>(i);
     }
+    if (m_presetCountText)
+        m_presetCountText.Text(L"共 " + std::to_wstring(presets.size()) + L" 条预设");
     if (selectIdx < 0 && !presets.empty())
     {
         selectIdx = 0;
@@ -1736,6 +1801,7 @@ void SettingsWindow::SaveEditorToPreset()
     if (OnSavePresetsJson) OnSavePresetsJson(m_store.SaveToJson());
     RebuildPresetList();
     m_presetInfo.Message(L"预设已保存，全局快捷键已同步更新。");
+    m_presetInfo.Visibility(Visibility::Visible);
     m_presetInfo.IsOpen(true);
 }
 
@@ -1744,6 +1810,7 @@ void SettingsWindow::ShowPresetActionFeedback(InfoBarSeverity severity, std::wst
     if (!m_presetActionInfo) return;
     m_presetActionInfo.Severity(severity);
     m_presetActionInfo.Message(hstring(message));
+    m_presetActionInfo.Visibility(Visibility::Visible);
     m_presetActionInfo.IsOpen(true);
     ResizeToContent();
 }
@@ -1935,8 +2002,14 @@ void SettingsWindow::Show(int initialTab)
         m_mode.SelectedIndex(modeIdx);
         ChangeMode();
         m_errorInfo.IsOpen(false);
+        m_errorInfo.Visibility(Visibility::Collapsed);
         m_presetInfo.IsOpen(false);
-        if (m_presetActionInfo) m_presetActionInfo.IsOpen(false);
+        m_presetInfo.Visibility(Visibility::Collapsed);
+        if (m_presetActionInfo)
+        {
+            m_presetActionInfo.IsOpen(false);
+            m_presetActionInfo.Visibility(Visibility::Collapsed);
+        }
         if (m_shareImportCard) m_shareImportCard.Visibility(Visibility::Collapsed);
         SelectTab(initialTab);
         ResizeToContent();
