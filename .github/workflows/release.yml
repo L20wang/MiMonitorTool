@@ -85,6 +85,14 @@ jobs:
           cl /std:c++17 /EHsc /utf-8 /W3 windows\tests\CoreTests.cpp windows\PresetEngine.cpp windows\BleProtocolCore.cpp windows\VolumeSyncQueue.cpp windows\UpdateCore.cpp /Fe:CoreTests.exe
           CoreTests.exe
 
+      - name: Sync Windows version from release tag
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          Set-Content -LiteralPath 'windows/VERSION.txt' -Value $env:RELEASE_VERSION -Encoding ASCII -NoNewline
+          Write-Host "Synced windows/VERSION.txt -> $(Get-Content -LiteralPath 'windows/VERSION.txt' -Raw)"
+
       - name: Build GProControl (WinUI 3, Release x64)
         shell: pwsh
         run: ./windows/build.ps1 -Configuration Release -Platform x64

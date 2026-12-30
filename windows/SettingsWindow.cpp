@@ -325,7 +325,6 @@ LRESULT CALLBACK SettingsWindow::FrameSubclassProc(HWND window, UINT message, WP
 void SettingsWindow::BuildUi()
 {
     m_root = Grid();
-    m_root.Padding(Thickness{ 24, 20, 24, 20 });
 
     Grid shell;
     RowDefinition r0, r1;
@@ -333,17 +332,10 @@ void SettingsWindow::BuildUi()
     r1.Height(GridLength{ 1, GridUnitType::Star });
     shell.RowDefinitions().Append(r0);
     shell.RowDefinitions().Append(r1);
-    shell.RowSpacing(16);
-
-    StackPanel topBar;
-    topBar.Spacing(12);
-    TextBlock heading;
-    heading.Text(L"GProControl 设置");
-    heading.FontSize(22);
-    heading.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
-    topBar.Children().Append(heading);
+    shell.RowSpacing(12);
 
     Grid tabBar;
+    tabBar.Margin(Thickness{ 24, 14, 24, 0 });
     tabBar.ColumnSpacing(8);
     wchar_t const* titles[] = { L"连接设置", L"预设组管理", L"联动与系统" };
     for (int i = 0; i < 3; ++i)
@@ -358,13 +350,13 @@ void SettingsWindow::BuildUi()
         tabBar.Children().Append(btn);
         m_tabButtons.push_back(btn);
     }
-    topBar.Children().Append(tabBar);
-    shell.Children().Append(topBar);
+    shell.Children().Append(tabBar);
 
     ScrollViewer scroll;
     scroll.HorizontalScrollBarVisibility(ScrollBarVisibility::Disabled);
     scroll.VerticalScrollBarVisibility(ScrollBarVisibility::Auto);
     StackPanel pages;
+    pages.Padding(Thickness{ 24, 0, 24, 18 });
     m_tabPanels.push_back(BuildConnectionTab());
     m_tabPanels.push_back(BuildPresetsTab());
     m_tabPanels.push_back(BuildSystemTab());
@@ -425,14 +417,33 @@ StackPanel SettingsWindow::BuildConnectionTab()
 
     // LAN Direct section
     m_lanSection = StackPanel();
-    m_lanSection.Spacing(8);
+    m_lanSection.Spacing(6);
+    Grid lanHeaderRow;
+    lanHeaderRow.ColumnSpacing(8);
+    AddCol(lanHeaderRow, GridUnitType::Auto, 0);
+    AddCol(lanHeaderRow, GridUnitType::Star, 1);
+
+    TextBlock lanTitle;
+    lanTitle.Text(L"显示器局域网地址");
+    lanTitle.VerticalAlignment(VerticalAlignment::Bottom);
+    lanHeaderRow.Children().Append(lanTitle);
+
+    TextBlock lanHint;
+    lanHint.Text(L"同局域网直连伴侣 App · 默认端口 27892");
+    lanHint.FontSize(12);
+    lanHint.Foreground(secondaryBrush);
+    lanHint.HorizontalAlignment(HorizontalAlignment::Right);
+    lanHint.VerticalAlignment(VerticalAlignment::Bottom);
+    Grid::SetColumn(lanHint, 1);
+    lanHeaderRow.Children().Append(lanHint);
+    m_lanSection.Children().Append(lanHeaderRow);
+
     Grid lanRow;
     lanRow.ColumnSpacing(8);
     AddCol(lanRow, GridUnitType::Star, 1);
     AddCol(lanRow, GridUnitType::Auto, 0);
 
     m_lanAddressField = TextBox();
-    m_lanAddressField.Header(box_value(L"显示器局域网地址"));
     m_lanAddressField.PlaceholderText(L"例如 192.168.1.100:27892");
     m_lanAddressField.MaxLength(64);
     m_lanAddressField.HorizontalAlignment(HorizontalAlignment::Stretch);
@@ -441,7 +452,7 @@ StackPanel SettingsWindow::BuildConnectionTab()
 
     m_discoverLanBtn = Button();
     m_discoverLanBtn.Content(box_value(L"自动发现"));
-    m_discoverLanBtn.VerticalAlignment(VerticalAlignment::Bottom);
+    m_discoverLanBtn.VerticalAlignment(VerticalAlignment::Center);
     m_discoverLanBtn.Click([this](auto const&, auto const&) { if (OnStartLanDiscovery) OnStartLanDiscovery(); });
     Grid::SetColumn(m_discoverLanBtn, 1);
     lanRow.Children().Append(m_discoverLanBtn);
@@ -449,12 +460,8 @@ StackPanel SettingsWindow::BuildConnectionTab()
 
     m_lanScanResultsPanel = StackPanel();
     m_lanScanResultsPanel.Spacing(4);
+    m_lanScanResultsPanel.Visibility(Visibility::Collapsed);
     m_lanSection.Children().Append(m_lanScanResultsPanel);
-
-    TextBlock lanHint;
-    lanHint.Text(L"电脑与显示器处于同一局域网时，直接连接伴侣 App（默认端口 27892），响应最快且无需电脑蓝牙。");
-    lanHint.FontSize(12); lanHint.TextWrapping(TextWrapping::Wrap); lanHint.Foreground(secondaryBrush);
-    m_lanSection.Children().Append(lanHint);
     tab.Children().Append(m_lanSection);
 
     // BLE hint section (shown only in BLE mode)
@@ -547,6 +554,7 @@ StackPanel SettingsWindow::BuildConnectionTab()
 
     m_installScanResultsPanel = StackPanel();
     m_installScanResultsPanel.Spacing(4);
+    m_installScanResultsPanel.Visibility(Visibility::Collapsed);
     installBox.Children().Append(m_installScanResultsPanel);
 
     m_installStatusText = TextBlock();
@@ -585,6 +593,7 @@ StackPanel SettingsWindow::BuildConnectionTab()
 
     m_scanResultsPanel = StackPanel();
     m_scanResultsPanel.Spacing(4);
+    m_scanResultsPanel.Visibility(Visibility::Collapsed);
     m_adbSection.Children().Append(m_scanResultsPanel);
 
     TextBlock adbHint;
@@ -1217,7 +1226,75 @@ StackPanel SettingsWindow::BuildPresetsTab()
 StackPanel SettingsWindow::BuildSystemTab()
 {
     StackPanel tab;
-    tab.Spacing(14);
+    tab.Spacing(12);
+    auto resources = Application::Current().Resources();
+    auto secondaryBrush = resources.Lookup(box_value(L"TextFillColorSecondaryBrush")).as<Brush>();
+    auto cardBg = resources.Lookup(box_value(L"CardBackgroundFillColorDefaultBrush")).as<Brush>();
+    auto cardBorder = resources.Lookup(box_value(L"CardStrokeColorDefaultBrush")).as<Brush>();
+
+    auto makeCard = [&](wchar_t const* title, StackPanel& outBody) {
+        Border card;
+        card.Background(cardBg);
+        card.BorderBrush(cardBorder);
+        card.BorderThickness(Thickness{ 1, 1, 1, 1 });
+        card.CornerRadius(CornerRadius{ 8, 8, 8, 8 });
+        card.Padding(Thickness{ 14, 12, 14, 12 });
+
+        StackPanel body;
+        body.Spacing(10);
+        TextBlock hdr;
+        hdr.Text(title);
+        hdr.FontSize(13);
+        hdr.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
+        body.Children().Append(hdr);
+
+        card.Child(body);
+        outBody = body;
+        return card;
+    };
+
+    auto makeSwitchRow = [](wchar_t const* label, ToggleSwitch& outSwitch, TextBlock* outTitle = nullptr, TextBlock* subHint = nullptr) {
+        Grid row;
+        row.ColumnSpacing(12);
+        AddCol(row, GridUnitType::Star, 1);
+        AddCol(row, GridUnitType::Auto, 0);
+
+        TextBlock titleBlock;
+        titleBlock.Text(label);
+        titleBlock.FontSize(14);
+        titleBlock.TextWrapping(TextWrapping::Wrap);
+        if (outTitle) *outTitle = titleBlock;
+
+        if (subHint != nullptr)
+        {
+            StackPanel textCol;
+            textCol.Spacing(2);
+            textCol.VerticalAlignment(VerticalAlignment::Center);
+            textCol.Children().Append(titleBlock);
+            textCol.Children().Append(*subHint);
+            row.Children().Append(textCol);
+        }
+        else
+        {
+            titleBlock.VerticalAlignment(VerticalAlignment::Center);
+            row.Children().Append(titleBlock);
+        }
+
+        outSwitch = ToggleSwitch();
+        outSwitch.OnContent(box_value(L"开启"));
+        outSwitch.OffContent(box_value(L"关闭"));
+        outSwitch.MinWidth(0);
+        outSwitch.Padding(Thickness{ 0, 0, 0, 0 });
+        outSwitch.HorizontalAlignment(HorizontalAlignment::Right);
+        outSwitch.VerticalAlignment(VerticalAlignment::Center);
+        Grid::SetColumn(outSwitch, 1);
+        row.Children().Append(outSwitch);
+        return row;
+    };
+
+    // Card 1: Monitor Link
+    StackPanel linkBody{ nullptr };
+    tab.Children().Append(makeCard(L"显示器联动", linkBody));
 
     m_hdrDisplayCombo = ComboBox();
     m_hdrDisplayCombo.Header(box_value(L"HDR 检测目标显示器"));
@@ -1230,21 +1307,14 @@ StackPanel SettingsWindow::BuildSystemTab()
             Config::SetHdrTargetDisplayId(m_displays[idx - 1].deviceId);
         if (OnReloadSettings) OnReloadSettings();
     });
-    tab.Children().Append(m_hdrDisplayCombo);
+    linkBody.Children().Append(m_hdrDisplayCombo);
 
-    auto makeSwitch = [](wchar_t const* header) {
-        ToggleSwitch s; s.Header(box_value(header));
-        s.OnContent(box_value(L"开启")); s.OffContent(box_value(L"关闭"));
-        return s;
-    };
-
-    m_hdrAutoPresetSwitch = makeSwitch(L"Windows 切换 SDR / HDR 时自动应用当前预设对应槽位");
+    linkBody.Children().Append(makeSwitchRow(L"Windows 切换 SDR / HDR 时自动应用当前预设对应槽位", m_hdrAutoPresetSwitch));
     m_hdrAutoPresetSwitch.Toggled([this](auto const&, auto const&) {
         if (m_syncingSystem) return;
         Config::SetHdrAutoFollowPreset(m_hdrAutoPresetSwitch.IsOn());
         if (OnReloadSettings) OnReloadSettings();
     });
-    tab.Children().Append(m_hdrAutoPresetSwitch);
 
     m_volumeKeyModeCombo = ComboBox();
     m_volumeKeyModeCombo.Header(box_value(L"键盘音量键控制模式"));
@@ -1264,56 +1334,78 @@ StackPanel SettingsWindow::BuildSystemTab()
             m_syncingSystem = false;
         }
     });
-    tab.Children().Append(m_volumeKeyModeCombo);
+    linkBody.Children().Append(m_volumeKeyModeCombo);
 
-    m_syncSystemBrightnessSwitch = makeSwitch(L"联动 Windows 系统亮度滑块（同步调节显示器背光）");
+    m_systemBrightnessHintText = TextBlock();
+    m_systemBrightnessHintText.FontSize(12);
+    m_systemBrightnessHintText.Foreground(secondaryBrush);
+    m_systemBrightnessHintText.TextWrapping(TextWrapping::Wrap);
+    linkBody.Children().Append(makeSwitchRow(
+        L"联动 Windows 系统亮度滑块（同步调节显示器背光）",
+        m_syncSystemBrightnessSwitch,
+        &m_systemBrightnessTitle,
+        &m_systemBrightnessHintText));
     m_syncSystemBrightnessSwitch.Toggled([this](auto const&, auto const&) {
         if (m_syncingSystem) return;
         Config::SetSyncSystemBrightness(m_syncSystemBrightnessSwitch.IsOn());
         if (OnReloadSettings) OnReloadSettings();
     });
-    tab.Children().Append(m_syncSystemBrightnessSwitch);
 
-    m_systemBrightnessHintText = TextBlock();
-    m_systemBrightnessHintText.FontSize(12);
-    m_systemBrightnessHintText.Opacity(0.72);
-    m_systemBrightnessHintText.TextWrapping(TextWrapping::Wrap);
-    m_systemBrightnessHintText.Margin({ 0, -8, 0, 2 });
-    tab.Children().Append(m_systemBrightnessHintText);
+    // Card 2: App & System
+    StackPanel sysBody{ nullptr };
+    tab.Children().Append(makeCard(L"应用与系统", sysBody));
 
-    m_startupSwitch = makeSwitch(L"开机自启动并最小化到系统托盘");
+    sysBody.Children().Append(makeSwitchRow(L"开机自启动并最小化到系统托盘", m_startupSwitch));
     m_startupSwitch.Toggled([this](auto const&, auto const&) {
         if (m_syncingSystem) return;
         Startup::SetEnabled(m_startupSwitch.IsOn());
     });
-    tab.Children().Append(m_startupSwitch);
 
-    m_autoUpdateSwitch = makeSwitch(L"启动时自动检查新版本（仅正式版）");
+    sysBody.Children().Append(makeSwitchRow(L"启动时自动检查新版本（仅正式版）", m_autoUpdateSwitch));
     m_autoUpdateSwitch.Toggled([this](auto const&, auto const&) {
         if (m_syncingSystem) return;
         Config::SetAutoCheckUpdates(m_autoUpdateSwitch.IsOn());
     });
-    tab.Children().Append(m_autoUpdateSwitch);
 
-    StackPanel updateCard;
-    updateCard.Spacing(6);
+    Border divider;
+    divider.Height(1);
+    divider.Background(cardBorder);
+    divider.Margin(Thickness{ 0, 2, 0, 2 });
+    sysBody.Children().Append(divider);
 
-    StackPanel versionRow;
-    versionRow.Orientation(Orientation::Horizontal);
-    versionRow.Spacing(8);
+    Grid bottomRow;
+    bottomRow.ColumnSpacing(10);
+    AddCol(bottomRow, GridUnitType::Star, 1);
+    AddCol(bottomRow, GridUnitType::Auto, 0);
+
+    StackPanel verCol;
+    verCol.Spacing(2);
+    verCol.VerticalAlignment(VerticalAlignment::Center);
 
     m_versionText = TextBlock();
     m_versionText.Text(hstring(L"当前版本 v" + Config::Utf8ToWide(GPRO_APP_VERSION)));
     m_versionText.FontSize(13);
-    m_versionText.VerticalAlignment(VerticalAlignment::Center);
-    versionRow.Children().Append(m_versionText);
+    verCol.Children().Append(m_versionText);
+
+    m_updateStatusText = TextBlock();
+    m_updateStatusText.FontSize(12);
+    m_updateStatusText.Foreground(secondaryBrush);
+    m_updateStatusText.TextWrapping(TextWrapping::Wrap);
+    m_updateStatusText.Visibility(Visibility::Collapsed);
+    verCol.Children().Append(m_updateStatusText);
+    bottomRow.Children().Append(verCol);
+
+    StackPanel btnRow;
+    btnRow.Orientation(Orientation::Horizontal);
+    btnRow.Spacing(8);
+    btnRow.VerticalAlignment(VerticalAlignment::Center);
 
     m_checkUpdateBtn = Button();
     m_checkUpdateBtn.Content(box_value(L"检查更新"));
     m_checkUpdateBtn.Click([this](auto const&, auto const&) {
         if (OnCheckForUpdates) OnCheckForUpdates();
     });
-    versionRow.Children().Append(m_checkUpdateBtn);
+    btnRow.Children().Append(m_checkUpdateBtn);
 
     m_downloadUpdateBtn = Button();
     m_downloadUpdateBtn.Content(box_value(L"前往下载"));
@@ -1323,25 +1415,18 @@ StackPanel SettingsWindow::BuildSystemTab()
                                                        : L"https://github.com/lingjiameng/MiMonitorTool/releases";
         ShellExecuteW(nullptr, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     });
-    versionRow.Children().Append(m_downloadUpdateBtn);
-
-    updateCard.Children().Append(versionRow);
-
-    m_updateStatusText = TextBlock();
-    m_updateStatusText.FontSize(12);
-    m_updateStatusText.Opacity(0.75);
-    m_updateStatusText.TextWrapping(TextWrapping::Wrap);
-    m_updateStatusText.Visibility(Visibility::Collapsed);
-    updateCard.Children().Append(m_updateStatusText);
-
-    tab.Children().Append(updateCard);
+    btnRow.Children().Append(m_downloadUpdateBtn);
 
     Button openLogsBtn;
-    openLogsBtn.Content(box_value(L"打开操作日志目录"));
+    openLogsBtn.Content(box_value(L"打开日志"));
     openLogsBtn.Click([](auto const&, auto const&) {
         ShellExecuteW(nullptr, L"open", Log::DirectoryPath().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     });
-    tab.Children().Append(openLogsBtn);
+    btnRow.Children().Append(openLogsBtn);
+
+    Grid::SetColumn(btnRow, 1);
+    bottomRow.Children().Append(btnRow);
+    sysBody.Children().Append(bottomRow);
 
     return tab;
 }
@@ -1470,14 +1555,19 @@ void SettingsWindow::ApplyState(
     if (m_updateStatusText)
     {
         std::wstring msg(state.updateMessage);
-        if (msg.empty())
+        if (msg != m_lastUpdateMessage)
         {
-            m_updateStatusText.Visibility(Visibility::Collapsed);
-        }
-        else
-        {
-            m_updateStatusText.Text(hstring(msg));
-            m_updateStatusText.Visibility(Visibility::Visible);
+            m_lastUpdateMessage = msg;
+            if (msg.empty())
+            {
+                m_updateStatusText.Visibility(Visibility::Collapsed);
+            }
+            else
+            {
+                m_updateStatusText.Text(hstring(msg));
+                m_updateStatusText.Visibility(Visibility::Visible);
+            }
+            if (m_appWindow && m_appWindow.IsVisible()) ResizeToContent();
         }
     }
     if (m_bleDetail)
@@ -1605,6 +1695,12 @@ void SettingsWindow::RebuildScanResults(std::string const& json)
         }
         pos = endIp + 1;
     }
+    if (m_scanResultsPanel)
+        m_scanResultsPanel.Visibility(m_scanResultsPanel.Children().Size() > 0 ? Visibility::Visible : Visibility::Collapsed);
+    if (m_lanScanResultsPanel)
+        m_lanScanResultsPanel.Visibility(m_lanScanResultsPanel.Children().Size() > 0 ? Visibility::Visible : Visibility::Collapsed);
+    if (m_installScanResultsPanel)
+        m_installScanResultsPanel.Visibility(m_installScanResultsPanel.Children().Size() > 0 ? Visibility::Visible : Visibility::Collapsed);
     ResizeToContent();
 }
 
@@ -2144,13 +2240,17 @@ void SettingsWindow::SyncSystemSwitches()
         m_syncSystemBrightnessSwitch.IsOn(enabled);
         auto applyAvailability = [this](bool available) {
             bool currentEnabled = Config::SyncSystemBrightness();
+            bool canToggle = available || currentEnabled;
             if (m_syncSystemBrightnessSwitch)
-                m_syncSystemBrightnessSwitch.IsEnabled(available || currentEnabled);
+                m_syncSystemBrightnessSwitch.IsEnabled(canToggle);
+            if (m_systemBrightnessTitle)
+                m_systemBrightnessTitle.Opacity(canToggle ? 1.0 : 0.45);
             if (m_systemBrightnessHintText)
             {
+                m_systemBrightnessHintText.Opacity(canToggle ? 1.0 : 0.65);
                 m_systemBrightnessHintText.Text(available
-                    ? L"已检测到系统原生亮度接口（WMI）：拖动 Windows 快捷设置亮度滑块或按笔记本亮度快捷键时，将同步调节显示器背光（需保持笔记本内置屏开启/扩展，仅第二屏幕或合盖时系统滑块会被 Windows 置灰）。"
-                    : L"当前设备未检测到 Windows 系统原生亮度接口（通常仅笔记本/一体机内置屏支持）。");
+                    ? L"已检测到 WMI 亮度接口：拖动系统亮度滑块或按快捷键时同步调节背光（需保持内置屏开启/扩展）。"
+                    : L"当前设备未检测到系统原生亮度接口（通常仅笔记本/一体机内置屏支持）。");
             }
         };
         if (m_cachedSystemBrightnessAvailable.has_value())
@@ -2160,8 +2260,13 @@ void SettingsWindow::SyncSystemSwitches()
         else
         {
             m_syncSystemBrightnessSwitch.IsEnabled(enabled);
+            if (m_systemBrightnessTitle)
+                m_systemBrightnessTitle.Opacity(enabled ? 1.0 : 0.45);
             if (m_systemBrightnessHintText)
-                m_systemBrightnessHintText.Text(L"正在检测 Windows 系统原生亮度接口…");
+            {
+                m_systemBrightnessHintText.Opacity(enabled ? 1.0 : 0.65);
+                m_systemBrightnessHintText.Text(L"正在检测系统原生亮度接口…");
+            }
         }
 
         uint64_t gen = ++m_brightnessProbeGen;
@@ -2174,13 +2279,17 @@ void SettingsWindow::SyncSystemSwitches()
                     if (!alive->load() || gen != m_brightnessProbeGen.load()) return;
                     m_cachedSystemBrightnessAvailable = available;
                     bool currentEnabled = Config::SyncSystemBrightness();
+                    bool canToggle = available || currentEnabled;
                     if (m_syncSystemBrightnessSwitch)
-                        m_syncSystemBrightnessSwitch.IsEnabled(available || currentEnabled);
+                        m_syncSystemBrightnessSwitch.IsEnabled(canToggle);
+                    if (m_systemBrightnessTitle)
+                        m_systemBrightnessTitle.Opacity(canToggle ? 1.0 : 0.45);
                     if (m_systemBrightnessHintText)
                     {
+                        m_systemBrightnessHintText.Opacity(canToggle ? 1.0 : 0.65);
                         m_systemBrightnessHintText.Text(available
-                            ? L"已检测到系统原生亮度接口（WMI）：拖动 Windows 快捷设置亮度滑块或按笔记本亮度快捷键时，将同步调节显示器背光（需保持笔记本内置屏开启/扩展，仅第二屏幕或合盖时系统滑块会被 Windows 置灰）。"
-                            : L"当前设备未检测到 Windows 系统原生亮度接口（通常仅笔记本/一体机内置屏支持）。");
+                            ? L"已检测到 WMI 亮度接口：拖动系统亮度滑块或按快捷键时同步调节背光（需保持内置屏开启/扩展）。"
+                            : L"当前设备未检测到系统原生亮度接口（通常仅笔记本/一体机内置屏支持）。");
                     }
                     if (IsVisible()) ResizeToContent();
                 });

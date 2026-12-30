@@ -226,6 +226,7 @@ private:
     winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_hdrAutoPresetSwitch{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ComboBox m_volumeKeyModeCombo{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_syncSystemBrightnessSwitch{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::TextBlock m_systemBrightnessTitle{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::TextBlock m_systemBrightnessHintText{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_startupSwitch{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_autoUpdateSwitch{ nullptr };
@@ -233,6 +234,7 @@ private:
     winrt::Microsoft::UI::Xaml::Controls::Button m_checkUpdateBtn{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::Button m_downloadUpdateBtn{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::TextBlock m_updateStatusText{ nullptr };
+    std::wstring m_lastUpdateMessage;
     bool m_syncingSystem{ false };
     std::shared_ptr<std::atomic<bool>> m_alive{ std::make_shared<std::atomic<bool>>(true) };
     std::atomic<uint64_t> m_brightnessProbeGen{ 0 };
