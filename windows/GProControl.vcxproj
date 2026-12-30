@@ -89,7 +89,7 @@
       <AdditionalManifestFiles>app.manifest</AdditionalManifestFiles>
     </Manifest>
     <ResourceCompile>
-      <PreprocessorDefinitions>GPRO_APP_VERSION=&quot;$(_GProVersionRaw)&quot;;GPRO_VERSION_MAJOR=$(_GProVersionMajor);GPRO_VERSION_MINOR=$(_GProVersionMinor);GPRO_VERSION_PATCH=$(_GProVersionPatch);GPRO_VERSION_BUILD=$(_GProVersionBuild);%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>GPRO_APP_VERSION=$(_GProVersionRaw);GPRO_VERSION_MAJOR=$(_GProVersionMajor);GPRO_VERSION_MINOR=$(_GProVersionMinor);GPRO_VERSION_PATCH=$(_GProVersionPatch);GPRO_VERSION_BUILD=$(_GProVersionBuild);%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ResourceCompile>
   </ItemDefinitionGroup>
 
