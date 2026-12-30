@@ -58,6 +58,12 @@
     <IntDir>$(ProjectDir)obj\$(Configuration)\</IntDir>
     <TargetName>GProControl</TargetName>
     <GenerateProjectSpecificOutputFolder>false</GenerateProjectSpecificOutputFolder>
+    <_GProVersionRaw>$([System.IO.File]::ReadAllText('$(ProjectDir)VERSION.txt').Trim())</_GProVersionRaw>
+    <_GProVersionNumeric>$([System.Text.RegularExpressions.Regex]::Replace('$(_GProVersionRaw)', '[-+].*$', ''))</_GProVersionNumeric>
+    <_GProVersionMajor>$([System.Version]::Parse('$(_GProVersionNumeric).0').Major)</_GProVersionMajor>
+    <_GProVersionMinor>$([System.Version]::Parse('$(_GProVersionNumeric).0').Minor)</_GProVersionMinor>
+    <_GProVersionPatch>$([System.Version]::Parse('$(_GProVersionNumeric).0').Build)</_GProVersionPatch>
+    <_GProVersionBuild>$([System.Version]::Parse('$(_GProVersionNumeric).0').Revision)</_GProVersionBuild>
   </PropertyGroup>
 
   <ItemDefinitionGroup>
@@ -82,6 +88,9 @@
     <Manifest>
       <AdditionalManifestFiles>app.manifest</AdditionalManifestFiles>
     </Manifest>
+    <ResourceCompile>
+      <PreprocessorDefinitions>GPRO_APP_VERSION=$(_GProVersionRaw);GPRO_VERSION_MAJOR=$(_GProVersionMajor);GPRO_VERSION_MINOR=$(_GProVersionMinor);GPRO_VERSION_PATCH=$(_GProVersionPatch);GPRO_VERSION_BUILD=$(_GProVersionBuild);%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ResourceCompile>
   </ItemDefinitionGroup>
 
   <ItemDefinitionGroup Condition="'$(Configuration)'=='Debug'">
