@@ -56,6 +56,10 @@ let toastTimer: number | null = null
 let pollTimer: number | null = null
 let pollingInFlight = false
 const debounceTimers = new Map<string, number>()
+let initialWebHash = ''
+let reloadScheduled = false
+let listenersBound = false
+let lastVersionCheckAt = 0
 
 export const effectiveModel = computed<MonitorModel>(() =>
   detectMonitorModel(monitor.modelId, monitor.marketName || deviceName.value, modelOverride.value),
@@ -192,13 +196,50 @@ function extractPairCodeFromHash(): string | null {
   return match[1]
 }
 
+function bindLifecycleListeners(): void {
+  if (listenersBound || typeof document === 'undefined') return
+  listenersBound = true
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && authPhase.value === 'ready') {
+      void checkForWebUpdate(false)
+      void refreshState(false)
+    }
+  })
+}
+
+async function checkForWebUpdate(force: boolean): Promise<void> {
+  if (isMock || reloadScheduled) return
+  const now = Date.now()
+  if (!force && now - lastVersionCheckAt < 10_000) return
+  lastVersionCheckAt = now
+  try {
+    const info = await transport.getInfo()
+    if (!info.ok || !info.webHash) return
+    if (info.version) deviceVersion.value = info.version
+    if (!initialWebHash) {
+      initialWebHash = info.webHash
+      return
+    }
+    if (info.webHash !== initialWebHash) {
+      reloadScheduled = true
+      stopPolling()
+      showToast('检测到新版控制台，正在更新…', 'info', 2500)
+      window.setTimeout(() => window.location.reload(), 600)
+    }
+  } catch {
+    // Ignore transient network failures during background version check
+  }
+}
+
 export async function initStore(): Promise<void> {
+  bindLifecycleListeners()
   authError.value = ''
   try {
     const info = await transport.getInfo()
     if (info.ok) {
       deviceName.value = info.modelName || ''
       deviceVersion.value = info.version || ''
+      if (info.webHash) initialWebHash = info.webHash
     }
   } catch {
     // Allow fallback even if /api/info transiently fails
@@ -303,11 +344,15 @@ async function enterReadyState(): Promise<void> {
 export async function refreshState(full = false): Promise<void> {
   if (authPhase.value !== 'ready' || pollingInFlight) return
   pollingInFlight = true
+  const wasOnline = online.value
   try {
     const reply = full ? await transport.getFullState() : await transport.getState()
     if (reply.ok) {
       applyReplyToState(reply)
       online.value = true
+      if (!wasOnline) {
+        void checkForWebUpdate(true)
+      }
     } else {
       online.value = false
     }

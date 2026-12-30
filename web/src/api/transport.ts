@@ -9,6 +9,7 @@ export interface DeviceInfoReply {
   ok: boolean
   modelName: string
   version: string
+  webHash?: string
   requiresAuth: boolean
 }
 
@@ -200,7 +201,7 @@ export class MockTransport implements MonitorTransport {
   setToken(_token: string): void {}
 
   async getInfo(): Promise<DeviceInfoReply> {
-    return { ok: true, modelName: 'REDMI G Pro 32U (演示模式)', version: '1.4.0-dev', requiresAuth: false }
+    return { ok: true, modelName: 'REDMI G Pro 32U (演示模式)', version: '1.4.0-dev', webHash: 'mock', requiresAuth: false }
   }
 
   async pair(_code: string) {

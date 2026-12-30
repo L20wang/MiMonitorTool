@@ -232,7 +232,8 @@ public final class WebControlTests {
 
             // 4. Public /api/info
             String rInfo = sendRawHttp(handler, "GET /api/info HTTP/1.1\r\nHost: {HOST}\r\n\r\n", null);
-            check(rInfo.startsWith("HTTP/1.1 200") && rInfo.contains("REDMI G Pro 32U"), "GET /api/info ok");
+            check(rInfo.startsWith("HTTP/1.1 200") && rInfo.contains("REDMI G Pro 32U") && rInfo.contains("\"webHash\":\""), "GET /api/info ok with webHash");
+            check(!rInfo.contains("\"webHash\":\"\""), "webHash is non-empty for index.html");
 
             // 5. QR OTP single-use pairing
             String otp = pairing.getOrCreate(1000L);
@@ -268,7 +269,11 @@ public final class WebControlTests {
 
             // 7. Static files & headers
             String rHtml = sendRawHttp(handler, "GET / HTTP/1.1\r\nHost: {HOST}\r\n\r\n", null);
-            check(rHtml.startsWith("HTTP/1.1 200") && rHtml.contains("Content-Security-Policy:") && rHtml.contains("no-cache") && rHtml.contains("X-Frame-Options: DENY"), "static HTML headers");
+            check(rHtml.startsWith("HTTP/1.1 200")
+                    && rHtml.contains("Content-Security-Policy:")
+                    && rHtml.contains("Cache-Control: no-store, no-cache, must-revalidate")
+                    && rHtml.contains("Pragma: no-cache")
+                    && rHtml.contains("X-Frame-Options: DENY"), "static HTML headers");
             String rJs = sendRawHttp(handler, "GET /assets/main.js HTTP/1.1\r\nHost: {HOST}\r\n\r\n", null);
             check(rJs.startsWith("HTTP/1.1 200") && rJs.contains("immutable"), "hashed asset immutable cache");
             String rTrav = sendRawHttp(handler, "GET /../secret HTTP/1.1\r\nHost: {HOST}\r\n\r\n", null);

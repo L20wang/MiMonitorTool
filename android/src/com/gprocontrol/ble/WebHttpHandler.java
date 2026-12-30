@@ -82,6 +82,7 @@ final class WebHttpHandler {
     private final AuthRateLimiter rateLimiter;
     private final DeviceMetaProvider meta;
     private final PresetStorage presets;
+    private final String webHash;
 
     WebHttpHandler(
             AssetProvider assets,
@@ -98,6 +99,21 @@ final class WebHttpHandler {
         this.rateLimiter = rateLimiter;
         this.meta = meta;
         this.presets = presets;
+        this.webHash = computeWebHash(assets != null ? assets.load("index.html") : null);
+    }
+
+    private static String computeWebHash(byte[] indexHtml) {
+        if (indexHtml == null || indexHtml.length == 0) return "";
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(indexHtml);
+            StringBuilder sb = new StringBuilder(16);
+            for (int i = 0; i < 8; i++) {
+                sb.append(String.format(Locale.ROOT, "%02x", digest[i] & 0xFF));
+            }
+            return sb.toString();
+        } catch (Exception ignored) {
+            return Integer.toHexString(Arrays.hashCode(indexHtml));
+        }
     }
 
     /**
@@ -206,6 +222,7 @@ final class WebHttpHandler {
         if ("/api/info".equals(path) && "GET".equals(method)) {
             String body = "{\"ok\":true,\"modelName\":\"" + escapeJson(meta.modelName())
                     + "\",\"version\":\"" + escapeJson(meta.versionName())
+                    + "\",\"webHash\":\"" + escapeJson(webHash)
                     + "\",\"requiresAuth\":true}";
             sendJson(out, 200, "OK", body, false);
             return;
@@ -341,7 +358,8 @@ final class WebHttpHandler {
         if (isImmutable) {
             hdr.append("Cache-Control: public, max-age=31536000, immutable\r\n");
         } else {
-            hdr.append("Cache-Control: no-cache\r\n");
+            hdr.append("Cache-Control: no-store, no-cache, must-revalidate\r\n");
+            hdr.append("Pragma: no-cache\r\n");
         }
         hdr.append("\r\n");
         out.write(hdr.toString().getBytes(StandardCharsets.ISO_8859_1));
