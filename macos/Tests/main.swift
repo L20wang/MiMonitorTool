@@ -272,7 +272,7 @@ do {
     let target25 = PresetStore()
     let origCount = target25.presets.count
     let src32uJson = """
-    {"format":"gpro-presets","version":2,"sourceModel":"32u_2026","sourceOs":"OS4","presets":[{"name":"日常办公","systemHdr":"unchanged","options":{"picture":true,"displaySync":true,"gameTools":true,"screenLight":true,"audio":true,"inputSource":true},"sdr":{"picture_mode":14,"backlight":200,"color_temp":99,"black_stretch":3,"dynamic_definition":1},"hdr":{},"shared":{"light_mode":1,"source":30,"sound_output":8,"game_timer":60}}]}
+    {"format":"gpro-presets","version":2,"sourceModel":"32u_2026","sourceOs":"OS4","presets":[{"name":"日常办公","systemHdr":"unchanged","options":{"picture":true,"displaySync":true,"gameTools":true,"screenLight":true,"audio":true,"inputSource":true},"sdr":{"picture_mode":14,"backlight":200,"color_temp":99,"dynamic_definition":1},"hdr":{},"shared":{"black_stretch":3,"light_mode":1,"source":30,"sound_output":8,"game_timer":60}}]}
     """
     let imp = target25.importFromJson(src32uJson, targetModel: .redmiGPro27U_2025, targetOsMajor: 3)
     check(imp.ok && imp.modelMismatch && !imp.unknownSourceModel && imp.sourceModel == .redmiGPro32U_2026, "import metadata")
@@ -282,7 +282,7 @@ do {
     check(imp.importedNames.first == "日常办公 (2)", "duplicate name disambiguated")
     if let addedId = imp.importedIds.first, let added = target25.find(id: addedId) {
         check(added.sdr["backlight"] == 100 && added.sdr["color_temp"] == nil, "value clamping and invalid enum drop")
-        check(added.sdr["black_stretch"] == nil && added.shared["light_mode"] == nil && added.shared["source"] == nil, "capability filtering enforced")
+        check(added.sdr["black_stretch"] == nil && added.shared["black_stretch"] == nil && added.shared["light_mode"] == nil && added.shared["source"] == nil, "capability filtering enforced")
     } else {
         check(false, "imported preset missing")
     }
@@ -303,9 +303,9 @@ do {
         name: "日常办公",
         systemHdr: "unchanged",
         options: PresetOptions(picture: true, displaySync: false, gameTools: true, screenLight: false, audio: false, inputSource: false),
-        sdr: ["picture_mode": 14, "backlight": 45, "black_stretch": 2],
+        sdr: ["picture_mode": 14, "backlight": 45],
         hdr: [:],
-        shared: ["game_timer": 60]
+        shared: ["black_stretch": 2, "game_timer": 60]
     )
     let encoded2 = PresetShareCodec.encode(secondShare, sourceModel: .redmiGPro32U_2026, sourceOsMajor: 4)
 
@@ -315,6 +315,7 @@ do {
     check(b1.ok && b1.importedIds.count == 2 && !b1.osMismatch && b1.sourceOsMajor == 4, "batch imported 2 presets from prose")
     check(b1.importedNames == ["日常办公 (2)", "夜间护眼 (2)"], "batch deduplicated names")
     check(batchStore1.find(id: b1.importedIds[0])?.sdr["backlight"] == 45, "first batch preset backlight")
+    check(batchStore1.find(id: b1.importedIds[0])?.sdr["black_stretch"] == nil && batchStore1.find(id: b1.importedIds[0])?.shared["black_stretch"] == 2, "first batch preset black_stretch in shared")
     check(batchStore1.find(id: b1.importedIds[1])?.sdr["red_gain"] == 1020, "second batch preset red_gain")
 
     // Two line-wrapped codes stacked directly on consecutive lines
@@ -383,13 +384,22 @@ do {
     let allOpts = PresetOptions(picture: true, displaySync: true, gameTools: true, screenLight: true, audio: true, inputSource: true)
     let cap25 = capStore.captureNew(name: "25快照", from: fullState, options: allOpts, model: .redmiGPro27U_2025)
     check(cap25.sdr["dynamic_definition"] == nil && cap25.sdr["black_stretch"] == nil, "27U 2025 capture omits unsupported SDR keys")
-    check(cap25.shared["fps_counter"] == nil && cap25.shared["stopwatch"] == nil && cap25.shared["game_timer"] == nil && cap25.shared["light_mode"] == nil && cap25.shared["light_brightness"] == nil && cap25.shared["light_temp"] == nil && cap25.shared["light_color"] == nil && cap25.shared["source"] == nil && cap25.shared["sound_output"] == nil, "27U 2025 capture omits unsupported shared keys")
+    check(cap25.shared["black_stretch"] == nil && cap25.shared["fps_counter"] == nil && cap25.shared["stopwatch"] == nil && cap25.shared["game_timer"] == nil && cap25.shared["light_mode"] == nil && cap25.shared["light_brightness"] == nil && cap25.shared["light_temp"] == nil && cap25.shared["light_color"] == nil && cap25.shared["source"] == nil && cap25.shared["sound_output"] == nil, "27U 2025 capture omits unsupported shared keys")
     check(cap25.shared["fps_counter_legacy"] == 1 && cap25.shared["back_light_mode"] == 2 && cap25.shared["back_light_color"] == 5, "27U 2025 capture preserves legacy FPS and back RGB keys")
 
     let cap32 = capStore.captureNew(name: "32快照", from: fullState, options: allOpts, model: .redmiGPro32U_2026)
-    check(cap32.sdr["dynamic_definition"] != nil && cap32.sdr["black_stretch"] != nil, "32U 2026 capture keeps SDR keys")
-    check(cap32.shared["fps_counter"] != nil && cap32.shared["stopwatch"] != nil && cap32.shared["game_timer"] != nil && cap32.shared["light_mode"] != nil && cap32.shared["source"] == 30 && cap32.shared["sound_output"] == 8, "32U 2026 capture keeps shared keys")
+    check(cap32.sdr["dynamic_definition"] != nil && cap32.sdr["black_stretch"] == nil, "32U 2026 capture keeps dynamic_definition in SDR and omits black_stretch")
+    check(cap32.shared["black_stretch"] == 2 && cap32.shared["fps_counter"] != nil && cap32.shared["stopwatch"] != nil && cap32.shared["game_timer"] != nil && cap32.shared["light_mode"] != nil && cap32.shared["source"] == 30 && cap32.shared["sound_output"] == 8, "32U 2026 capture keeps shared keys including black_stretch")
     check(cap32.shared["fps_counter_legacy"] == nil && cap32.shared["back_light_mode"] == nil && cap32.shared["back_light_color"] == nil, "32U 2026 capture omits 27U 2025 keys")
+
+    // 7g2. black_stretch belongs to game_tools and is gated by options.gameTools
+    check(PresetSchema.keyOptionGroup("black_stretch") == "game_tools", "black_stretch grouped under game_tools")
+    var bsOn = cap32
+    bsOn.options.gameTools = true
+    check(bsOn.composePayload(isHdr: false, model: .redmiGPro32U_2026)["black_stretch"] == 2, "black_stretch included when gameTools enabled")
+    var bsOff = cap32
+    bsOff.options.gameTools = false
+    check(bsOff.composePayload(isHdr: false, model: .redmiGPro32U_2026)["black_stretch"] == nil, "black_stretch omitted when gameTools disabled")
 
     // 7h. composePayload filters stale cross-model lighting & FPS keys
     let dualLegacy = PresetGroup(

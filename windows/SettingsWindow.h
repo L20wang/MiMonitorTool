@@ -168,7 +168,6 @@ private:
     winrt::Microsoft::UI::Xaml::Controls::ComboBox m_edResponse{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ComboBox m_edMemc{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ComboBox m_edHdrTone{ nullptr };
-    winrt::Microsoft::UI::Xaml::Controls::ComboBox m_edBlackStretch{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_edLightSensor{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_edDynDef{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::Slider m_edBlackLevel{ nullptr };
@@ -190,6 +189,8 @@ private:
     winrt::Microsoft::UI::Xaml::Controls::ComboBox m_edFpsCounter{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_edFpsLegacy{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ComboBox m_edGameTimer{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::Grid m_edGameExtraRow{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::ComboBox m_edBlackStretch{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_edStopwatch{ nullptr };
 
     // Screen Light (26/32U) & Back RGB Atmosphere Light (25-model 27U)

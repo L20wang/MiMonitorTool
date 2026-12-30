@@ -1021,7 +1021,7 @@ namespace GPro
         if (key == "freesync" || key == "mode_320") return "display_sync";
         if (key == "crosshair" || key == "dynamic_crosshair" || key == "sniper_scope" ||
             key == "sniper_night" || key == "fps_counter" || key == "fps_counter_legacy" ||
-            key == "stopwatch" || key == "game_timer")
+            key == "black_stretch" || key == "stopwatch" || key == "game_timer")
             return "game_tools";
         if (key == "light_mode" || key == "light_brightness" || key == "light_temp" ||
             key == "light_color" || key == "back_light_mode" || key == "back_light_color")
@@ -1235,8 +1235,6 @@ namespace GPro
         if (isHdr || IsHdrPictureMode(mode))
             slot.values["hdr_tone_mapping"] = std::clamp(state.hdrToneMapping, 0, 3);
         slot.values["dynamic_definition"] = state.dynamicDefinition ? 1 : 0;
-        if (state.blackStretch >= 0)
-            slot.values["black_stretch"] = std::clamp(state.blackStretch, 0, 3);
         slot.values["memc"] = std::clamp(state.memc, 0, 4);
         slot.values["response_time"] = std::clamp(state.responseTime, 1, 3);
         slot.values["gamut"] = std::clamp(state.gamut, 0, 7);
@@ -1267,6 +1265,8 @@ namespace GPro
         shared["fps_counter"] = std::clamp(state.fpsCounter, 0, 2);
         if (state.fpsCounterLegacy >= 0)
             shared["fps_counter_legacy"] = state.fpsCounterLegacy ? 1 : 0;
+        if (state.blackStretch >= 0)
+            shared["black_stretch"] = std::clamp(state.blackStretch, 0, 3);
         shared["stopwatch"] = state.stopwatch ? 1 : 0;
         shared["game_timer"] = state.gameTimer;
         shared["light_mode"] = std::clamp(state.lightMode, 0, 4);
@@ -1400,6 +1400,7 @@ namespace GPro
             "local_dimming",
             "hdr_tone_mapping",
             "dynamic_definition",
+            "black_stretch",
             "memc",
             "response_time",
             "gamut",

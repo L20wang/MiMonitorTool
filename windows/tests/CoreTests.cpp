@@ -609,9 +609,9 @@ static int TestPresetUpgradeAndShare()
             "name": "日常办公",
             "systemHdr": "unchanged",
             "options": { "picture": true, "displaySync": true, "gameTools": true, "screenLight": true, "audio": true, "inputSource": true },
-            "sdr": { "picture_mode": 14, "backlight": 200, "color_temp": 99, "black_stretch": 3, "dynamic_definition": 1 },
+            "sdr": { "picture_mode": 14, "backlight": 200, "color_temp": 99, "dynamic_definition": 1 },
             "hdr": {},
-            "shared": { "light_mode": 1, "source": 30, "sound_output": 8, "game_timer": 60 }
+            "shared": { "black_stretch": 3, "light_mode": 1, "source": 30, "sound_output": 8, "game_timer": 60 }
         }]
     })json";
 
@@ -632,6 +632,7 @@ static int TestPresetUpgradeAndShare()
     CHECK(added->sdrPicture.values.count("color_temp") == 0); // Invalid 99 dropped
     CHECK(added->sdrPicture.values.count("black_stretch") == 0);
     CHECK(added->sdrPicture.values.count("dynamic_definition") == 0);
+    CHECK(added->sharedValues.count("black_stretch") == 0);
     CHECK(added->sharedValues.count("light_mode") == 0);
     CHECK(added->sharedValues.count("source") == 0);
     CHECK(added->sharedValues.count("sound_output") == 0);
@@ -661,8 +662,8 @@ static int TestPresetUpgradeAndShare()
     secondShare.systemHdr = SystemHdrAction::Unchanged;
     secondShare.options = { true, false, true, false, false, false };
     secondShare.sdrPicture.populated = true;
-    secondShare.sdrPicture.values = { { "picture_mode", 14 }, { "backlight", 45 }, { "black_stretch", 2 } };
-    secondShare.sharedValues = { { "game_timer", 60 } };
+    secondShare.sdrPicture.values = { { "picture_mode", 14 }, { "backlight", 45 } };
+    secondShare.sharedValues = { { "black_stretch", 2 }, { "game_timer", 60 } };
     std::string code2 = PresetStore::EncodeShareCode(secondShare, MonitorModel::RedmiGPro32U_2026, 4);
 
     // 5a. Two distinct presets in one prose block
@@ -671,6 +672,8 @@ static int TestPresetUpgradeAndShare()
     CHECK(b1.ok && b1.importedIds.size() == 2 && !b1.osMismatch && b1.sourceOsMajor == 4);
     CHECK(b1.importedNames[0] == "日常办公 (2)" && b1.importedNames[1] == "夜间护眼 (2)");
     CHECK(batchStore1.FindById(b1.importedIds[0])->sdrPicture.values.at("backlight") == 45);
+    CHECK(batchStore1.FindById(b1.importedIds[0])->sdrPicture.values.count("black_stretch") == 0);
+    CHECK(batchStore1.FindById(b1.importedIds[0])->sharedValues.at("black_stretch") == 2);
     CHECK(batchStore1.FindById(b1.importedIds[1])->sdrPicture.values.at("red_gain") == 1020);
 
     // 5b. Two line-wrapped codes stacked directly on consecutive lines
@@ -749,6 +752,7 @@ static int TestPresetUpgradeAndShare()
     CHECK(cap25 != nullptr);
     CHECK(cap25->sdrPicture.values.count("dynamic_definition") == 0);
     CHECK(cap25->sdrPicture.values.count("black_stretch") == 0);
+    CHECK(cap25->sharedValues.count("black_stretch") == 0);
     CHECK(cap25->sharedValues.count("fps_counter") == 0);
     CHECK(cap25->sharedValues.count("stopwatch") == 0);
     CHECK(cap25->sharedValues.count("game_timer") == 0);
@@ -766,7 +770,8 @@ static int TestPresetUpgradeAndShare()
     auto const* cap32 = capStore.FindById(cap32Id);
     CHECK(cap32 != nullptr);
     CHECK(cap32->sdrPicture.values.count("dynamic_definition") == 1);
-    CHECK(cap32->sdrPicture.values.count("black_stretch") == 1);
+    CHECK(cap32->sdrPicture.values.count("black_stretch") == 0);
+    CHECK(cap32->sharedValues.at("black_stretch") == 2);
     CHECK(cap32->sharedValues.count("fps_counter") == 1);
     CHECK(cap32->sharedValues.count("stopwatch") == 1);
     CHECK(cap32->sharedValues.count("game_timer") == 1);
@@ -776,6 +781,15 @@ static int TestPresetUpgradeAndShare()
     CHECK(cap32->sharedValues.count("fps_counter_legacy") == 0);
     CHECK(cap32->sharedValues.count("back_light_mode") == 0);
     CHECK(cap32->sharedValues.count("back_light_color") == 0);
+
+    // 7b. black_stretch belongs to game_tools and is gated by options.gameTools
+    CHECK(KeyOptionGroup("black_stretch") == "game_tools");
+    PresetGroup bsOn = *cap32;
+    bsOn.options.gameTools = true;
+    CHECK(ComposePresetPayload(bsOn, false, MonitorModel::RedmiGPro32U_2026).at("black_stretch") == 2);
+    PresetGroup bsOff = *cap32;
+    bsOff.options.gameTools = false;
+    CHECK(ComposePresetPayload(bsOff, false, MonitorModel::RedmiGPro32U_2026).count("black_stretch") == 0);
 
     // 8. ComposePresetPayload filters stale cross-model lighting & FPS keys (2026 32U vs 2025 27U)
     PresetGroup dualLegacy;

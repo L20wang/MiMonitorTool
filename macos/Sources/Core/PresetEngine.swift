@@ -129,7 +129,7 @@ enum PresetSchema {
         case "freesync", "mode_320":
             return "display_sync"
         case "crosshair", "dynamic_crosshair", "sniper_scope", "sniper_night",
-             "fps_counter", "fps_counter_legacy", "stopwatch", "game_timer":
+             "fps_counter", "fps_counter_legacy", "black_stretch", "stopwatch", "game_timer":
             return "game_tools"
         case "light_mode", "light_brightness", "light_temp", "light_color",
              "back_light_mode", "back_light_color":
@@ -1189,9 +1189,6 @@ final class PresetStore {
         if isHdr || MonitorMappings.isHdrPictureMode(slot["picture_mode"] ?? 14) {
             slot["hdr_tone_mapping"] = min(max(state.hdrToneMapping, 0), 3)
         }
-        if state.blackStretch >= 0 {
-            slot["black_stretch"] = min(max(state.blackStretch, 0), 3)
-        }
 
         var shared: [String: Int] = [
             "freesync": state.freesync != 0 ? 1 : 0,
@@ -1216,6 +1213,9 @@ final class PresetStore {
         }
         if state.fpsCounterLegacy >= 0 {
             shared["fps_counter_legacy"] = state.fpsCounterLegacy != 0 ? 1 : 0
+        }
+        if state.blackStretch >= 0 {
+            shared["black_stretch"] = min(max(state.blackStretch, 0), 3)
         }
         if state.backLightMode >= 0 {
             shared["back_light_mode"] = min(max(state.backLightMode, 0), 5)

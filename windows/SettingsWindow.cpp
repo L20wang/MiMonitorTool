@@ -1016,9 +1016,6 @@ StackPanel SettingsWindow::BuildPresetsTab()
     m_edHdrTone.Visibility(Visibility::Collapsed);
     picBody.Children().Append(m_edHdrTone);
 
-    m_edBlackStretch = makeCombo(L"暗场增强 Pro", { L"关闭", L"低", L"中", L"高" });
-    picBody.Children().Append(m_edBlackStretch);
-
     Grid pSwRow; pSwRow.ColumnSpacing(8); AddCol(pSwRow, GridUnitType::Star, 1); AddCol(pSwRow, GridUnitType::Star, 1);
     m_edLightSensor = makeToggle(L"自动光感");
     m_edDynDef = makeToggle(L"动态清晰度");
@@ -1058,14 +1055,14 @@ StackPanel SettingsWindow::BuildPresetsTab()
     StackPanel gameBody{ nullptr };
     m_secGame = makeSectionCard(L"游戏工具", gameBody);
 
-    Grid gRow1; gRow1.ColumnSpacing(8); AddCol(gRow1, GridUnitType::Star, 1); AddCol(gRow1, GridUnitType::Auto, 0);
+    Grid gRow1; gRow1.ColumnSpacing(8); AddCol(gRow1, GridUnitType::Star, 1); AddCol(gRow1, GridUnitType::Star, 1);
     m_edCrosshair = makeCombo(L"游戏准星", { L"关", L"准星 1", L"准星 2", L"准星 3", L"准星 4", L"准星 5" });
     m_edDynCrosshair = makeToggle(L"动态准星");
     gRow1.Children().Append(m_edCrosshair);
     Grid::SetColumn(m_edDynCrosshair, 1); gRow1.Children().Append(m_edDynCrosshair);
     gameBody.Children().Append(gRow1);
 
-    Grid gRow2; gRow2.ColumnSpacing(8); AddCol(gRow2, GridUnitType::Star, 1); AddCol(gRow2, GridUnitType::Auto, 0);
+    Grid gRow2; gRow2.ColumnSpacing(8); AddCol(gRow2, GridUnitType::Star, 1); AddCol(gRow2, GridUnitType::Star, 1);
     m_edSniperScope = makeCombo(L"狙击镜", { L"关", L"1.1x", L"1.3x", L"1.5x", L"1.7x", L"2.0x" });
     m_edSniperNight = makeToggle(L"狙击夜视");
     gRow2.Children().Append(m_edSniperScope);
@@ -1082,8 +1079,15 @@ StackPanel SettingsWindow::BuildPresetsTab()
     Grid::SetColumn(m_edGameTimer, 1); gRow3.Children().Append(m_edGameTimer);
     gameBody.Children().Append(gRow3);
 
+    m_edGameExtraRow = Grid();
+    m_edGameExtraRow.ColumnSpacing(8);
+    AddCol(m_edGameExtraRow, GridUnitType::Star, 1);
+    AddCol(m_edGameExtraRow, GridUnitType::Star, 1);
+    m_edBlackStretch = makeCombo(L"暗场增强 Pro", { L"关闭", L"低", L"中", L"高" });
     m_edStopwatch = makeToggle(L"屏幕秒表");
-    gameBody.Children().Append(m_edStopwatch);
+    m_edGameExtraRow.Children().Append(m_edBlackStretch);
+    Grid::SetColumn(m_edStopwatch, 1); m_edGameExtraRow.Children().Append(m_edStopwatch);
+    gameBody.Children().Append(m_edGameExtraRow);
     ed.Children().Append(m_secGame);
 
     // 4. Screen Light (26/32U) & Back RGB Atmosphere Light (25-model 27U) Section
@@ -1660,6 +1664,8 @@ void SettingsWindow::LoadPresetIntoEditor(std::string const& id)
     m_edFpsCounter.SelectedIndex(IndexOf(kFpsValues, sharedOr("fps_counter", 0)));
     if (m_edFpsLegacy) m_edFpsLegacy.IsOn(sharedOr("fps_counter_legacy", 0) == 1);
     m_edGameTimer.SelectedIndex(IndexOf(kTimerValues, sharedOr("game_timer", 0)));
+    if (m_edBlackStretch)
+        m_edBlackStretch.SelectedIndex(IndexOf(kBlackStretchValues, sharedOr("black_stretch", 0), 0));
     m_edStopwatch.IsOn(sharedOr("stopwatch", 0) == 1);
 
     // Screen Light (26/32U) & Back RGB Atmosphere Light (25-model 27U)
@@ -1714,6 +1720,8 @@ void SettingsWindow::UpdateEditorCapabilityVisibility()
     if (m_edFpsLegacy) m_edFpsLegacy.Visibility(m_lastSnapshot.fpsBinaryOnly ? Visibility::Visible : Visibility::Collapsed);
     if (m_edGameTimer) m_edGameTimer.Visibility(m_lastSnapshot.hasGameTimer ? Visibility::Visible : Visibility::Collapsed);
     if (m_edStopwatch) m_edStopwatch.Visibility(m_lastSnapshot.hasStopwatch ? Visibility::Visible : Visibility::Collapsed);
+    if (m_edGameExtraRow)
+        m_edGameExtraRow.Visibility((m_lastSnapshot.hasBlackStretch || m_lastSnapshot.hasStopwatch) ? Visibility::Visible : Visibility::Collapsed);
     UpdateEditorLightModeVisibility();
 }
 
@@ -1777,8 +1785,6 @@ void SettingsWindow::LoadSlotFieldsToEditor(bool hdrSlot)
 
     m_edHdrTone.Visibility(hdrSlot ? Visibility::Visible : Visibility::Collapsed);
     m_edHdrTone.SelectedIndex(IndexOf(kHdrToneValues, getOr("hdr_tone_mapping", 0), 0));
-    if (m_edBlackStretch)
-        m_edBlackStretch.SelectedIndex(IndexOf(kBlackStretchValues, getOr("black_stretch", 0), 0));
 
     m_edLightSensor.IsOn(getOr("light_sensor", 0) == 1);
     m_edDynDef.Visibility(m_lastSnapshot.hasDynamicDefinition ? Visibility::Visible : Visibility::Collapsed);
@@ -1829,10 +1835,6 @@ void SettingsWindow::SaveSlotFieldsFromEditor(bool hdrSlot)
         slot.values["dynamic_definition"] = m_edDynDef.IsOn() ? 1 : 0;
     else
         slot.values.erase("dynamic_definition");
-    if (m_lastSnapshot.hasBlackStretch && m_edBlackStretch)
-        slot.values["black_stretch"] = kBlackStretchValues[std::clamp(m_edBlackStretch.SelectedIndex(), 0, 3)];
-    else
-        slot.values.erase("black_stretch");
     slot.values["backlight"] = std::clamp(static_cast<int>(std::lround(m_edBacklight.Value())), 1, 100);
     slot.values["black_level"] = std::clamp(static_cast<int>(std::lround(m_edBlackLevel.Value())), 0, 100);
     slot.values["contrast"] = std::clamp(static_cast<int>(std::lround(m_edContrast.Value())), 0, 100);
@@ -1889,6 +1891,10 @@ void SettingsWindow::SaveEditorToPreset()
         p->sharedValues["game_timer"] = kTimerValues[std::clamp(m_edGameTimer.SelectedIndex(), 0, 4)];
     else
         p->sharedValues.erase("game_timer");
+    if (m_lastSnapshot.hasBlackStretch && m_edBlackStretch)
+        p->sharedValues["black_stretch"] = kBlackStretchValues[std::clamp(m_edBlackStretch.SelectedIndex(), 0, 3)];
+    else
+        p->sharedValues.erase("black_stretch");
     if (m_lastSnapshot.hasStopwatch)
         p->sharedValues["stopwatch"] = m_edStopwatch.IsOn() ? 1 : 0;
     else
