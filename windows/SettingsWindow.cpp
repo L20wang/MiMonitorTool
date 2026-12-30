@@ -1810,18 +1810,18 @@ void SettingsWindow::CopySelectedShareCode()
         ShowPresetActionFeedback(InfoBarSeverity::Warning, L"未找到当前选中的预设。");
         return;
     }
-    std::string code = m_store.ExportShareCode(
+    std::string shareText = m_store.ExportShareText(
         m_selectedPresetId, m_lastSnapshot.effectiveModel, m_lastSnapshot.monitor.osMajor);
-    if (code.empty())
+    if (shareText.empty())
     {
         ShowPresetActionFeedback(InfoBarSeverity::Error, L"生成分享码失败。");
         return;
     }
-    std::wstring codeW = Config::Utf8ToWide(code);
-    if (SetClipboardTextW(m_hwnd, codeW))
+    std::wstring shareTextW = Config::Utf8ToWide(shareText);
+    if (SetClipboardTextW(m_hwnd, shareTextW))
     {
         std::wstring msg = L"已复制「" + Config::Utf8ToWide(p->name) + L"」分享码（" +
-            std::to_wstring(code.size()) + L" 字符），可直接粘贴到评论区或群聊。";
+            std::to_wstring(shareTextW.size()) + L" 字），可直接粘贴到评论区或群聊。";
         ShowPresetActionFeedback(InfoBarSeverity::Success, msg);
     }
     else

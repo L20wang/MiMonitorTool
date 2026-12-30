@@ -377,6 +377,18 @@ namespace GPro
         }
     }
 
+    inline char const* MonitorModelDisplayNameUtf8(MonitorModel model)
+    {
+        switch (model)
+        {
+        case MonitorModel::RedmiGPro27U_2025: return "Redmi G Pro 27U (2025)";
+        case MonitorModel::RedmiGPro27U_2026: return "Redmi G Pro 27U (2026)";
+        case MonitorModel::RedmiGPro32U_2026: return "Redmi G Pro 32U (2026)";
+        case MonitorModel::Auto:
+        default: return "自动识别";
+        }
+    }
+
     inline std::string ToLowerAscii(std::string_view s)
     {
         std::string out;

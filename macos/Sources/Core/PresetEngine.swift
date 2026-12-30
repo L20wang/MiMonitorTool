@@ -285,10 +285,11 @@ enum PresetSchema {
         return opts
     }
 
-    static func sanitizePictureSlot(_ src: [String: Int], isHdr: Bool) -> [String: Int] {
+    static func sanitizePictureSlot(_ src: [String: Int], isHdr: Bool, sourceModel: MonitorModel = .auto) -> [String: Int] {
         var dst: [String: Int] = [:]
         for (k, v) in src where isPictureKey(k) {
-            if let clamped = sanitizeValue(key: k, value: v) {
+            if let clamped = sanitizeValue(key: k, value: v),
+               isKeySupported(key: k, value: clamped, model: sourceModel) {
                 dst[k] = clamped
             }
         }
@@ -303,7 +304,7 @@ enum PresetSchema {
         return dst
     }
 
-    static func sanitizeForExport(_ preset: PresetGroup) -> PresetGroup {
+    static func sanitizeForExport(_ preset: PresetGroup, sourceModel: MonitorModel = .auto) -> PresetGroup {
         var out = preset
         out.id = ""
         out.hotkey = nil
@@ -312,8 +313,8 @@ enum PresetSchema {
         out.hdrPopulated = nil
 
         if out.options.picture {
-            out.sdr = sanitizePictureSlot(out.sdr, isHdr: false)
-            out.hdr = sanitizePictureSlot(out.hdr, isHdr: true)
+            out.sdr = sanitizePictureSlot(out.sdr, isHdr: false, sourceModel: sourceModel)
+            out.hdr = sanitizePictureSlot(out.hdr, isHdr: true, sourceModel: sourceModel)
         } else {
             out.sdr = [:]
             out.hdr = [:]
@@ -323,7 +324,8 @@ enum PresetSchema {
         for (k, v) in out.shared {
             let group = keyOptionGroup(k)
             guard group != "picture", out.options.isEnabled(group: group) else { continue }
-            if let clamped = sanitizeValue(key: k, value: v) {
+            if let clamped = sanitizeValue(key: k, value: v),
+               isKeySupported(key: k, value: clamped, model: sourceModel) {
                 sharedClean[k] = clamped
             }
         }
@@ -845,7 +847,7 @@ enum PresetShareCodec {
     }
 
     static func encode(_ preset: PresetGroup, sourceModel: MonitorModel, sourceOsMajor: Int = 0) -> String {
-        let clean = PresetSchema.sanitizeForExport(preset)
+        let clean = PresetSchema.sanitizeForExport(preset, sourceModel: sourceModel)
         var bin: [UInt8] = []
         bin.reserveCapacity(128)
 
@@ -881,6 +883,19 @@ enum PresetShareCodec {
         bin.append(UInt8(crc & 0xFF))
 
         return "GPROU:" + base64UrlEncode(bin)
+    }
+
+    static func formatShareText(presetName: String, shareCode: String, sourceModel: MonitorModel) -> String {
+        guard !shareCode.isEmpty else { return "" }
+        let singleLine = presetName
+            .replacingOccurrences(of: "\r", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanName = singleLine.isEmpty ? "未命名预设" : singleLine
+        if sourceModel != .auto {
+            return "【\(sourceModel.displayName) · \(cleanName)】 \(shareCode)"
+        }
+        return "【\(cleanName)】 \(shareCode)"
     }
 
     private static func matchesPrefix(in bytes: [UInt8], at idx: Int) -> Bool {
@@ -1144,7 +1159,7 @@ final class PresetStore {
         presets.first(where: { $0.id == id })
     }
 
-    func captureNew(name: String, from state: MonitorState, options: PresetOptions = PresetOptions()) -> PresetGroup {
+    func captureNew(name: String, from state: MonitorState, options: PresetOptions = PresetOptions(), model: MonitorModel = .auto) -> PresetGroup {
         let isHdr = state.effectiveHdr
         var slot: [String: Int] = [
             "picture_mode": PresetSchema.resolveTargetPictureMode(state.pictureMode, isHdr: isHdr),
@@ -1204,6 +1219,10 @@ final class PresetStore {
         if state.backLightColor >= 0 {
             shared["back_light_color"] = min(max(state.backLightColor, 0), 11)
         }
+        if model != .auto {
+            slot = slot.filter { PresetSchema.isKeySupported(key: $0.key, value: $0.value, model: model) }
+            shared = shared.filter { PresetSchema.isKeySupported(key: $0.key, value: $0.value, model: model) }
+        }
 
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let group = PresetGroup(
@@ -1236,9 +1255,9 @@ final class PresetStore {
     func exportPresetsToJson(ids: [String] = [], sourceModel: MonitorModel, sourceOsMajor: Int = 0) -> String {
         let selected: [PresetGroup]
         if ids.isEmpty {
-            selected = presets.map { PresetSchema.sanitizeForExport($0) }
+            selected = presets.map { PresetSchema.sanitizeForExport($0, sourceModel: sourceModel) }
         } else {
-            selected = ids.compactMap { find(id: $0) }.map { PresetSchema.sanitizeForExport($0) }
+            selected = ids.compactMap { find(id: $0) }.map { PresetSchema.sanitizeForExport($0, sourceModel: sourceModel) }
         }
         let sourceOs = sourceOsMajor > 0 ? "OS\(min(sourceOsMajor, 255))" : nil
         let doc = ExportDocument(sourceModel: sourceModel.rawValue, sourceOs: sourceOs, presets: selected)
@@ -1252,6 +1271,12 @@ final class PresetStore {
     func exportShareCode(id: String, sourceModel: MonitorModel, sourceOsMajor: Int = 0) -> String? {
         guard let preset = find(id: id) else { return nil }
         return PresetShareCodec.encode(preset, sourceModel: sourceModel, sourceOsMajor: sourceOsMajor)
+    }
+
+    func exportShareText(id: String, sourceModel: MonitorModel, sourceOsMajor: Int = 0) -> String? {
+        guard let preset = find(id: id) else { return nil }
+        let code = PresetShareCodec.encode(preset, sourceModel: sourceModel, sourceOsMajor: sourceOsMajor)
+        return PresetShareCodec.formatShareText(presetName: preset.name, shareCode: code, sourceModel: sourceModel)
     }
 
     func importFromJson(_ jsonText: String, targetModel: MonitorModel, targetOsMajor: Int = 0) -> PresetImportResult {

@@ -99,12 +99,12 @@ namespace GPro
     std::optional<SystemHdrAction> ParseSystemHdrString(std::string_view s);
     std::optional<int> SanitizePresetValue(std::string_view key, int rawValue);
     bool IsKeySupportedByModel(std::string_view key, int value, MonitorModel targetModel);
-    PresetGroup SanitizePresetForExport(PresetGroup const& preset);
+    PresetGroup SanitizePresetForExport(PresetGroup const& preset, MonitorModel sourceModel = MonitorModel::Auto);
     PresetOptions InferOptionsFromPreset(PresetGroup const& preset);
 
     // Captures MonitorState into a PresetGroup's SDR/HDR picture slot + shared values
-    PictureSlot CapturePictureSlot(MonitorState const& state, bool isHdr);
-    std::map<std::string, int> CaptureSharedValues(MonitorState const& state);
+    PictureSlot CapturePictureSlot(MonitorState const& state, bool isHdr, MonitorModel model = MonitorModel::Auto);
+    std::map<std::string, int> CaptureSharedValues(MonitorState const& state, MonitorModel model = MonitorModel::Auto);
 
     // Resolves the exact flat key->int map to send to hardware for a given SDR/HDR signal state
     std::map<std::string, int> ComposePresetPayload(PresetGroup const& preset, bool isHdr);
@@ -135,6 +135,10 @@ namespace GPro
             std::vector<std::string> const& ids, MonitorModel sourceModel, int sourceOsMajor = 0) const;
         std::string ExportShareCode(
             std::string_view id, MonitorModel sourceModel, int sourceOsMajor = 0) const;
+        std::string ExportShareText(
+            std::string_view id, MonitorModel sourceModel, int sourceOsMajor = 0) const;
+        static std::string FormatShareText(
+            std::string_view presetName, std::string_view shareCode, MonitorModel sourceModel);
         static std::string EncodeShareCode(
             PresetGroup const& preset, MonitorModel sourceModel, int sourceOsMajor = 0);
         static std::optional<std::pair<PresetGroup, ShareCodeMetadata>> DecodeShareCode(
@@ -157,9 +161,11 @@ namespace GPro
             std::string const& name,
             MonitorState const& state,
             bool isHdr,
-            PresetOptions const& options);
+            PresetOptions const& options,
+            MonitorModel model = MonitorModel::Auto);
 
-        bool UpdateSlotFromSnapshot(std::string_view id, MonitorState const& state, bool isHdr);
+        bool UpdateSlotFromSnapshot(
+            std::string_view id, MonitorState const& state, bool isHdr, MonitorModel model = MonitorModel::Auto);
         bool AddOrUpdate(PresetGroup preset);
         std::optional<std::string> Clone(std::string_view id);
         bool Remove(std::string_view id);
@@ -168,7 +174,8 @@ namespace GPro
 
         // Baseline ("无预设还原") snapshot when entering a preset for the first time
         std::optional<PresetGroup> const& Baseline() const { return m_baseline; }
-        void CaptureBaselineIfUnset(MonitorState const& state, bool isHdr);
+        void CaptureBaselineIfUnset(
+            MonitorState const& state, bool isHdr, MonitorModel model = MonitorModel::Auto);
         void ClearBaseline() { m_baseline.reset(); }
 
         std::string const& ActivePresetId() const { return m_activePresetId; }

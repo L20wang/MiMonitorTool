@@ -693,6 +693,88 @@ static int TestPresetUpgradeAndShare()
     CHECK(b3.osMismatch && b3.sourceOsMajor == 4);
     CHECK(b3.droppedUnsupportedKeys >= 5); // black_stretch + game_timer + light_mode/brightness/temp
     CHECK(b3.importedNames[0] == "日常办公 (2)" && b3.importedNames[1] == "夜间护眼 (2)");
+
+    // 6. Same-machine 27U (2025) export/share-text round-trip (no unsupported keys leaked)
+    PresetStore store25;
+    std::string fpsShare25 = store25.ExportShareText("fps_game", MonitorModel::RedmiGPro27U_2025, 0);
+    std::string nightShare25 = store25.ExportShareText("night", MonitorModel::RedmiGPro27U_2025, 0);
+    CHECK(fpsShare25.rfind("【Redmi G Pro 27U (2025) · FPS 竞技】 GPROU:", 0) == 0);
+    std::string autoLabel = PresetStore::FormatShareText("FPS 竞技", code2, MonitorModel::Auto);
+    CHECK(autoLabel.rfind("【FPS 竞技】 GPROU:", 0) == 0);
+
+    auto decodedFps25 = PresetStore::DecodeShareCode(fpsShare25, &err);
+    CHECK(decodedFps25.has_value());
+    CHECK(decodedFps25->first.sharedValues.count("fps_counter") == 0);
+    CHECK(decodedFps25->first.sharedValues.count("light_mode") == 0);
+    CHECK(decodedFps25->first.sharedValues.count("light_brightness") == 0);
+    CHECK(decodedFps25->first.sharedValues.count("light_temp") == 0);
+    CHECK(decodedFps25->first.sharedValues.count("light_color") == 0);
+
+    std::string fpsJson25 = store25.ExportPresetsToJson({ "fps_game" }, MonitorModel::RedmiGPro27U_2025, 0);
+    CHECK(fpsJson25.find("\"fps_counter\"") == std::string::npos);
+    CHECK(fpsJson25.find("\"light_mode\"") == std::string::npos);
+    CHECK(fpsJson25.find("\"light_brightness\"") == std::string::npos);
+    CHECK(fpsJson25.find("\"light_temp\"") == std::string::npos);
+    CHECK(fpsJson25.find("\"light_color\"") == std::string::npos);
+
+    PresetStore reimport25;
+    auto riShare = reimport25.ImportFromShareCode(fpsShare25, MonitorModel::RedmiGPro27U_2025, 0);
+    CHECK(riShare.ok && riShare.droppedUnsupportedKeys == 0 && !riShare.modelMismatch);
+    auto riJson = reimport25.ImportFromJson(fpsJson25, MonitorModel::RedmiGPro27U_2025, 0);
+    CHECK(riJson.ok && riJson.droppedUnsupportedKeys == 0 && !riJson.modelMismatch);
+    auto riBatch = reimport25.ImportFromShareCode(fpsShare25 + "\n" + nightShare25, MonitorModel::RedmiGPro27U_2025, 0);
+    CHECK(riBatch.ok && riBatch.importedIds.size() == 2 && riBatch.droppedUnsupportedKeys == 0);
+
+    // 7. Model-filtered snapshot capture
+    MonitorState fullState{};
+    fullState.pictureMode = 14;
+    fullState.backlight = 60;
+    fullState.dynamicDefinition = 1;
+    fullState.blackStretch = 2;
+    fullState.fpsCounter = 2;
+    fullState.fpsCounterLegacy = 1;
+    fullState.stopwatch = 1;
+    fullState.gameTimer = 60;
+    fullState.lightMode = 1;
+    fullState.backLightMode = 2;
+    fullState.backLightColor = 5;
+    fullState.source = 30;
+    fullState.soundOutput = 8;
+
+    PresetStore capStore;
+    PresetOptions allOpts{ true, true, true, true, true, true };
+    auto cap25Id = capStore.CreateFromSnapshot("25快照", fullState, false, allOpts, MonitorModel::RedmiGPro27U_2025);
+    auto const* cap25 = capStore.FindById(cap25Id);
+    CHECK(cap25 != nullptr);
+    CHECK(cap25->sdrPicture.values.count("dynamic_definition") == 0);
+    CHECK(cap25->sdrPicture.values.count("black_stretch") == 0);
+    CHECK(cap25->sharedValues.count("fps_counter") == 0);
+    CHECK(cap25->sharedValues.count("stopwatch") == 0);
+    CHECK(cap25->sharedValues.count("game_timer") == 0);
+    CHECK(cap25->sharedValues.count("light_mode") == 0);
+    CHECK(cap25->sharedValues.count("light_brightness") == 0);
+    CHECK(cap25->sharedValues.count("light_temp") == 0);
+    CHECK(cap25->sharedValues.count("light_color") == 0);
+    CHECK(cap25->sharedValues.count("source") == 0);
+    CHECK(cap25->sharedValues.count("sound_output") == 0);
+    CHECK(cap25->sharedValues.at("fps_counter_legacy") == 1);
+    CHECK(cap25->sharedValues.at("back_light_mode") == 2);
+    CHECK(cap25->sharedValues.at("back_light_color") == 5);
+
+    auto cap32Id = capStore.CreateFromSnapshot("32快照", fullState, false, allOpts, MonitorModel::RedmiGPro32U_2026);
+    auto const* cap32 = capStore.FindById(cap32Id);
+    CHECK(cap32 != nullptr);
+    CHECK(cap32->sdrPicture.values.count("dynamic_definition") == 1);
+    CHECK(cap32->sdrPicture.values.count("black_stretch") == 1);
+    CHECK(cap32->sharedValues.count("fps_counter") == 1);
+    CHECK(cap32->sharedValues.count("stopwatch") == 1);
+    CHECK(cap32->sharedValues.count("game_timer") == 1);
+    CHECK(cap32->sharedValues.count("light_mode") == 1);
+    CHECK(cap32->sharedValues.at("source") == 30);
+    CHECK(cap32->sharedValues.at("sound_output") == 8);
+    CHECK(cap32->sharedValues.count("fps_counter_legacy") == 0);
+    CHECK(cap32->sharedValues.count("back_light_mode") == 0);
+    CHECK(cap32->sharedValues.count("back_light_color") == 0);
     return 0;
 }
 

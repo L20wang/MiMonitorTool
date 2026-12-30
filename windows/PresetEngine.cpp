@@ -490,14 +490,21 @@ namespace GPro
             return p;
         }
 
-        void SanitizePictureSlotMap(std::map<std::string, int> const& src, bool isHdr, std::map<std::string, int>& dst)
+        void SanitizePictureSlotMap(
+            std::map<std::string, int> const& src,
+            bool isHdr,
+            std::map<std::string, int>& dst,
+            MonitorModel sourceModel = MonitorModel::Auto)
         {
             dst.clear();
             for (auto const& [k, v] : src)
             {
                 if (!IsPictureKey(k)) continue;
                 if (auto clamped = SanitizePresetValue(k, v))
+                {
+                    if (!IsKeySupportedByModel(k, *clamped, sourceModel)) continue;
                     dst[k] = *clamped;
+                }
             }
             if (!isHdr)
                 dst.erase("hdr_tone_mapping");
@@ -1165,7 +1172,7 @@ namespace GPro
         return opts;
     }
 
-    PresetGroup SanitizePresetForExport(PresetGroup const& preset)
+    PresetGroup SanitizePresetForExport(PresetGroup const& preset, MonitorModel sourceModel)
     {
         PresetGroup out = preset;
         out.id.clear();
@@ -1181,8 +1188,8 @@ namespace GPro
         {
             std::map<std::string, int> sdrClean;
             std::map<std::string, int> hdrClean;
-            SanitizePictureSlotMap(out.sdrPicture.values, false, sdrClean);
-            SanitizePictureSlotMap(out.hdrPicture.values, true, hdrClean);
+            SanitizePictureSlotMap(out.sdrPicture.values, false, sdrClean, sourceModel);
+            SanitizePictureSlotMap(out.hdrPicture.values, true, hdrClean, sourceModel);
             out.sdrPicture.values = std::move(sdrClean);
             out.sdrPicture.populated = !out.sdrPicture.values.empty();
             out.hdrPicture.values = std::move(hdrClean);
@@ -1195,13 +1202,16 @@ namespace GPro
             auto group = KeyOptionGroup(k);
             if (group == "picture" || !OptionEnabled(out.options, group)) continue;
             if (auto clamped = SanitizePresetValue(k, v))
+            {
+                if (!IsKeySupportedByModel(k, *clamped, sourceModel)) continue;
                 sharedClean[k] = *clamped;
+            }
         }
         out.sharedValues = std::move(sharedClean);
         return out;
     }
 
-    PictureSlot CapturePictureSlot(MonitorState const& state, bool isHdr)
+    PictureSlot CapturePictureSlot(MonitorState const& state, bool isHdr, MonitorModel model)
     {
         PictureSlot slot;
         slot.populated = true;
@@ -1230,10 +1240,20 @@ namespace GPro
         slot.values["memc"] = std::clamp(state.memc, 0, 4);
         slot.values["response_time"] = std::clamp(state.responseTime, 1, 3);
         slot.values["gamut"] = std::clamp(state.gamut, 0, 7);
+        if (model != MonitorModel::Auto)
+        {
+            for (auto it = slot.values.begin(); it != slot.values.end(); )
+            {
+                if (!IsKeySupportedByModel(it->first, it->second, model))
+                    it = slot.values.erase(it);
+                else
+                    ++it;
+            }
+        }
         return slot;
     }
 
-    std::map<std::string, int> CaptureSharedValues(MonitorState const& state)
+    std::map<std::string, int> CaptureSharedValues(MonitorState const& state, MonitorModel model)
     {
         std::map<std::string, int> shared;
         if (IsValidSource(state.source))
@@ -1260,6 +1280,16 @@ namespace GPro
         shared["sound_output"] = state.soundOutput;
         shared["volume"] = std::clamp(state.volume, 0, 100);
         shared["muted"] = state.muted ? 1 : 0;
+        if (model != MonitorModel::Auto)
+        {
+            for (auto it = shared.begin(); it != shared.end(); )
+            {
+                if (!IsKeySupportedByModel(it->first, it->second, model))
+                    it = shared.erase(it);
+                else
+                    ++it;
+            }
+        }
         return shared;
     }
 
@@ -1621,7 +1651,7 @@ namespace GPro
         {
             items.reserve(m_presets.size());
             for (auto const& p : m_presets)
-                items.push_back(SanitizePresetForExport(p));
+                items.push_back(SanitizePresetForExport(p, sourceModel));
         }
         else
         {
@@ -1629,7 +1659,7 @@ namespace GPro
             for (auto const& id : ids)
             {
                 if (auto const* p = FindById(id))
-                    items.push_back(SanitizePresetForExport(*p));
+                    items.push_back(SanitizePresetForExport(*p, sourceModel));
             }
         }
 
@@ -1654,7 +1684,7 @@ namespace GPro
     std::string PresetStore::EncodeShareCode(
         PresetGroup const& preset, MonitorModel sourceModel, int sourceOsMajor)
     {
-        PresetGroup clean = SanitizePresetForExport(preset);
+        PresetGroup clean = SanitizePresetForExport(preset, sourceModel);
         std::vector<uint8_t> bin;
         bin.reserve(128);
 
@@ -1698,6 +1728,41 @@ namespace GPro
         auto const* p = FindById(id);
         if (!p) return {};
         return EncodeShareCode(*p, sourceModel, sourceOsMajor);
+    }
+
+    std::string PresetStore::FormatShareText(
+        std::string_view presetName, std::string_view shareCode, MonitorModel sourceModel)
+    {
+        if (shareCode.empty()) return {};
+        std::string cleanName;
+        cleanName.reserve(presetName.size());
+        for (char c : presetName)
+            cleanName.push_back((c == '\r' || c == '\n') ? ' ' : c);
+        size_t first = cleanName.find_first_not_of(" \t");
+        if (first == std::string::npos)
+        {
+            cleanName = "未命名预设";
+        }
+        else
+        {
+            size_t last = cleanName.find_last_not_of(" \t");
+            cleanName = cleanName.substr(first, last - first + 1);
+        }
+        if (sourceModel != MonitorModel::Auto)
+        {
+            return "【" + std::string(MonitorModelDisplayNameUtf8(sourceModel)) +
+                " · " + cleanName + "】 " + std::string(shareCode);
+        }
+        return "【" + cleanName + "】 " + std::string(shareCode);
+    }
+
+    std::string PresetStore::ExportShareText(
+        std::string_view id, MonitorModel sourceModel, int sourceOsMajor) const
+    {
+        auto const* p = FindById(id);
+        if (!p) return {};
+        std::string code = EncodeShareCode(*p, sourceModel, sourceOsMajor);
+        return FormatShareText(p->name, code, sourceModel);
     }
 
     std::vector<std::pair<PresetGroup, ShareCodeMetadata>> PresetStore::DecodeShareCodes(
@@ -1997,32 +2062,34 @@ namespace GPro
         std::string const& name,
         MonitorState const& state,
         bool isHdr,
-        PresetOptions const& options)
+        PresetOptions const& options,
+        MonitorModel model)
     {
         PresetGroup p;
         p.id = GenerateUniqueId("preset");
         p.name = MakeUniqueName(name.empty() ? "自定义预设" : name);
         p.options = options;
         if (isHdr)
-            p.hdrPicture = CapturePictureSlot(state, true);
+            p.hdrPicture = CapturePictureSlot(state, true, model);
         else
-            p.sdrPicture = CapturePictureSlot(state, false);
-        p.sharedValues = CaptureSharedValues(state);
+            p.sdrPicture = CapturePictureSlot(state, false, model);
+        p.sharedValues = CaptureSharedValues(state, model);
         p.showInQuickPanel = true;
         std::string id = p.id;
         m_presets.push_back(std::move(p));
         return id;
     }
 
-    bool PresetStore::UpdateSlotFromSnapshot(std::string_view id, MonitorState const& state, bool isHdr)
+    bool PresetStore::UpdateSlotFromSnapshot(
+        std::string_view id, MonitorState const& state, bool isHdr, MonitorModel model)
     {
         auto* preset = FindById(id);
         if (!preset) return false;
         if (isHdr)
-            preset->hdrPicture = CapturePictureSlot(state, true);
+            preset->hdrPicture = CapturePictureSlot(state, true, model);
         else
-            preset->sdrPicture = CapturePictureSlot(state, false);
-        preset->sharedValues = CaptureSharedValues(state);
+            preset->sdrPicture = CapturePictureSlot(state, false, model);
+        preset->sharedValues = CaptureSharedValues(state, model);
         return true;
     }
 
@@ -2088,7 +2155,7 @@ namespace GPro
         return false;
     }
 
-    void PresetStore::CaptureBaselineIfUnset(MonitorState const& state, bool isHdr)
+    void PresetStore::CaptureBaselineIfUnset(MonitorState const& state, bool isHdr, MonitorModel model)
     {
         if (m_baseline) return;
         PresetGroup base;
@@ -2096,10 +2163,10 @@ namespace GPro
         base.name = "无预设 (切换前快照)";
         base.options = { true, true, true, true, true, false };
         if (isHdr)
-            base.hdrPicture = CapturePictureSlot(state, true);
+            base.hdrPicture = CapturePictureSlot(state, true, model);
         else
-            base.sdrPicture = CapturePictureSlot(state, false);
-        base.sharedValues = CaptureSharedValues(state);
+            base.sdrPicture = CapturePictureSlot(state, false, model);
+        base.sharedValues = CaptureSharedValues(state, model);
         m_baseline = std::move(base);
     }
 

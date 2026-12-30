@@ -337,6 +337,59 @@ do {
     check(b3.ok && b3.importedIds.count == 2 && b3.modelMismatch && b3.sourceModel == .redmiGPro32U_2026 && b3.osMismatch && b3.sourceOsMajor == 4, "batch cross-model & OS metadata")
     check(b3.droppedUnsupportedKeys >= 5, "batch dropped unsupported 32U keys on 27U 2025")
     check(b3.importedNames == ["日常办公 (2)", "夜间护眼 (2)"], "batch cross-model deduplicated names")
+
+    // 7f. Same-machine 27U (2025) export/share-text round-trip (no unsupported keys leaked)
+    let store25 = PresetStore()
+    let fpsShare25 = store25.exportShareText(id: "fps", sourceModel: .redmiGPro27U_2025, sourceOsMajor: 0) ?? ""
+    let nightShare25 = store25.exportShareText(id: "night", sourceModel: .redmiGPro27U_2025, sourceOsMajor: 0) ?? ""
+    check(fpsShare25.hasPrefix("【Redmi G Pro 27U (2025) · FPS 竞技】 GPROU:"), "27U 2025 share text label")
+    let autoLabel = PresetShareCodec.formatShareText(presetName: "FPS 竞技", shareCode: encoded2, sourceModel: .auto)
+    check(autoLabel.hasPrefix("【FPS 竞技】 GPROU:"), "auto model share text label")
+
+    let decodedFps25 = PresetShareCodec.decode(fpsShare25)
+    check(decodedFps25.result != nil, "27U 2025 labeled share text decoded")
+    if let (dp25, _) = decodedFps25.result {
+        check(dp25.shared["fps_counter"] == nil && dp25.shared["light_mode"] == nil && dp25.shared["light_brightness"] == nil && dp25.shared["light_temp"] == nil && dp25.shared["light_color"] == nil, "27U 2025 share code omits unsupported keys")
+    }
+
+    let fpsJson25 = store25.exportPresetsToJson(ids: ["fps"], sourceModel: .redmiGPro27U_2025, sourceOsMajor: 0)
+    check(!fpsJson25.contains("\"fps_counter\"") && !fpsJson25.contains("\"light_mode\"") && !fpsJson25.contains("\"light_brightness\"") && !fpsJson25.contains("\"light_temp\"") && !fpsJson25.contains("\"light_color\""), "27U 2025 JSON omits unsupported keys")
+
+    let reimport25 = PresetStore()
+    let riShare = reimport25.importFromShareCode(fpsShare25, targetModel: .redmiGPro27U_2025, targetOsMajor: 0)
+    check(riShare.ok && riShare.droppedUnsupportedKeys == 0 && !riShare.modelMismatch, "27U 2025 share text round-trip has zero drops")
+    let riJson = reimport25.importFromJson(fpsJson25, targetModel: .redmiGPro27U_2025, targetOsMajor: 0)
+    check(riJson.ok && riJson.droppedUnsupportedKeys == 0 && !riJson.modelMismatch, "27U 2025 JSON round-trip has zero drops")
+    let riBatch = reimport25.importFromShareCode("\(fpsShare25)\n\(nightShare25)", targetModel: .redmiGPro27U_2025, targetOsMajor: 0)
+    check(riBatch.ok && riBatch.importedIds.count == 2 && riBatch.droppedUnsupportedKeys == 0, "27U 2025 batch labeled share texts round-trip")
+
+    // 7g. Model-filtered snapshot capture
+    var fullState = MonitorState()
+    fullState.pictureMode = 14
+    fullState.backlight = 60
+    fullState.dynamicDefinition = 1
+    fullState.blackStretch = 2
+    fullState.fpsCounter = 2
+    fullState.fpsCounterLegacy = 1
+    fullState.stopwatch = 1
+    fullState.gameTimer = 60
+    fullState.lightMode = 1
+    fullState.backLightMode = 2
+    fullState.backLightColor = 5
+    fullState.source = 30
+    fullState.soundOutput = 8
+
+    let capStore = PresetStore()
+    let allOpts = PresetOptions(picture: true, displaySync: true, gameTools: true, screenLight: true, audio: true, inputSource: true)
+    let cap25 = capStore.captureNew(name: "25快照", from: fullState, options: allOpts, model: .redmiGPro27U_2025)
+    check(cap25.sdr["dynamic_definition"] == nil && cap25.sdr["black_stretch"] == nil, "27U 2025 capture omits unsupported SDR keys")
+    check(cap25.shared["fps_counter"] == nil && cap25.shared["stopwatch"] == nil && cap25.shared["game_timer"] == nil && cap25.shared["light_mode"] == nil && cap25.shared["light_brightness"] == nil && cap25.shared["light_temp"] == nil && cap25.shared["light_color"] == nil && cap25.shared["source"] == nil && cap25.shared["sound_output"] == nil, "27U 2025 capture omits unsupported shared keys")
+    check(cap25.shared["fps_counter_legacy"] == 1 && cap25.shared["back_light_mode"] == 2 && cap25.shared["back_light_color"] == 5, "27U 2025 capture preserves legacy FPS and back RGB keys")
+
+    let cap32 = capStore.captureNew(name: "32快照", from: fullState, options: allOpts, model: .redmiGPro32U_2026)
+    check(cap32.sdr["dynamic_definition"] != nil && cap32.sdr["black_stretch"] != nil, "32U 2026 capture keeps SDR keys")
+    check(cap32.shared["fps_counter"] != nil && cap32.shared["stopwatch"] != nil && cap32.shared["game_timer"] != nil && cap32.shared["light_mode"] != nil && cap32.shared["source"] == 30 && cap32.shared["sound_output"] == 8, "32U 2026 capture keeps shared keys")
+    check(cap32.shared["fps_counter_legacy"] == nil && cap32.shared["back_light_mode"] == nil && cap32.shared["back_light_color"] == nil, "32U 2026 capture omits 27U 2025 keys")
 } catch {
     check(false, "preset v2 test threw: \(error)")
 }

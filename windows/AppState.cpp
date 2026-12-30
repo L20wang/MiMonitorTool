@@ -912,7 +912,7 @@ void AppState::ApplyPresetById(std::string const& id, bool showHud)
     bool currentHdr = m_monitor.EffectiveHdr();
     if (m_presets.ActivePresetId().empty())
     {
-        m_presets.CaptureBaselineIfUnset(m_monitor, currentHdr);
+        m_presets.CaptureBaselineIfUnset(m_monitor, currentHdr, m_effectiveModel);
     }
     m_presets.SetActivePresetId(id);
 
@@ -1237,7 +1237,7 @@ void AppState::CaptureNewPreset(std::string const& name)
 {
     bool isHdr = m_monitor.EffectiveHdr();
     GPro::PresetOptions opts{ true, true, true, true, false, false };
-    auto id = m_presets.CreateFromSnapshot(name, m_monitor, isHdr, opts);
+    auto id = m_presets.CreateFromSnapshot(name, m_monitor, isHdr, opts, m_effectiveModel);
     m_presets.SetActivePresetId(id);
     PersistPresets();
     ShowActionHud(L"已保存新预设", Config::Utf8ToWide(m_presets.FindById(id)->name) + (isHdr ? L" (HDR)" : L" (SDR)"));
@@ -1246,7 +1246,7 @@ void AppState::CaptureNewPreset(std::string const& name)
 void AppState::UpdatePresetSlot(std::string const& id)
 {
     bool isHdr = m_monitor.EffectiveHdr();
-    if (!m_presets.UpdateSlotFromSnapshot(id, m_monitor, isHdr)) return;
+    if (!m_presets.UpdateSlotFromSnapshot(id, m_monitor, isHdr, m_effectiveModel)) return;
     PersistPresets();
     if (auto const* p = m_presets.FindById(id))
     {

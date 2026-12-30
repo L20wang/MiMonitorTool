@@ -463,14 +463,14 @@ struct SettingsView: View {
     }
 
     private func copyShareCode(for preset: PresetGroup) {
-        guard let code = state.exportShareCode(id: preset.id), !code.isEmpty else {
+        guard let text = state.exportShareText(id: preset.id), !text.isEmpty else {
             showPresetFeedback("生成分享码失败。", isError: true)
             return
         }
         let pb = NSPasteboard.general
         pb.clearContents()
-        pb.setString(code, forType: .string)
-        showPresetFeedback("已复制「\(preset.name)」分享码（\(code.count) 字符），可直接粘贴到评论区或群聊。")
+        pb.setString(text, forType: .string)
+        showPresetFeedback("已复制「\(preset.name)」分享码（\(text.count) 字），可直接粘贴到评论区或群聊。")
     }
 
     private func importShareCode() {

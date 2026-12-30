@@ -590,7 +590,7 @@ final class AppState: ObservableObject {
     }
 
     func captureCurrentAsPreset(name: String, options: PresetOptions = PresetOptions()) {
-        _ = presetStore.captureNew(name: name, from: monitor, options: options)
+        _ = presetStore.captureNew(name: name, from: monitor, options: options, model: effectiveModel)
         presets = presetStore.presets
         activePresetId = presetStore.activePresetId
         presetStore.save(to: Config.presetsFileURL())
@@ -608,6 +608,10 @@ final class AppState: ObservableObject {
 
     func exportShareCode(id: String) -> String? {
         presetStore.exportShareCode(id: id, sourceModel: effectiveModel, sourceOsMajor: monitor.osMajor)
+    }
+
+    func exportShareText(id: String) -> String? {
+        presetStore.exportShareText(id: id, sourceModel: effectiveModel, sourceOsMajor: monitor.osMajor)
     }
 
     func importPresetsFromJson(_ json: String) -> PresetImportResult {
