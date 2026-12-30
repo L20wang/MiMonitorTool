@@ -8,11 +8,6 @@ on:
       - 'android/**'
       - 'Assets/**'
       - '.github/workflows/build-android.yml'
-  pull_request:
-    paths:
-      - 'android/**'
-      - 'Assets/**'
-      - '.github/workflows/build-android.yml'
   workflow_dispatch:
 
 permissions:
