@@ -127,7 +127,7 @@ namespace GPro
     public:
         PresetStore();
 
-        void LoadDefaults();
+        void LoadDefaults(MonitorModel model = MonitorModel::Auto);
         bool LoadFromJson(std::string const& jsonText);
         std::string SaveToJson() const;
 

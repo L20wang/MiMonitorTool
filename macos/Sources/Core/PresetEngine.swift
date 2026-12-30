@@ -1150,99 +1150,159 @@ final class PresetStore {
     var activePresetId: String = ""
 
     init() {
-        presets = Self.defaultPresets()
+        presets = Self.defaultPresets(for: .auto)
     }
 
-    static func defaultPresets() -> [PresetGroup] {
-        [
-            PresetGroup(
+    static func defaultPresets(for model: MonitorModel = .auto) -> [PresetGroup] {
+        func makePreset(
+            id: String,
+            name: String,
+            systemHdr: String,
+            options: PresetOptions,
+            sdrOverrides: [String: Int] = [:],
+            hdrOverrides: [String: Int] = [:],
+            sharedOverrides: [String: Int] = [:]
+        ) -> PresetGroup {
+            var sdr = PresetSchema.defaultPictureSlotValues(model: model, isHdr: false)
+            for (k, v) in sdrOverrides { sdr[k] = v }
+            var hdr = PresetSchema.defaultPictureSlotValues(model: model, isHdr: true)
+            for (k, v) in hdrOverrides { hdr[k] = v }
+            var shared = PresetSchema.defaultSharedValues(model: model, options: options)
+            for (k, v) in sharedOverrides { shared[k] = v }
+            PresetSchema.pruneInactiveSharedSubkeys(&shared)
+            return PresetGroup(
+                id: id,
+                name: name,
+                systemHdr: systemHdr,
+                options: options,
+                sdr: sdr,
+                hdr: hdr,
+                shared: shared
+            )
+        }
+
+        let knownModel = (model != .auto)
+        let caps = model.capabilities
+
+        let officeOpts = PresetOptions(picture: true, displaySync: true, gameTools: true, screenLight: true)
+        var officeShared: [String: Int] = [:]
+        if knownModel && !caps.hasBackRgbLight {
+            officeShared["light_mode"] = 0
+            officeShared["light_brightness"] = 8
+            officeShared["light_temp"] = 1
+        }
+
+        let fpsOpts = PresetOptions(picture: true, displaySync: true, gameTools: true, screenLight: true)
+        var fpsShared: [String: Int] = ["freesync": 1, "crosshair": 1, "dynamic_crosshair": 1]
+        if knownModel {
+            if caps.fpsBinaryOnly { fpsShared["fps_counter_legacy"] = 1 }
+            else { fpsShared["fps_counter"] = 1 }
+            if caps.hasBackRgbLight { fpsShared["back_light_mode"] = 5 }
+            else { fpsShared["light_mode"] = 1 }
+        }
+
+        let cinemaOpts = PresetOptions(picture: true, displaySync: true, gameTools: true, screenLight: true)
+        var cinemaShared: [String: Int] = [:]
+        if knownModel {
+            if caps.hasBackRgbLight { cinemaShared["back_light_mode"] = 5 }
+            else { cinemaShared["light_mode"] = 1 }
+        }
+
+        let nightOpts = PresetOptions(picture: true, screenLight: true)
+        var nightShared: [String: Int] = [:]
+        if knownModel {
+            if !caps.hasBackRgbLight {
+                nightShared["light_mode"] = 0
+                nightShared["light_brightness"] = 4
+                nightShared["light_temp"] = 2
+            } else {
+                nightShared["back_light_mode"] = 1
+                nightShared["back_light_color"] = 6
+            }
+        }
+
+        return [
+            makePreset(
                 id: "office",
                 name: "日常办公",
                 systemHdr: "unchanged",
-                options: PresetOptions(picture: true, gameTools: true),
-                sdr: [
-                    "picture_mode": 14, "backlight": 45, "local_dimming": 0,
-                    "color_temp": 1, "gamut": 3, "response_time": 2,
-                ],
-                hdr: [
-                    "picture_mode": 18, "backlight": 60, "local_dimming": 2,
-                    "color_temp": 1, "hdr_tone_mapping": 0,
-                ],
-                shared: ["crosshair": 0, "fps_counter": 0]
+                options: officeOpts,
+                sdrOverrides: ["backlight": 45, "gamut": 3],
+                hdrOverrides: ["backlight": 65],
+                sharedOverrides: officeShared
             ),
-            PresetGroup(
+            makePreset(
                 id: "fps",
                 name: "FPS 竞技",
                 systemHdr: "unchanged",
-                options: PresetOptions(picture: true, gameTools: true),
-                sdr: [
-                    "picture_mode": 10, "backlight": 85, "local_dimming": 0,
-                    "color_temp": 1, "response_time": 3, "black_level": 56,
+                options: fpsOpts,
+                sdrOverrides: [
+                    "picture_mode": 10, "backlight": 80, "local_dimming": 1,
+                    "color_temp": 0, "response_time": 3,
+                    "black_level": 55, "contrast": 55, "saturation": 55,
                 ],
-                hdr: [
-                    "picture_mode": 13, "backlight": 100, "local_dimming": 2,
+                hdrOverrides: [
+                    "picture_mode": 16, "backlight": 100, "local_dimming": 3,
                     "response_time": 3, "hdr_tone_mapping": 1,
                 ],
-                shared: ["crosshair": 1, "fps_counter": 1]
+                sharedOverrides: fpsShared
             ),
-            PresetGroup(
+            makePreset(
                 id: "cinema",
                 name: "HDR 影院",
                 systemHdr: "hdr",
-                options: PresetOptions(picture: true, gameTools: true),
-                sdr: [
-                    "picture_mode": 12, "backlight": 75, "local_dimming": 3,
-                    "color_temp": 2, "gamut": 6,
+                options: cinemaOpts,
+                sdrOverrides: [
+                    "picture_mode": 9, "backlight": 65, "local_dimming": 3,
+                    "color_temp": 2, "gamut": 6, "memc": 1,
                 ],
-                hdr: [
-                    "picture_mode": 15, "backlight": 100, "local_dimming": 3,
-                    "color_temp": 2, "hdr_tone_mapping": 0,
+                hdrOverrides: [
+                    "picture_mode": 17, "backlight": 100, "local_dimming": 3, "color_temp": 2,
                 ],
-                shared: ["crosshair": 0, "fps_counter": 0]
+                sharedOverrides: cinemaShared
             ),
-            PresetGroup(
+            makePreset(
                 id: "night",
                 name: "夜间护眼",
-                systemHdr: "sdr",
-                options: PresetOptions(picture: true, gameTools: true, screenLight: true),
-                sdr: [
-                    "picture_mode": 14, "backlight": 22, "local_dimming": 1,
-                    "color_temp": 2, "gamut": 3,
+                systemHdr: "unchanged",
+                options: nightOpts,
+                sdrOverrides: [
+                    "backlight": 18, "local_dimming": 1, "color_temp": 2,
+                    "gamut": 3, "black_level": 48, "contrast": 48,
                 ],
-                hdr: [
-                    "picture_mode": 18, "backlight": 35, "local_dimming": 2,
-                    "color_temp": 2,
-                ],
-                shared: ["crosshair": 0, "light_mode": 0, "light_brightness": 4, "light_temp": 2]
+                hdrOverrides: ["backlight": 30, "color_temp": 2],
+                sharedOverrides: nightShared
             ),
         ]
     }
 
-    func load(from url: URL) {
+    func loadDefaults(for model: MonitorModel = .auto) {
+        presets = Self.defaultPresets(for: model)
+        baseline = nil
+        activePresetId = ""
+        loadedVersion = 2
+    }
+
+    @discardableResult
+    func load(from url: URL, model: MonitorModel = .auto) -> Bool {
         let fm = FileManager.default
         guard fm.fileExists(atPath: url.path) else {
-            presets = Self.defaultPresets()
-            baseline = nil
-            activePresetId = ""
-            loadedVersion = 2
-            return
+            loadDefaults(for: model)
+            return false
         }
         guard let data = try? Data(contentsOf: url),
               let doc = try? JSONDecoder().decode(FileDocument.self, from: data),
               !doc.presets.isEmpty else {
             // Do NOT overwrite an existing corrupt presets.json on disk.
-            presets = Self.defaultPresets()
-            baseline = nil
-            activePresetId = ""
-            loadedVersion = 2
-            return
+            loadDefaults(for: model)
+            return false
         }
 
         var seenIds = Set<String>()
         presets = doc.presets.filter { !$0.id.isEmpty && seenIds.insert($0.id).inserted }
         if presets.isEmpty {
-            presets = Self.defaultPresets()
-            return
+            loadDefaults(for: model)
+            return false
         }
         baseline = doc.baseline
         activePresetId = presets.contains(where: { $0.id == doc.activePresetId }) ? doc.activePresetId : ""
@@ -1259,6 +1319,7 @@ final class PresetStore {
             save(to: url)
             loadedVersion = 2
         }
+        return true
     }
 
     func save(to url: URL) {

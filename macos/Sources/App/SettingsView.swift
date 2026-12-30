@@ -27,7 +27,7 @@ struct SettingsView: View {
         VStack(spacing: 12) {
             Picker("", selection: $selectedTab) {
                 Text("连接设置").tag(0)
-                Text("系统与机型").tag(1)
+                Text("联动与系统").tag(1)
                 Text("预设管理").tag(2)
             }
             .pickerStyle(.segmented)
@@ -83,6 +83,23 @@ struct SettingsView: View {
 
     private var connectionTab: some View {
         VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 6) {
+                Picker("显示器型号", selection: $modelOverride) {
+                    ForEach(MonitorModel.allCases) { m in
+                        Text(m.pickerLabel).tag(m)
+                    }
+                }
+                .onChange(of: modelOverride) { newValue in
+                    Config.monitorModelOverride = newValue
+                    state.reloadSettings()
+                }
+                Text("当前自动识别：\(state.detectedModelDetail)")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            }
+
+            Divider()
+
             Picker("连接方式", selection: $mode) {
                 ForEach(ConnectionMode.allCases) { m in
                     Text(m.label).tag(m)
@@ -189,23 +206,6 @@ struct SettingsView: View {
 
     private var systemTab: some View {
         VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 6) {
-                Picker("显示器型号", selection: $modelOverride) {
-                    ForEach(MonitorModel.allCases) { m in
-                        Text(m.pickerLabel).tag(m)
-                    }
-                }
-                .onChange(of: modelOverride) { newValue in
-                    Config.monitorModelOverride = newValue
-                    state.reloadSettings()
-                }
-                Text("当前自动识别：\(state.detectedModelDetail)")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-            }
-
-            Divider()
-
             Toggle("macOS 外接屏切换 SDR / HDR 时自动应用当前预设对应槽位", isOn: Binding(
                 get: { Config.hdrAutoFollowPreset },
                 set: { Config.hdrAutoFollowPreset = $0; state.objectWillChange.send() }
@@ -264,6 +264,18 @@ struct SettingsView: View {
 
     private var presetsTab: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if state.effectiveModel == .auto {
+                HStack(spacing: 8) {
+                    Text("暂未自动识别到显示器型号，建议先连接显示器或在「连接设置」中手动指定型号。")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("前往连接设置") { selectedTab = 0 }
+                }
+                .padding(8)
+                .background(RoundedRectangle(cornerRadius: 8).fill(Color.accentColor.opacity(0.08)))
+            }
+
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
                     TextField("新预设名称（如 夜间编码）", text: $newPresetName)

@@ -125,6 +125,7 @@ private:
 
     GPro::MonitorState m_monitor{};
     GPro::PresetStore m_presets;
+    bool m_presetsAreUnsavedDefaults{ false };
     std::string m_scanResultsJson{ "[]" };
 
     bool m_online{ false };

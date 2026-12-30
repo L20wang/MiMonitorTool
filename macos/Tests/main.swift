@@ -519,6 +519,44 @@ do {
     } else {
         check(false, "user 日常办公 decode failed")
     }
+
+    // 7m. Model-aware defaultPresets alignment (32U 2026, 27U 2025, Auto)
+    let def32 = PresetStore.defaultPresets(for: .redmiGPro32U_2026)
+    for p in def32 {
+        check(p.sdr["sharpness"] == 0 && p.hdr["sharpness"] == 0, "32U default \(p.id) sharpness == 0")
+        check(p.shared["back_light_mode"] == nil && p.shared["back_light_color"] == nil && p.shared["fps_counter_legacy"] == nil, "32U default \(p.id) omits 25-model keys")
+        let sc = PresetShareCodec.encode(p, sourceModel: .redmiGPro32U_2026, sourceOsMajor: 4)
+        let ri = PresetStore().importFromShareCode(sc, targetModel: .redmiGPro32U_2026, targetOsMajor: 4)
+        check(ri.ok && ri.droppedUnsupportedKeys == 0, "32U default \(p.id) share code round-trips cleanly")
+    }
+    if let f32 = def32.first(where: { $0.id == "fps" }) {
+        check(f32.hdr["picture_mode"] == 16 && f32.shared["fps_counter"] == 1 && f32.shared["light_mode"] == 1 && f32.shared["light_brightness"] == nil && f32.shared["light_temp"] == nil && f32.shared["light_color"] == nil, "32U fps defaults aligned")
+    } else { check(false, "32U fps missing") }
+    if let c32 = def32.first(where: { $0.id == "cinema" }) {
+        check(c32.sdr["picture_mode"] == 9 && c32.hdr["picture_mode"] == 17, "32U cinema picture modes fixed")
+    } else { check(false, "32U cinema missing") }
+    if let o32 = def32.first(where: { $0.id == "office" }), let n32 = def32.first(where: { $0.id == "night" }) {
+        check(o32.shared["light_mode"] == 0 && o32.shared["light_color"] == nil && n32.shared["light_mode"] == 0 && n32.shared["light_color"] == nil, "32U office/night light_mode=0 omit light_color")
+    } else { check(false, "32U office/night missing") }
+
+    let def25 = PresetStore.defaultPresets(for: .redmiGPro27U_2025)
+    for p in def25 {
+        check(p.sdr["sharpness"] == 0 && p.hdr["sharpness"] == 0, "27U 2025 default \(p.id) sharpness == 0")
+        check(p.sdr["dynamic_definition"] == nil && p.hdr["dynamic_definition"] == nil, "27U 2025 default \(p.id) omits dynamic_definition")
+        check(p.shared["black_stretch"] == nil && p.shared["fps_counter"] == nil && p.shared["light_mode"] == nil && p.shared["light_brightness"] == nil && p.shared["light_temp"] == nil && p.shared["light_color"] == nil, "27U 2025 default \(p.id) omits 32U keys")
+        let sc = PresetShareCodec.encode(p, sourceModel: .redmiGPro27U_2025, sourceOsMajor: 3)
+        let ri = PresetStore().importFromShareCode(sc, targetModel: .redmiGPro27U_2025, targetOsMajor: 3)
+        check(ri.ok && ri.droppedUnsupportedKeys == 0, "27U 2025 default \(p.id) share code round-trips cleanly")
+    }
+    if let f25 = def25.first(where: { $0.id == "fps" }), let n25 = def25.first(where: { $0.id == "night" }) {
+        check(f25.shared["fps_counter_legacy"] == 1 && f25.shared["back_light_mode"] == 5 && f25.shared["back_light_color"] == nil, "27U 2025 fps legacy/back_light aligned")
+        check(n25.shared["back_light_mode"] == 1 && n25.shared["back_light_color"] == 6, "27U 2025 night back_light aligned")
+    } else { check(false, "27U 2025 fps/night missing") }
+
+    let defAuto = PresetStore.defaultPresets(for: .auto)
+    for p in defAuto {
+        check(p.sdr["dynamic_definition"] == nil && p.hdr["dynamic_definition"] == nil && p.shared["black_stretch"] == nil && p.shared["fps_counter"] == nil && p.shared["fps_counter_legacy"] == nil && p.shared["light_mode"] == nil && p.shared["back_light_mode"] == nil, "Auto default \(p.id) omits model-specific keys")
+    }
 } catch {
     check(false, "preset v2 test threw: \(error)")
 }

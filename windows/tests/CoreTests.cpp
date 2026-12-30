@@ -950,6 +950,61 @@ static int TestPresetUpgradeAndShare()
     CHECK(uDec->first.sdrPicture.values == userOffice.sdrPicture.values);
     CHECK(uDec->first.hdrPicture.values == userOffice.hdrPicture.values);
     CHECK(uDec->first.sharedValues == userOffice.sharedValues);
+
+    // 13. Model-aware LoadDefaults alignment (32U 2026, 27U 2025, Auto)
+    {
+        PresetStore def32;
+        def32.LoadDefaults(MonitorModel::RedmiGPro32U_2026);
+        for (auto const& p : def32.Presets())
+        {
+            CHECK(p.sdrPicture.populated && p.hdrPicture.populated);
+            CHECK(p.sdrPicture.values.at("sharpness") == 0 && p.hdrPicture.values.at("sharpness") == 0);
+            CHECK(p.sharedValues.count("back_light_mode") == 0 && p.sharedValues.count("back_light_color") == 0);
+            CHECK(p.sharedValues.count("fps_counter_legacy") == 0);
+            std::string sc = PresetStore::EncodeShareCode(p, MonitorModel::RedmiGPro32U_2026, 4);
+            PresetStore t32;
+            auto ri = t32.ImportFromShareCode(sc, MonitorModel::RedmiGPro32U_2026, 4);
+            CHECK(ri.ok && ri.droppedUnsupportedKeys == 0);
+        }
+        auto const* f32 = def32.FindById("fps_game");
+        CHECK(f32->sharedValues.at("fps_counter") == 1 && f32->sharedValues.at("light_mode") == 1);
+        CHECK(f32->sharedValues.count("light_brightness") == 0 && f32->sharedValues.count("light_temp") == 0 && f32->sharedValues.count("light_color") == 0);
+        auto const* o32 = def32.FindById("office");
+        CHECK(o32->sharedValues.at("light_mode") == 0 && o32->sharedValues.count("light_color") == 0);
+        auto const* n32 = def32.FindById("night");
+        CHECK(n32->sharedValues.at("light_mode") == 0 && n32->sharedValues.count("light_color") == 0);
+
+        PresetStore def25;
+        def25.LoadDefaults(MonitorModel::RedmiGPro27U_2025);
+        for (auto const& p : def25.Presets())
+        {
+            CHECK(p.sdrPicture.populated && p.hdrPicture.populated);
+            CHECK(p.sdrPicture.values.at("sharpness") == 0 && p.hdrPicture.values.at("sharpness") == 0);
+            CHECK(p.sdrPicture.values.count("dynamic_definition") == 0 && p.hdrPicture.values.count("dynamic_definition") == 0);
+            CHECK(p.sharedValues.count("black_stretch") == 0 && p.sharedValues.count("fps_counter") == 0);
+            CHECK(p.sharedValues.count("light_mode") == 0 && p.sharedValues.count("light_brightness") == 0 &&
+                  p.sharedValues.count("light_temp") == 0 && p.sharedValues.count("light_color") == 0);
+            std::string sc = PresetStore::EncodeShareCode(p, MonitorModel::RedmiGPro27U_2025, 3);
+            PresetStore t25;
+            auto ri = t25.ImportFromShareCode(sc, MonitorModel::RedmiGPro27U_2025, 3);
+            CHECK(ri.ok && ri.droppedUnsupportedKeys == 0);
+        }
+        auto const* f25 = def25.FindById("fps_game");
+        CHECK(f25->sharedValues.at("fps_counter_legacy") == 1 && f25->sharedValues.at("back_light_mode") == 5);
+        CHECK(f25->sharedValues.count("back_light_color") == 0);
+        auto const* n25 = def25.FindById("night");
+        CHECK(n25->sharedValues.at("back_light_mode") == 1 && n25->sharedValues.at("back_light_color") == 6);
+
+        PresetStore defAuto;
+        defAuto.LoadDefaults(MonitorModel::Auto);
+        for (auto const& p : defAuto.Presets())
+        {
+            CHECK(p.sdrPicture.values.count("dynamic_definition") == 0 && p.hdrPicture.values.count("dynamic_definition") == 0);
+            CHECK(p.sharedValues.count("black_stretch") == 0 && p.sharedValues.count("fps_counter") == 0 &&
+                  p.sharedValues.count("fps_counter_legacy") == 0 && p.sharedValues.count("light_mode") == 0 &&
+                  p.sharedValues.count("back_light_mode") == 0);
+        }
+    }
     return 0;
 }
 

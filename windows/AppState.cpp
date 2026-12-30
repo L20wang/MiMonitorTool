@@ -35,14 +35,28 @@ namespace
 
 AppState::AppState(Dispatch dispatch) : m_dispatch(std::move(dispatch))
 {
+    auto displays = HdrMonitor::EnumerateDisplays();
+    auto target = HdrMonitor::ResolveTargetDisplay(displays, Config::HdrTargetDisplayId());
+    m_edidProductCode = target ? Config::WideToUtf8(target->productCode) : std::string{};
+    m_edidFriendlyName = target ? Config::WideToUtf8(target->friendlyName) : std::string{};
+    m_displayWidth = target ? target->width : 0;
+    m_displayHeight = target ? target->height : 0;
+    m_displayRefreshHz = target ? target->refreshHz : 0;
+    UpdateResolvedModel();
+
     auto path = Config::PresetsFilePathUtf8();
     std::error_code ec;
     bool existed = std::filesystem::exists(std::filesystem::u8path(path), ec);
     if (!m_presets.LoadFromFile(path))
     {
-        m_presets.LoadDefaults();
+        m_presets.LoadDefaults(m_effectiveModel);
         if (!existed)
-            m_presets.SaveToFile(path);
+        {
+            if (m_effectiveModel != GPro::MonitorModel::Auto)
+                m_presets.SaveToFile(path);
+            else
+                m_presetsAreUnsavedDefaults = true;
+        }
     }
 }
 
@@ -99,6 +113,7 @@ std::string AppState::PresetsJson() const
 
 void AppState::PersistPresets()
 {
+    m_presetsAreUnsavedDefaults = false;
     m_presets.SaveToFile(Config::PresetsFilePathUtf8());
     if (OnPresetsChanged) OnPresetsChanged();
     Notify();
@@ -202,6 +217,15 @@ bool AppState::UpdateResolvedModel()
     m_capabilities = caps;
     m_monitorName = std::move(displayName);
     m_detectedModelDetail = std::move(detail);
+
+    if (m_presetsAreUnsavedDefaults && m_effectiveModel != GPro::MonitorModel::Auto)
+    {
+        m_presets.LoadDefaults(m_effectiveModel);
+        m_presets.SaveToFile(Config::PresetsFilePathUtf8());
+        m_presetsAreUnsavedDefaults = false;
+        if (OnPresetsChanged) OnPresetsChanged();
+        changed = true;
+    }
     return changed;
 }
 

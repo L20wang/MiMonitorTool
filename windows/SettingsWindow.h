@@ -216,6 +216,7 @@ private:
     winrt::Microsoft::UI::Xaml::Controls::Border m_shareImportCard{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::TextBox m_shareCodeInput{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::InfoBar m_presetActionInfo{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::InfoBar m_modelHintInfo{ nullptr };
 
     // System Tab
     std::vector<HdrMonitor::DisplayInfo> m_displays;

@@ -1558,124 +1558,135 @@ namespace GPro
         LoadDefaults();
     }
 
-    void PresetStore::LoadDefaults()
+    void PresetStore::LoadDefaults(MonitorModel model)
     {
         m_presets.clear();
         m_baseline.reset();
         m_activePresetId.clear();
 
-        // 1. 日常办公 (Office / Coding)
+        auto makePreset = [model](
+            char const* id,
+            char const* name,
+            char const* iconGlyph,
+            SystemHdrAction systemHdr,
+            PresetOptions const& opts,
+            HotkeyBinding const& hotkey,
+            std::initializer_list<std::pair<char const*, int>> sdrOverrides,
+            std::initializer_list<std::pair<char const*, int>> hdrOverrides,
+            std::initializer_list<std::pair<char const*, int>> sharedOverrides)
         {
             PresetGroup p;
-            p.id = "office";
-            p.name = "日常办公";
-            p.iconGlyph = "E7F4";
-            p.options.picture = true;
-            p.options.displaySync = true;
-            p.options.gameTools = true;
-            p.options.screenLight = true;
-            p.hotkey = { kModControl | kModAlt, '1' };
+            p.id = id;
+            p.name = name;
+            p.iconGlyph = iconGlyph;
+            p.systemHdr = systemHdr;
+            p.options = opts;
+            p.hotkey = hotkey;
             p.sdrPicture.populated = true;
-            p.sdrPicture.values = {
-                { "picture_mode", 14 }, { "backlight", 45 }, { "local_dimming", 0 },
-                { "color_temp", 1 }, { "gamut", 3 }, { "response_time", 2 },
-                { "black_level", 50 }, { "contrast", 50 }, { "saturation", 50 }, { "sharpness", 50 }
-            };
+            p.sdrPicture.values = DefaultPictureSlotValues(model, false);
+            for (auto const& [k, v] : sdrOverrides) p.sdrPicture.values[k] = v;
             p.hdrPicture.populated = true;
-            p.hdrPicture.values = {
-                { "picture_mode", 18 }, { "backlight", 65 }, { "local_dimming", 2 },
-                { "color_temp", 1 }, { "hdr_tone_mapping", 0 }
-            };
-            p.sharedValues = {
-                { "freesync", 0 }, { "mode_320", 0 },
-                { "crosshair", 0 }, { "sniper_scope", 0 }, { "fps_counter", 0 },
-                { "light_mode", 0 }, { "light_brightness", 8 }, { "light_temp", 1 }, { "light_color", 0 }
-            };
+            p.hdrPicture.values = DefaultPictureSlotValues(model, true);
+            for (auto const& [k, v] : hdrOverrides) p.hdrPicture.values[k] = v;
+            p.sharedValues = DefaultSharedValues(model, opts);
+            for (auto const& [k, v] : sharedOverrides) p.sharedValues[k] = v;
+            PruneInactiveSharedSubkeys(p.sharedValues);
+            return p;
+        };
+
+        auto caps = CapabilitiesFor(model);
+        bool knownModel = (model != MonitorModel::Auto);
+
+        // 1. 日常办公 (Office / Coding)
+        {
+            PresetOptions opts{ true, true, true, true, false, false };
+            auto p = makePreset(
+                "office", "日常办公", "E7F4", SystemHdrAction::Unchanged, opts, { kModControl | kModAlt, '1' },
+                { { "backlight", 45 }, { "gamut", 3 } },
+                { { "backlight", 65 } },
+                {});
+            if (knownModel && !caps.hasBackRgbLight)
+            {
+                p.sharedValues["light_mode"] = 0;
+                p.sharedValues["light_brightness"] = 8;
+                p.sharedValues["light_temp"] = 1;
+            }
+            PruneInactiveSharedSubkeys(p.sharedValues);
             m_presets.push_back(std::move(p));
         }
 
         // 2. FPS 竞技 (Competitive Gaming)
         {
-            PresetGroup p;
-            p.id = "fps_game";
-            p.name = "FPS 竞技";
-            p.iconGlyph = "E7FC";
-            p.options.picture = true;
-            p.options.displaySync = true;
-            p.options.gameTools = true;
-            p.options.screenLight = true;
-            p.hotkey = { kModControl | kModAlt, '2' };
-            p.sdrPicture.populated = true;
-            p.sdrPicture.values = {
-                { "picture_mode", 10 }, { "backlight", 80 }, { "local_dimming", 1 },
-                { "color_temp", 0 }, { "gamut", 0 }, { "response_time", 3 },
-                { "black_level", 55 }, { "contrast", 55 }, { "saturation", 55 }, { "sharpness", 60 }
-            };
-            p.hdrPicture.populated = true;
-            p.hdrPicture.values = {
-                { "picture_mode", 16 }, { "backlight", 100 }, { "local_dimming", 3 },
-                { "color_temp", 1 }, { "response_time", 3 }, { "hdr_tone_mapping", 1 }
-            };
-            p.sharedValues = {
-                { "freesync", 1 }, { "mode_320", 0 },
-                { "crosshair", 1 }, { "dynamic_crosshair", 1 }, { "fps_counter", 1 },
-                { "light_mode", 1 }, { "light_brightness", 12 }, { "light_temp", 1 }, { "light_color", 0 }
-            };
+            PresetOptions opts{ true, true, true, true, false, false };
+            auto p = makePreset(
+                "fps_game", "FPS 竞技", "E7FC", SystemHdrAction::Unchanged, opts, { kModControl | kModAlt, '2' },
+                {
+                    { "picture_mode", 10 }, { "backlight", 80 }, { "local_dimming", 1 },
+                    { "color_temp", 0 }, { "response_time", 3 },
+                    { "black_level", 55 }, { "contrast", 55 }, { "saturation", 55 }
+                },
+                {
+                    { "picture_mode", 16 }, { "backlight", 100 }, { "local_dimming", 3 },
+                    { "response_time", 3 }, { "hdr_tone_mapping", 1 }
+                },
+                { { "freesync", 1 }, { "crosshair", 1 }, { "dynamic_crosshair", 1 } });
+            if (knownModel)
+            {
+                if (caps.fpsBinaryOnly) p.sharedValues["fps_counter_legacy"] = 1;
+                else p.sharedValues["fps_counter"] = 1;
+                if (caps.hasBackRgbLight) p.sharedValues["back_light_mode"] = 5;
+                else p.sharedValues["light_mode"] = 1;
+            }
+            PruneInactiveSharedSubkeys(p.sharedValues);
             m_presets.push_back(std::move(p));
         }
 
         // 3. HDR 影院 (Cinema / HDR Media)
         {
-            PresetGroup p;
-            p.id = "cinema";
-            p.name = "HDR 影院";
-            p.iconGlyph = "E714";
-            p.systemHdr = SystemHdrAction::ForceHdr;
-            p.options.picture = true;
-            p.options.displaySync = true;
-            p.options.gameTools = true;
-            p.options.screenLight = true;
-            p.hotkey = { kModControl | kModAlt, '3' };
-            p.sdrPicture.populated = true;
-            p.sdrPicture.values = {
-                { "picture_mode", 9 }, { "backlight", 65 }, { "local_dimming", 3 },
-                { "color_temp", 2 }, { "gamut", 6 }, { "response_time", 2 }, { "memc", 1 }
-            };
-            p.hdrPicture.populated = true;
-            p.hdrPicture.values = {
-                { "picture_mode", 17 }, { "backlight", 100 }, { "local_dimming", 3 },
-                { "color_temp", 2 }, { "gamut", 0 }, { "hdr_tone_mapping", 0 }
-            };
-            p.sharedValues = {
-                { "freesync", 0 }, { "mode_320", 0 },
-                { "crosshair", 0 }, { "fps_counter", 0 },
-                { "light_mode", 1 }, { "light_brightness", 10 }, { "light_temp", 2 }, { "light_color", 0 }
-            };
+            PresetOptions opts{ true, true, true, true, false, false };
+            auto p = makePreset(
+                "cinema", "HDR 影院", "E714", SystemHdrAction::ForceHdr, opts, { kModControl | kModAlt, '3' },
+                {
+                    { "picture_mode", 9 }, { "backlight", 65 }, { "local_dimming", 3 },
+                    { "color_temp", 2 }, { "gamut", 6 }, { "memc", 1 }
+                },
+                { { "picture_mode", 17 }, { "backlight", 100 }, { "local_dimming", 3 }, { "color_temp", 2 } },
+                {});
+            if (knownModel)
+            {
+                if (caps.hasBackRgbLight) p.sharedValues["back_light_mode"] = 5;
+                else p.sharedValues["light_mode"] = 1;
+            }
+            PruneInactiveSharedSubkeys(p.sharedValues);
             m_presets.push_back(std::move(p));
         }
 
         // 4. 夜间护眼 (Night Reading)
         {
-            PresetGroup p;
-            p.id = "night";
-            p.name = "夜间护眼";
-            p.iconGlyph = "E708";
-            p.options.picture = true;
-            p.options.screenLight = true;
-            p.hotkey = { kModControl | kModAlt, '4' };
-            p.sdrPicture.populated = true;
-            p.sdrPicture.values = {
-                { "picture_mode", 14 }, { "backlight", 18 }, { "local_dimming", 1 },
-                { "color_temp", 2 }, { "gamut", 3 }, { "black_level", 48 }, { "contrast", 48 }
-            };
-            p.hdrPicture.populated = true;
-            p.hdrPicture.values = {
-                { "picture_mode", 18 }, { "backlight", 30 }, { "local_dimming", 2 },
-                { "color_temp", 2 }, { "hdr_tone_mapping", 0 }
-            };
-            p.sharedValues = {
-                { "light_mode", 0 }, { "light_brightness", 4 }, { "light_temp", 2 }, { "light_color", 0 }
-            };
+            PresetOptions opts{ true, false, false, true, false, false };
+            auto p = makePreset(
+                "night", "夜间护眼", "E708", SystemHdrAction::Unchanged, opts, { kModControl | kModAlt, '4' },
+                {
+                    { "backlight", 18 }, { "local_dimming", 1 }, { "color_temp", 2 },
+                    { "gamut", 3 }, { "black_level", 48 }, { "contrast", 48 }
+                },
+                { { "backlight", 30 }, { "color_temp", 2 } },
+                {});
+            if (knownModel)
+            {
+                if (!caps.hasBackRgbLight)
+                {
+                    p.sharedValues["light_mode"] = 0;
+                    p.sharedValues["light_brightness"] = 4;
+                    p.sharedValues["light_temp"] = 2;
+                }
+                else
+                {
+                    p.sharedValues["back_light_mode"] = 1;
+                    p.sharedValues["back_light_color"] = 6;
+                }
+            }
+            PruneInactiveSharedSubkeys(p.sharedValues);
             m_presets.push_back(std::move(p));
         }
     }

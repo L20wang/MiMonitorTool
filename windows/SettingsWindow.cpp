@@ -388,6 +388,33 @@ StackPanel SettingsWindow::BuildConnectionTab()
     auto cardBg = Application::Current().Resources().Lookup(box_value(L"CardBackgroundFillColorDefaultBrush")).as<Brush>();
     auto cardBorder = Application::Current().Resources().Lookup(box_value(L"CardStrokeColorDefaultBrush")).as<Brush>();
 
+    m_monitorModelCombo = ComboBox();
+    m_monitorModelCombo.Header(box_value(L"显示器型号（支持自动识别或手动指定）"));
+    m_monitorModelCombo.HorizontalAlignment(HorizontalAlignment::Stretch);
+    m_monitorModelCombo.Items().Append(box_value(L"自动识别（推荐）"));
+    m_monitorModelCombo.Items().Append(box_value(L"Redmi G Pro 27U (2025 款 · 无 Type-C / eARC)"));
+    m_monitorModelCombo.Items().Append(box_value(L"Redmi G Pro 27U (2026 款)"));
+    m_monitorModelCombo.Items().Append(box_value(L"Redmi G Pro 32U (2026 款)"));
+    m_monitorModelCombo.SelectionChanged([this](auto const&, auto const&) {
+        if (m_syncingSystem) return;
+        static constexpr char const* kModelKeys[] = { "auto", "27u_2025", "27u_2026", "32u_2026" };
+        int idx = m_monitorModelCombo.SelectedIndex();
+        if (idx >= 0 && idx < 4)
+        {
+            Config::SetMonitorModelOverride(kModelKeys[idx]);
+            if (OnReloadSettings) OnReloadSettings();
+        }
+    });
+    tab.Children().Append(m_monitorModelCombo);
+
+    m_detectedModelText = TextBlock();
+    m_detectedModelText.Text(L"当前自动识别：检测中...");
+    m_detectedModelText.FontSize(12);
+    m_detectedModelText.Opacity(0.72);
+    m_detectedModelText.TextWrapping(TextWrapping::Wrap);
+    m_detectedModelText.Margin({ 0, -8, 0, 2 });
+    tab.Children().Append(m_detectedModelText);
+
     m_mode = ComboBox();
     m_mode.Header(box_value(L"连接方式"));
     m_mode.HorizontalAlignment(HorizontalAlignment::Stretch);
@@ -780,6 +807,23 @@ StackPanel SettingsWindow::BuildPresetsTab()
         if (IsVisible()) ResizeToContent();
     });
     topToolbar.Children().Append(m_presetActionInfo);
+
+    m_modelHintInfo = InfoBar();
+    m_modelHintInfo.Severity(InfoBarSeverity::Informational);
+    m_modelHintInfo.IsClosable(true);
+    m_modelHintInfo.IsOpen(false);
+    m_modelHintInfo.Visibility(Visibility::Collapsed);
+    m_modelHintInfo.Margin(Thickness{ 0, 8, 0, 0 });
+    m_modelHintInfo.Message(L"暂未自动识别到显示器型号，建议连接显示器或在「连接设置」中手动指定型号，以匹配对应菜单与分享码默认表。");
+    Button goConnBtn;
+    goConnBtn.Content(box_value(L"前往连接设置"));
+    goConnBtn.Click([this](auto const&, auto const&) { SelectTab(0); });
+    m_modelHintInfo.ActionButton(goConnBtn);
+    m_modelHintInfo.Closed([this](auto const&, auto const&) {
+        if (m_modelHintInfo) m_modelHintInfo.Visibility(Visibility::Collapsed);
+        if (IsVisible()) ResizeToContent();
+    });
+    topToolbar.Children().Append(m_modelHintInfo);
 
     tab.Children().Append(topToolbar);
 
@@ -1175,33 +1219,6 @@ StackPanel SettingsWindow::BuildSystemTab()
     StackPanel tab;
     tab.Spacing(14);
 
-    m_monitorModelCombo = ComboBox();
-    m_monitorModelCombo.Header(box_value(L"显示器型号（支持自动识别或手动指定）"));
-    m_monitorModelCombo.HorizontalAlignment(HorizontalAlignment::Stretch);
-    m_monitorModelCombo.Items().Append(box_value(L"自动识别（推荐）"));
-    m_monitorModelCombo.Items().Append(box_value(L"Redmi G Pro 27U (2025 款 · 无 Type-C / eARC)"));
-    m_monitorModelCombo.Items().Append(box_value(L"Redmi G Pro 27U (2026 款)"));
-    m_monitorModelCombo.Items().Append(box_value(L"Redmi G Pro 32U (2026 款)"));
-    m_monitorModelCombo.SelectionChanged([this](auto const&, auto const&) {
-        if (m_syncingSystem) return;
-        static constexpr char const* kModelKeys[] = { "auto", "27u_2025", "27u_2026", "32u_2026" };
-        int idx = m_monitorModelCombo.SelectedIndex();
-        if (idx >= 0 && idx < 4)
-        {
-            Config::SetMonitorModelOverride(kModelKeys[idx]);
-            if (OnReloadSettings) OnReloadSettings();
-        }
-    });
-    tab.Children().Append(m_monitorModelCombo);
-
-    m_detectedModelText = TextBlock();
-    m_detectedModelText.Text(L"当前自动识别：检测中...");
-    m_detectedModelText.FontSize(12);
-    m_detectedModelText.Opacity(0.72);
-    m_detectedModelText.TextWrapping(TextWrapping::Wrap);
-    m_detectedModelText.Margin({ 0, -8, 0, 2 });
-    tab.Children().Append(m_detectedModelText);
-
     m_hdrDisplayCombo = ComboBox();
     m_hdrDisplayCombo.Header(box_value(L"HDR 检测目标显示器"));
     m_hdrDisplayCombo.HorizontalAlignment(HorizontalAlignment::Stretch);
@@ -1416,6 +1433,7 @@ void SettingsWindow::ApplyState(
     std::string const& scanResultsJson)
 {
     bool capsChanged =
+        (m_lastSnapshot.effectiveModel != state.effectiveModel) ||
         (m_lastSnapshot.hasBackRgbLight != state.hasBackRgbLight) ||
         (m_lastSnapshot.fpsBinaryOnly != state.fpsBinaryOnly) ||
         (m_lastSnapshot.hasGameTimer != state.hasGameTimer) ||
@@ -1719,6 +1737,12 @@ void SettingsWindow::UpdateEditorCapabilityVisibility()
     if (m_edStopwatch) m_edStopwatch.Visibility(m_lastSnapshot.hasStopwatch ? Visibility::Visible : Visibility::Collapsed);
     if (m_edGameExtraRow)
         m_edGameExtraRow.Visibility((m_lastSnapshot.hasBlackStretch || m_lastSnapshot.hasStopwatch) ? Visibility::Visible : Visibility::Collapsed);
+    if (m_modelHintInfo)
+    {
+        bool showHint = (m_lastSnapshot.effectiveModel == GPro::MonitorModel::Auto);
+        m_modelHintInfo.IsOpen(showHint);
+        m_modelHintInfo.Visibility(showHint ? Visibility::Visible : Visibility::Collapsed);
+    }
     UpdateEditorLightModeVisibility();
 }
 
@@ -1796,7 +1820,7 @@ void SettingsWindow::LoadSlotFieldsToEditor(bool hdrSlot)
     setSlider(m_edContrast,   m_edContrastText,   std::clamp(getOr("contrast", 50), 0, 100));
     setSlider(m_edSaturation, m_edSaturationText, std::clamp(getOr("saturation", 50), 0, 100));
     setSlider(m_edHue,        m_edHueText,        std::clamp(getOr("hue", 50), 0, 100));
-    setSlider(m_edSharpness,  m_edSharpnessText,  std::clamp(getOr("sharpness", 1), 0, 100));
+    setSlider(m_edSharpness,  m_edSharpnessText,  std::clamp(getOr("sharpness", 0), 0, 100));
 }
 
 void SettingsWindow::SaveSlotFieldsFromEditor(bool hdrSlot)
