@@ -313,6 +313,69 @@ export function capabilitiesFor(model: MonitorModel): MonitorCapabilities {
   }
 }
 
+export function defaultPictureSlotValues(model: MonitorModel, isHdr: boolean): Record<string, number> {
+  const out: Record<string, number> = {
+    picture_mode: isHdr ? 18 : 14,
+    light_sensor: 0,
+    backlight: isHdr ? 80 : 50,
+    black_level: 50,
+    contrast: 50,
+    saturation: 50,
+    hue: 50,
+    sharpness: 0,
+    color_temp: 1,
+    local_dimming: isHdr ? 2 : 0,
+    memc: 0,
+    response_time: 2,
+    gamut: 0,
+  }
+  if (isHdr) {
+    out.hdr_tone_mapping = 0
+  }
+  if (model !== 'auto' && capabilitiesFor(model).hasDynamicDefinition) {
+    out.dynamic_definition = 0
+  }
+  return out
+}
+
+export function defaultSharedValues(model: MonitorModel, options: PresetOptions): Record<string, number> {
+  const out: Record<string, number> = {}
+  if (options.displaySync) {
+    out.freesync = 0
+    out.mode_320 = 0
+  }
+  if (options.gameTools) {
+    out.crosshair = 0
+    out.dynamic_crosshair = 0
+    out.sniper_scope = 0
+    out.sniper_night = 0
+    if (model !== 'auto') {
+      const caps = capabilitiesFor(model)
+      if (!caps.fpsBinaryOnly) out.fps_counter = 0
+      if (caps.fpsBinaryOnly) out.fps_counter_legacy = 0
+      if (caps.hasGameTimer) out.game_timer = 0
+      if (caps.hasBlackStretch) out.black_stretch = 0
+      if (caps.hasStopwatch) out.stopwatch = 0
+    }
+  }
+  if (options.screenLight && model !== 'auto') {
+    if (capabilitiesFor(model).hasBackRgbLight) {
+      out.back_light_mode = 0
+    } else {
+      out.light_mode = 4
+    }
+  }
+  if (options.audio) {
+    out.sound_output = 0
+    out.volume = 20
+    out.muted = 0
+  }
+  if (options.inputSource) {
+    out.source = 29
+  }
+  return out
+}
+
 export function modelDisplayName(model: MonitorModel): string {
   switch (model) {
     case '27u_2025': return 'Redmi G Pro 27U (2025)'

@@ -193,7 +193,7 @@ export class MockTransport implements MonitorTransport {
   private doc: PresetDocument = {
     version: 2,
     activePresetId: '',
-    presets: defaultPresets(),
+    presets: defaultPresets('32u_2026'),
   }
 
   setBaseUrl(_url: string): void {}

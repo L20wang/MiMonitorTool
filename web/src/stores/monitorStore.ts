@@ -18,7 +18,7 @@ import {
   captureSnapshotPreset,
   composePresetPayload,
   defaultPresets,
-  encodeShareCode,
+  encodeShareText,
   exportPresetsJson,
   importPresetsJsonInto,
   importShareCodesInto,
@@ -527,7 +527,7 @@ async function persistPresets(nextList: PresetGroup[], nextActiveId = activePres
 export async function applyPreset(id: string): Promise<void> {
   const preset = presets.value.find((p) => p.id === id)
   if (!preset) return
-  const payload = composePresetPayload(preset, isHdr.value)
+  const payload = composePresetPayload(preset, isHdr.value, effectiveModel.value)
   if (Object.keys(payload).length === 0) {
     showToast('该预设没有可应用的参数。', 'warning')
     return
@@ -546,7 +546,7 @@ export async function applyPreset(id: string): Promise<void> {
 }
 
 export async function captureNewPreset(name: string, options: PresetOptions): Promise<boolean> {
-  const created = captureSnapshotPreset(presets.value, name, monitor, isHdr.value, options)
+  const created = captureSnapshotPreset(presets.value, name, monitor, isHdr.value, options, effectiveModel.value)
   const ok = await persistPresets([...presets.value, created], created.id)
   if (ok) showToast(`已保存新预设「${created.name}」`, 'success')
   return ok
@@ -567,7 +567,7 @@ export async function updatePresetOptions(id: string, options: PresetOptions): P
 export function buildShareCode(id: string): string | null {
   const preset = presets.value.find((p) => p.id === id)
   if (!preset) return null
-  return encodeShareCode(preset, effectiveModel.value, monitor.osMajor)
+  return encodeShareText(preset, effectiveModel.value, monitor.osMajor)
 }
 
 export async function importShareCodes(text: string): Promise<PresetImportResult> {

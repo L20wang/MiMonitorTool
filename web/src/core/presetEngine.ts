@@ -1,5 +1,7 @@
 import {
   capabilitiesFor,
+  defaultPictureSlotValues,
+  defaultSharedValues,
   isGamePictureMode,
   isHdrPictureMode,
   isValidSource,
@@ -14,7 +16,9 @@ import {
   type PresetOptions,
   type SystemHdrAction,
 } from '../types/monitor.ts'
-import { decodeShareCodes, encodeShareCodeRaw } from './shareCodec.ts'
+import { decodeShareCodes, encodeShareCodeRaw, formatShareText } from './shareCodec.ts'
+
+export { defaultPictureSlotValues, defaultSharedValues, formatShareText }
 
 const VALID_COLOR_TEMPS = new Set([0, 1, 2, 3, 4, 5, 8])
 const VALID_SNIPER_SCOPES = new Set([0, 1, 3, 5, 7, 10])
@@ -35,6 +39,7 @@ export function keyOptionGroup(key: string): keyof PresetOptions {
     key === 'sniper_night' ||
     key === 'fps_counter' ||
     key === 'fps_counter_legacy' ||
+    key === 'black_stretch' ||
     key === 'stopwatch' ||
     key === 'game_timer'
   ) {
@@ -130,14 +135,37 @@ export function isKeySupportedByModel(key: string, value: number, targetModel: M
   return true
 }
 
-export function sanitizePresetForExport(preset: PresetGroup): PresetGroup {
+export function pruneInactiveSharedSubkeys(shared: Record<string, number>): void {
+  if (shared.light_mode !== undefined) {
+    const lm = shared.light_mode
+    if (lm !== 0 && lm !== 2) delete shared.light_brightness
+    if (lm !== 0) delete shared.light_temp
+    if (lm !== 2) delete shared.light_color
+  } else {
+    delete shared.light_brightness
+    delete shared.light_temp
+    delete shared.light_color
+  }
+
+  if (shared.back_light_mode !== undefined) {
+    const blm = shared.back_light_mode
+    if (blm !== 1 && blm !== 2) delete shared.back_light_color
+  } else {
+    delete shared.back_light_color
+  }
+}
+
+export function sanitizePresetForExport(
+  preset: PresetGroup,
+  sourceModel: MonitorModel = 'auto',
+): PresetGroup {
   const cleanSlot = (src: Record<string, number>, isHdr: boolean): Record<string, number> => {
     const dst: Record<string, number> = {}
     if (!preset.options.picture) return dst
     for (const [k, v] of Object.entries(src)) {
       if (!isPictureKey(k)) continue
       const clamped = sanitizePresetValue(k, v)
-      if (clamped !== null) dst[k] = clamped
+      if (clamped !== null && isKeySupportedByModel(k, clamped, sourceModel)) dst[k] = clamped
     }
     if (!isHdr) delete dst.hdr_tone_mapping
     if (dst.color_temp !== 3) {
@@ -153,8 +181,9 @@ export function sanitizePresetForExport(preset: PresetGroup): PresetGroup {
     const group = keyOptionGroup(k)
     if (group === 'picture' || !preset.options[group]) continue
     const clamped = sanitizePresetValue(k, v)
-    if (clamped !== null) shared[k] = clamped
+    if (clamped !== null && isKeySupportedByModel(k, clamped, sourceModel)) shared[k] = clamped
   }
+  pruneInactiveSharedSubkeys(shared)
 
   return {
     id: '',
@@ -172,10 +201,23 @@ export function encodeShareCode(
   sourceModel: MonitorModel,
   sourceOsMajor = 0,
 ): string {
-  return encodeShareCodeRaw(sanitizePresetForExport(preset), sourceModel, sourceOsMajor)
+  return encodeShareCodeRaw(sanitizePresetForExport(preset, sourceModel), sourceModel, sourceOsMajor)
 }
 
-export function composePresetPayload(preset: PresetGroup, isHdr: boolean): Record<string, number> {
+export function encodeShareText(
+  preset: PresetGroup,
+  sourceModel: MonitorModel,
+  sourceOsMajor = 0,
+): string {
+  const code = encodeShareCode(preset, sourceModel, sourceOsMajor)
+  return formatShareText(preset.name, code, sourceModel)
+}
+
+export function composePresetPayload(
+  preset: PresetGroup,
+  isHdr: boolean,
+  model: MonitorModel = 'auto',
+): Record<string, number> {
   const out: Record<string, number> = {}
   if (preset.options.picture) {
     const primary = isHdr ? preset.hdr : preset.sdr
@@ -206,6 +248,11 @@ export function composePresetPayload(preset: PresetGroup, isHdr: boolean): Recor
     if (group === 'picture' || !preset.options[group]) continue
     out[k] = v
   }
+  if (model !== 'auto') {
+    for (const [k, v] of Object.entries(out)) {
+      if (!isKeySupportedByModel(k, v, model)) delete out[k]
+    }
+  }
   return out
 }
 
@@ -226,48 +273,134 @@ export function optionsSummaryText(opts: PresetOptions): string {
   return labels.length > 0 ? labels.join(' · ') : '无'
 }
 
-export function defaultPresets(): PresetGroup[] {
+export function defaultPresets(model: MonitorModel = 'auto'): PresetGroup[] {
+  const makePreset = (
+    id: string,
+    name: string,
+    systemHdr: SystemHdrAction,
+    options: PresetOptions,
+    sdrOverrides: Record<string, number>,
+    hdrOverrides: Record<string, number>,
+    sharedOverrides: Record<string, number>,
+  ): PresetGroup => {
+    const sdr = { ...defaultPictureSlotValues(model, false), ...sdrOverrides }
+    const hdr = { ...defaultPictureSlotValues(model, true), ...hdrOverrides }
+    const shared = { ...defaultSharedValues(model, options), ...sharedOverrides }
+    pruneInactiveSharedSubkeys(shared)
+    return {
+      id,
+      name,
+      showInQuickPanel: true,
+      systemHdr,
+      options: { ...options },
+      sdr,
+      hdr,
+      shared,
+    }
+  }
+
+  const knownModel = model !== 'auto'
+  const caps = capabilitiesFor(model)
+
+  const officeOpts: PresetOptions = {
+    picture: true, displaySync: true, gameTools: true, screenLight: true, audio: false, inputSource: false,
+  }
+  const officeShared: Record<string, number> = {}
+  if (knownModel && !caps.hasBackRgbLight) {
+    officeShared.light_mode = 0
+    officeShared.light_brightness = 8
+    officeShared.light_temp = 1
+  }
+
+  const fpsOpts: PresetOptions = {
+    picture: true, displaySync: true, gameTools: true, screenLight: true, audio: false, inputSource: false,
+  }
+  const fpsShared: Record<string, number> = { freesync: 1, crosshair: 1, dynamic_crosshair: 1 }
+  if (knownModel) {
+    if (caps.fpsBinaryOnly) fpsShared.fps_counter_legacy = 1
+    else fpsShared.fps_counter = 1
+    if (caps.hasBackRgbLight) fpsShared.back_light_mode = 5
+    else fpsShared.light_mode = 1
+  }
+
+  const cinemaOpts: PresetOptions = {
+    picture: true, displaySync: true, gameTools: true, screenLight: true, audio: false, inputSource: false,
+  }
+  const cinemaShared: Record<string, number> = {}
+  if (knownModel) {
+    if (caps.hasBackRgbLight) cinemaShared.back_light_mode = 5
+    else cinemaShared.light_mode = 1
+  }
+
+  const nightOpts: PresetOptions = {
+    picture: true, displaySync: false, gameTools: false, screenLight: true, audio: false, inputSource: false,
+  }
+  const nightShared: Record<string, number> = {}
+  if (knownModel) {
+    if (!caps.hasBackRgbLight) {
+      nightShared.light_mode = 0
+      nightShared.light_brightness = 4
+      nightShared.light_temp = 2
+    } else {
+      nightShared.back_light_mode = 1
+      nightShared.back_light_color = 6
+    }
+  }
+
   return [
-    {
-      id: 'office',
-      name: '日常办公',
-      showInQuickPanel: true,
-      systemHdr: 'unchanged',
-      options: { picture: true, displaySync: false, gameTools: true, screenLight: false, audio: false, inputSource: false },
-      sdr: { picture_mode: 14, backlight: 45, local_dimming: 0, color_temp: 1, gamut: 3, response_time: 2 },
-      hdr: { picture_mode: 18, backlight: 60, local_dimming: 2, color_temp: 1, hdr_tone_mapping: 0 },
-      shared: { crosshair: 0, fps_counter: 0 },
-    },
-    {
-      id: 'fps',
-      name: 'FPS 竞技',
-      showInQuickPanel: true,
-      systemHdr: 'unchanged',
-      options: { picture: true, displaySync: false, gameTools: true, screenLight: false, audio: false, inputSource: false },
-      sdr: { picture_mode: 10, backlight: 85, local_dimming: 0, color_temp: 1, response_time: 3, black_level: 56 },
-      hdr: { picture_mode: 13, backlight: 100, local_dimming: 2, response_time: 3, hdr_tone_mapping: 1 },
-      shared: { crosshair: 1, fps_counter: 1 },
-    },
-    {
-      id: 'cinema',
-      name: 'HDR 影院',
-      showInQuickPanel: true,
-      systemHdr: 'hdr',
-      options: { picture: true, displaySync: false, gameTools: true, screenLight: false, audio: false, inputSource: false },
-      sdr: { picture_mode: 12, backlight: 75, local_dimming: 3, color_temp: 2, gamut: 6 },
-      hdr: { picture_mode: 15, backlight: 100, local_dimming: 3, color_temp: 2, hdr_tone_mapping: 0 },
-      shared: { crosshair: 0, fps_counter: 0 },
-    },
-    {
-      id: 'night',
-      name: '夜间护眼',
-      showInQuickPanel: true,
-      systemHdr: 'sdr',
-      options: { picture: true, displaySync: false, gameTools: true, screenLight: true, audio: false, inputSource: false },
-      sdr: { picture_mode: 14, backlight: 22, local_dimming: 1, color_temp: 2, gamut: 3 },
-      hdr: { picture_mode: 18, backlight: 35, local_dimming: 2, color_temp: 2 },
-      shared: { crosshair: 0, light_mode: 0, light_brightness: 4, light_temp: 2 },
-    },
+    makePreset(
+      'office',
+      '日常办公',
+      'unchanged',
+      officeOpts,
+      { backlight: 45, gamut: 3 },
+      { backlight: 65 },
+      officeShared,
+    ),
+    makePreset(
+      'fps',
+      'FPS 竞技',
+      'unchanged',
+      fpsOpts,
+      {
+        picture_mode: 10, backlight: 80, local_dimming: 1,
+        color_temp: 0, response_time: 3,
+        black_level: 55, contrast: 55, saturation: 55,
+      },
+      {
+        picture_mode: 16, backlight: 100, local_dimming: 3,
+        response_time: 3, hdr_tone_mapping: 1,
+      },
+      fpsShared,
+    ),
+    makePreset(
+      'cinema',
+      'HDR 影院',
+      'hdr',
+      cinemaOpts,
+      {
+        picture_mode: 9, backlight: 65, local_dimming: 3,
+        color_temp: 2, gamut: 6, memc: 1,
+      },
+      {
+        picture_mode: 17, backlight: 100, local_dimming: 3, color_temp: 2,
+      },
+      cinemaShared,
+    ),
+    makePreset(
+      'night',
+      '夜间护眼',
+      'unchanged',
+      nightOpts,
+      {
+        backlight: 18, local_dimming: 1, color_temp: 2,
+        gamut: 3, black_level: 48, contrast: 48,
+      },
+      {
+        backlight: 30, color_temp: 2,
+      },
+      nightShared,
+    ),
   ]
 }
 
@@ -297,6 +430,7 @@ export function captureSnapshotPreset(
   state: MonitorState,
   isHdr: boolean,
   options: PresetOptions,
+  model: MonitorModel = 'auto',
 ): PresetGroup {
   const slot: Record<string, number> = {
     picture_mode: resolveTargetPictureMode(state.pictureMode, isHdr),
@@ -322,9 +456,6 @@ export function captureSnapshotPreset(
   if (isHdr || isHdrPictureMode(slot.picture_mode)) {
     slot.hdr_tone_mapping = clamp(state.hdrToneMapping, 0, 3)
   }
-  if (state.blackStretch >= 0) {
-    slot.black_stretch = clamp(state.blackStretch, 0, 3)
-  }
 
   const shared: Record<string, number> = {
     freesync: state.freesync ? 1 : 0,
@@ -347,7 +478,22 @@ export function captureSnapshotPreset(
     volume: clamp(state.volume, 0, 100),
     muted: state.muted ? 1 : 0,
   }
+  if (state.blackStretch >= 0) {
+    shared.black_stretch = clamp(state.blackStretch, 0, 3)
+  }
   if (isValidSource(state.source)) shared.source = state.source
+
+  if (model !== 'auto') {
+    for (const [k, v] of Object.entries(slot)) {
+      if (!isKeySupportedByModel(k, v, model)) delete slot[k]
+    }
+    for (const [k, v] of Object.entries(shared)) {
+      if (!isKeySupportedByModel(k, v, model)) delete shared[k]
+    }
+  }
+  pruneInactiveSharedSubkeys(shared)
+
+  const oppositeDefaults = defaultPictureSlotValues(model, !isHdr)
 
   return {
     id: generateUniqueId(existing, 'preset'),
@@ -355,8 +501,8 @@ export function captureSnapshotPreset(
     showInQuickPanel: true,
     systemHdr: 'unchanged',
     options: { ...options },
-    sdr: isHdr ? {} : slot,
-    hdr: isHdr ? slot : {},
+    sdr: isHdr ? oppositeDefaults : slot,
+    hdr: isHdr ? slot : oppositeDefaults,
     shared,
   }
 }
@@ -464,6 +610,7 @@ function filterForImport(
     }
     shared[k] = clamped
   }
+  pruneInactiveSharedSubkeys(shared)
 
   const kept = Object.keys(sdr).length + Object.keys(hdr).length + Object.keys(shared).length
   if (kept === 0) {
@@ -568,7 +715,7 @@ export function exportPresetsJson(
     sourceModel,
   }
   if (sourceOsMajor > 0) doc.sourceOs = `OS${clamp(sourceOsMajor, 1, 255)}`
-  doc.presets = presets.map((p) => sanitizePresetForExport(p))
+  doc.presets = presets.map((p) => sanitizePresetForExport(p, sourceModel))
   return JSON.stringify(doc, null, 2)
 }
 
@@ -666,9 +813,9 @@ export function importPresetsJsonInto(
   return { nextPresets, result }
 }
 
-export function normalizePresetDocument(raw: unknown): PresetDocument {
+export function normalizePresetDocument(raw: unknown, fallbackModel: MonitorModel = 'auto'): PresetDocument {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    return { version: 2, activePresetId: '', presets: defaultPresets() }
+    return { version: 2, activePresetId: '', presets: defaultPresets(fallbackModel) }
   }
   const obj = raw as Record<string, unknown>
   const list = Array.isArray(obj.presets) ? obj.presets : []
@@ -683,7 +830,7 @@ export function normalizePresetDocument(raw: unknown): PresetDocument {
     presets.push(p)
   }
   if (presets.length === 0) {
-    return { version: 2, activePresetId: '', presets: defaultPresets() }
+    return { version: 2, activePresetId: '', presets: defaultPresets(fallbackModel) }
   }
   const activeId = typeof obj.activePresetId === 'string' && seen.has(obj.activePresetId) ? obj.activePresetId : ''
   return { version: 2, activePresetId: activeId, presets }

@@ -1,4 +1,13 @@
-import type { MonitorModel, PresetGroup, ShareCodeMetadata, SystemHdrAction } from '../types/monitor.ts'
+import {
+  defaultPictureSlotValues,
+  defaultSharedValues,
+  modelDisplayName,
+  type MonitorModel,
+  type PresetGroup,
+  type PresetOptions,
+  type ShareCodeMetadata,
+  type SystemHdrAction,
+} from '../types/monitor.ts'
 
 // Bit-for-bit identical 39-entry table matching windows/PresetEngine.cpp and macos/Sources/Core/PresetEngine.swift
 const SHARE_KEY_TABLE: ReadonlyArray<readonly [number, string]> = [
@@ -277,10 +286,10 @@ function decodeBinary(data: Uint8Array): BinaryDecodeResult {
   const name = textDecoder.decode(data.subarray(state.pos, state.pos + nameLen)) || '导入预设'
   state.pos += nameLen
 
-  const sdr = readSection(data, state, end)
-  const hdr = readSection(data, state, end)
-  const shared = readSection(data, state, end)
-  if (!sdr || !hdr || !shared) return { status: 'corrupt' }
+  const sdrDiff = readSection(data, state, end)
+  const hdrDiff = readSection(data, state, end)
+  const sharedDiff = readSection(data, state, end)
+  if (!sdrDiff || !hdrDiff || !sharedDiff) return { status: 'corrupt' }
 
   if (hasExt) {
     while (state.pos < end) {
@@ -294,18 +303,27 @@ function decodeBinary(data: Uint8Array): BinaryDecodeResult {
   }
 
   const { model, unknown } = codeToModel(modelCode)
+  const options: PresetOptions = {
+    picture: (optMask & 0x01) !== 0,
+    displaySync: (optMask & 0x02) !== 0,
+    gameTools: (optMask & 0x04) !== 0,
+    screenLight: (optMask & 0x08) !== 0,
+    audio: (optMask & 0x10) !== 0,
+    inputSource: (optMask & 0x20) !== 0,
+  }
+  let sdr: Record<string, number> = {}
+  let hdr: Record<string, number> = {}
+  if (options.picture) {
+    sdr = { ...defaultPictureSlotValues(model, false), ...sdrDiff }
+    hdr = { ...defaultPictureSlotValues(model, true), ...hdrDiff }
+  }
+  const shared: Record<string, number> = { ...defaultSharedValues(model, options), ...sharedDiff }
+
   const preset: PresetGroup = {
     id: '',
     name,
     systemHdr: intToSysHdr(sysHdr),
-    options: {
-      picture: (optMask & 0x01) !== 0,
-      displaySync: (optMask & 0x02) !== 0,
-      gameTools: (optMask & 0x04) !== 0,
-      screenLight: (optMask & 0x08) !== 0,
-      audio: (optMask & 0x10) !== 0,
-      inputSource: (optMask & 0x20) !== 0,
-    },
+    options,
     sdr,
     hdr,
     shared,
@@ -315,6 +333,19 @@ function decodeBinary(data: Uint8Array): BinaryDecodeResult {
     preset,
     meta: { sourceModel: model, sourceOsMajor: osMajor, unknownSourceModel: unknown },
   }
+}
+
+function diffFromDefaults(
+  full: Record<string, number>,
+  defaults: Record<string, number>,
+): Record<string, number> {
+  const diff: Record<string, number> = {}
+  for (const [k, v] of Object.entries(full)) {
+    if (defaults[k] !== v) {
+      diff[k] = v
+    }
+  }
+  return diff
 }
 
 export function encodeShareCodeRaw(
@@ -341,14 +372,39 @@ export function encodeShareCodeRaw(
   bin.push(nameBytes.length)
   for (const b of nameBytes) bin.push(b)
 
-  writeSection(bin, cleanPreset.sdr)
-  writeSection(bin, cleanPreset.hdr)
-  writeSection(bin, cleanPreset.shared)
+  const sdrDiff = cleanPreset.options.picture
+    ? diffFromDefaults(cleanPreset.sdr, defaultPictureSlotValues(sourceModel, false))
+    : {}
+  const hdrDiff = cleanPreset.options.picture
+    ? diffFromDefaults(cleanPreset.hdr, defaultPictureSlotValues(sourceModel, true))
+    : {}
+  const sharedDiff = diffFromDefaults(
+    cleanPreset.shared,
+    defaultSharedValues(sourceModel, cleanPreset.options),
+  )
+
+  writeSection(bin, sdrDiff)
+  writeSection(bin, hdrDiff)
+  writeSection(bin, sharedDiff)
 
   const tmp = Uint8Array.from(bin)
   const crc = crc16CcittFalse(tmp, tmp.length)
   bin.push((crc >>> 8) & 0xff, crc & 0xff)
   return 'GPROU:' + base64UrlEncode(Uint8Array.from(bin))
+}
+
+export function formatShareText(
+  presetName: string,
+  shareCode: string,
+  sourceModel: MonitorModel,
+): string {
+  if (!shareCode) return ''
+  const singleLine = presetName.replace(/[\r\n]+/g, ' ').trim()
+  const cleanName = singleLine || '未命名预设'
+  if (sourceModel !== 'auto') {
+    return `【${modelDisplayName(sourceModel)} · ${cleanName}】 ${shareCode}`
+  }
+  return `【${cleanName}】 ${shareCode}`
 }
 
 function matchesPrefixAt(text: string, idx: number): boolean {

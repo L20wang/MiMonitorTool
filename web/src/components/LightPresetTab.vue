@@ -90,7 +90,7 @@ async function onCopyShareCode(preset: PresetGroup): Promise<void> {
   }
   const ok = await copyText(code)
   if (ok) {
-    showToast(`已复制「${preset.name}」分享码（${code.length} 字符）`, 'success')
+    showToast(`已复制「${preset.name}」分享码（${code.length} 字）`, 'success')
   } else {
     shareCodeInput.value = code
     showShareImport.value = true
@@ -426,7 +426,7 @@ function togglePresetOption(preset: PresetGroup, key: keyof PresetOptions): void
             <div class="min-w-0">
               <div class="text-sm font-medium text-white truncate">{{ preset.name }}</div>
               <div class="text-[11px] text-slate-400 mt-0.5 leading-relaxed">
-                {{ optionsSummaryText(preset.options) }} · SDR {{ Object.keys(preset.sdr).length }} · HDR {{ Object.keys(preset.hdr).length }}
+                {{ optionsSummaryText(preset.options) }}
               </div>
             </div>
             <div class="flex flex-wrap items-center gap-1.5">

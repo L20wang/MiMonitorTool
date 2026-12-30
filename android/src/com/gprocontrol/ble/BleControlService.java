@@ -146,7 +146,7 @@ public final class BleControlService extends Service {
         super.onCreate();
         bluetooth = getSystemService(BluetoothManager.class);
         monitor = new MonitorController(this);
-        presetStore = new WebPresetStore(createDeviceProtectedStorageContext().getFilesDir());
+        presetStore = new WebPresetStore(createDeviceProtectedStorageContext().getFilesDir(), monitor.resolvedModelId());
         thread = new HandlerThread("GProControl BLE");
         thread.start();
         worker = new Handler(thread.getLooper());
@@ -354,7 +354,9 @@ public final class BleControlService extends Service {
                         new WebHttpHandler.PresetStorage() {
                             @Override
                             public String loadJson() {
-                                return presetStore != null ? presetStore.loadJson() : WebPresetStore.DEFAULT_PRESETS_JSON;
+                                return presetStore != null
+                                        ? presetStore.loadJson()
+                                        : WebPresetStore.defaultPresetsJson(monitor != null ? monitor.resolvedModelId() : "");
                             }
 
                             @Override

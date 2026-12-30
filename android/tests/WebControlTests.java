@@ -113,6 +113,19 @@ public final class WebControlTests {
 
             Files.write(new File(tmpDir, WebPresetStore.FILE_NAME).toPath(), "corrupt".getBytes(StandardCharsets.UTF_8));
             check(store.loadJson().equals(WebPresetStore.DEFAULT_PRESETS_JSON), "corrupt file falls back to defaults");
+
+            // Model-aware default alignment assertions
+            check(def.contains("\"picture_mode\":16") && def.contains("\"picture_mode\":9") && def.contains("\"picture_mode\":17") && def.contains("\"sharpness\":0"), "auto defaults have fixed picture modes and sharpness=0");
+            check(!def.contains("dynamic_definition") && !def.contains("black_stretch") && !def.contains("back_light_mode") && !def.contains("\"light_mode\""), "auto defaults omit model-specific keys");
+
+            String def32 = new WebPresetStore(new File(tmpDir, "missing32"), "32u_2026").loadJson();
+            check(def32.contains("\"dynamic_definition\":0") && def32.contains("\"black_stretch\":0") && def32.contains("\"fps_counter\":1") && def32.contains("\"light_mode\":0"), "32u_2026 defaults include 32U keys");
+            check(!def32.contains("fps_counter_legacy") && !def32.contains("back_light_mode") && !def32.contains("back_light_color"), "32u_2026 defaults omit 25-model keys");
+            check(def32.contains("\"picture_mode\":16") && def32.contains("\"picture_mode\":9") && def32.contains("\"picture_mode\":17"), "32u_2026 defaults have fixed picture modes");
+
+            String def25 = new WebPresetStore(new File(tmpDir, "missing25"), "27u_2025").loadJson();
+            check(def25.contains("\"fps_counter_legacy\":1") && def25.contains("\"back_light_mode\":5") && def25.contains("\"back_light_color\":6"), "27u_2025 defaults include legacy FPS and back RGB light");
+            check(!def25.contains("dynamic_definition") && !def25.contains("black_stretch") && !def25.contains("\"fps_counter\"") && !def25.contains("\"light_mode\""), "27u_2025 defaults omit 32U keys");
         } finally {
             for (File f : tmpDir.listFiles()) {
                 //noinspection ResultOfMethodCallIgnored

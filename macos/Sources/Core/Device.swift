@@ -254,10 +254,12 @@ enum Device {
         }
 
         onProgress("正在写入随机安全 Token 并启动服务...")
+        let tokenHex = Data(token.utf8).map { String(format: "%02x", $0) }.joined()
         _ = Adb.shellOn(
             adbAddress,
-            "am start-foreground-service -n \(pkg)/\(pkg).BleControlService " +
-            "-a \(pkg).ACTION_CONFIGURE --es token \(shellQuote(token)) --ez lan_enabled true --ez ble_enabled true"
+            "am broadcast -a \(pkg).ACTION_SET_TOKEN " +
+            "-n '\(pkg)/.MainActivity$TokenReceiver' " +
+            "--es token_hex \(tokenHex)"
         )
         _ = Adb.shellOn(adbAddress, "am start -n \(pkg)/\(pkg).MainActivity")
         if Config.connectionMode != .adb {
