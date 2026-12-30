@@ -1,0 +1,139 @@
+name: PR Test Build (Windows)
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+jobs:
+  gate:
+    if: >-
+      github.event.issue.pull_request &&
+      contains(github.event.comment.body, '/build') &&
+      contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+      pull-requests: write
+    outputs:
+      approved: ${{ steps.check.outputs.approved }}
+      reaction_id: ${{ steps.check.outputs.reaction_id }}
+    steps:
+      - name: Verify exact /build command and react
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMENT_BODY: ${{ github.event.comment.body }}
+          COMMENT_ID: ${{ github.event.comment.id }}
+        run: |
+          set -euo pipefail
+          trimmed="$(printf '%s' "$COMMENT_BODY" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+          if [[ "$trimmed" != "/build" ]]; then
+            echo "Comment does not exactly match /build after trimming whitespace; skipping."
+            echo "approved=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          reaction_id="$(gh api --method POST \
+            "repos/${GITHUB_REPOSITORY}/issues/comments/${COMMENT_ID}/reactions" \
+            -f content=eyes --jq '.id' || true)"
+          echo "reaction_id=${reaction_id}" >> "$GITHUB_OUTPUT"
+          echo "approved=true" >> "$GITHUB_OUTPUT"
+
+  build-windows:
+    needs: gate
+    if: needs.gate.outputs.approved == 'true'
+    runs-on: windows-2022
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    concurrency:
+      group: pr-build-${{ github.event.issue.number }}
+      cancel-in-progress: true
+    steps:
+      - name: Checkout PR head (SHA-256 compatible)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.issue.number }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $auth = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("x-access-token:$env:GH_TOKEN"))
+          git init --object-format=sha256 .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" fetch --no-tags --depth 1 "https://github.com/$env:GITHUB_REPOSITORY.git" "refs/pull/$env:PR_NUMBER/head"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git checkout --detach FETCH_HEAD
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git rev-parse HEAD
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Build and run portable C++ core unit tests
+        shell: cmd
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          cl /std:c++17 /EHsc /utf-8 /W3 windows\tests\CoreTests.cpp windows\PresetEngine.cpp windows\BleProtocolCore.cpp windows\VolumeSyncQueue.cpp windows\UpdateCore.cpp /Fe:CoreTests.exe
+          CoreTests.exe
+
+      - name: Build GProControl (WinUI 3, Release x64)
+        shell: pwsh
+        run: ./windows/build.ps1 -Configuration Release -Platform x64
+
+      - name: Package portable ZIP and Inno Setup installer
+        shell: pwsh
+        run: ./windows/package.ps1
+
+      - name: Upload Windows test artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: GProControl-PR-${{ github.event.issue.number }}-Windows-x64
+          path: windows/dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+  report:
+    needs: [gate, build-windows]
+    if: always() && needs.gate.outputs.approved == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+      pull-requests: write
+    steps:
+      - name: Update reaction and report build result
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.issue.number }}
+          COMMENT_ID: ${{ github.event.comment.id }}
+          REACTION_ID: ${{ needs.gate.outputs.reaction_id }}
+          BUILD_RESULT: ${{ needs.build-windows.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$REACTION_ID" ]]; then
+            gh api --method DELETE \
+              "repos/${GITHUB_REPOSITORY}/issues/comments/${COMMENT_ID}/reactions/${REACTION_ID}" \
+              >/dev/null || echo "::warning::Failed to delete initial eyes reaction"
+          fi
+
+          if [[ "$BUILD_RESULT" == "success" ]]; then
+            reaction="rocket"
+            body="✅ Windows 测试构建成功：[查看运行并下载产物](${RUN_URL})（产物 \`GProControl-PR-${PR_NUMBER}-Windows-x64\` 保留 7 天）"
+          elif [[ "$BUILD_RESULT" == "cancelled" ]]; then
+            reaction="confused"
+            body="⚠️ Windows 测试构建已取消：[查看运行记录](${RUN_URL})"
+          else
+            reaction="-1"
+            body="❌ Windows 测试构建失败：[查看失败日志](${RUN_URL})"
+          fi
+
+          gh api --method POST \
+            "repos/${GITHUB_REPOSITORY}/issues/comments/${COMMENT_ID}/reactions" \
+            -f content="$reaction" >/dev/null || echo "::warning::Failed to add final reaction"
+
+          gh api --method POST \
+            "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" \
+            -f body="$body" >/dev/null || echo "::warning::Failed to post result comment"

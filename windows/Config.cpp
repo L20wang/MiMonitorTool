@@ -196,6 +196,9 @@ bool Config::SetVolumeKeyCaptureMode(int mode)
     return WriteDword(L"CaptureVolumeKeys", static_cast<DWORD>(clamped));
 }
 
+bool Config::SyncSystemBrightness() { return ReadDword(L"SyncSystemBrightness").value_or(0) != 0; }
+bool Config::SetSyncSystemBrightness(bool enabled) { return WriteDword(L"SyncSystemBrightness", enabled ? 1 : 0); }
+
 bool Config::HdrAutoFollowPreset() { return ReadDword(L"HdrAutoFollowPreset").value_or(1) != 0; }
 bool Config::SetHdrAutoFollowPreset(bool enabled) { return WriteDword(L"HdrAutoFollowPreset", enabled ? 1 : 0); }
 

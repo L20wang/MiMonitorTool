@@ -32,6 +32,9 @@ namespace Config
     int VolumeKeyCaptureMode(); // 0=Off, 1=Direct (Alt->System), 2=AltForMonitor (Direct->System)
     bool SetVolumeKeyCaptureMode(int mode);
 
+    bool SyncSystemBrightness();
+    bool SetSyncSystemBrightness(bool enabled);
+
     bool HdrAutoFollowPreset();
     bool SetHdrAutoFollowPreset(bool enabled);
 

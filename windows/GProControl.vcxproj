@@ -58,6 +58,12 @@
     <IntDir>$(ProjectDir)obj\$(Configuration)\</IntDir>
     <TargetName>GProControl</TargetName>
     <GenerateProjectSpecificOutputFolder>false</GenerateProjectSpecificOutputFolder>
+    <_GProVersionRaw>$([System.IO.File]::ReadAllText('$(ProjectDir)VERSION.txt').Trim())</_GProVersionRaw>
+    <_GProVersionNumeric>$([System.Text.RegularExpressions.Regex]::Replace('$(_GProVersionRaw)', '[-+].*$', ''))</_GProVersionNumeric>
+    <_GProVersionMajor>$([System.Version]::Parse('$(_GProVersionNumeric).0').Major)</_GProVersionMajor>
+    <_GProVersionMinor>$([System.Version]::Parse('$(_GProVersionNumeric).0').Minor)</_GProVersionMinor>
+    <_GProVersionPatch>$([System.Version]::Parse('$(_GProVersionNumeric).0').Build)</_GProVersionPatch>
+    <_GProVersionBuild>$([System.Version]::Parse('$(_GProVersionNumeric).0').Revision)</_GProVersionBuild>
   </PropertyGroup>
 
   <ItemDefinitionGroup>
@@ -77,11 +83,14 @@
       <SubSystem>Windows</SubSystem>
       <DelayLoadDLLs>dbghelp.dll;%(DelayLoadDLLs)</DelayLoadDLLs>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalDependencies>windowsapp.lib;gdi32.lib;gdiplus.lib;dwmapi.lib;dxgi.lib;ws2_32.lib;iphlpapi.lib;winhttp.lib;shell32.lib;shlwapi.lib;advapi32.lib;user32.lib;comctl32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>windowsapp.lib;gdi32.lib;gdiplus.lib;dwmapi.lib;dxgi.lib;ws2_32.lib;iphlpapi.lib;winhttp.lib;shell32.lib;shlwapi.lib;advapi32.lib;user32.lib;comctl32.lib;wbemuuid.lib;ole32.lib;oleaut32.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
     <Manifest>
       <AdditionalManifestFiles>app.manifest</AdditionalManifestFiles>
     </Manifest>
+    <ResourceCompile>
+      <PreprocessorDefinitions>GPRO_APP_VERSION=$(_GProVersionRaw);GPRO_VERSION_MAJOR=$(_GProVersionMajor);GPRO_VERSION_MINOR=$(_GProVersionMinor);GPRO_VERSION_PATCH=$(_GProVersionPatch);GPRO_VERSION_BUILD=$(_GProVersionBuild);%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ResourceCompile>
   </ItemDefinitionGroup>
 
   <ItemDefinitionGroup Condition="'$(Configuration)'=='Debug'">
@@ -126,6 +135,8 @@
     <ClInclude Include="PresetEngine.h" />
     <ClInclude Include="SettingsWindow.h" />
     <ClInclude Include="Startup.h" />
+    <ClInclude Include="SystemBrightnessMonitor.h" />
+    <ClInclude Include="SystemBrightnessPolicy.h" />
     <ClInclude Include="TrayIcon.h" />
     <ClInclude Include="TrayProtocol.h" />
     <ClInclude Include="UiTheme.h" />
@@ -161,6 +172,7 @@
     <ClCompile Include="Hotkeys.cpp" />
     <ClCompile Include="NetworkScan.cpp" />
     <ClCompile Include="Startup.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="SystemBrightnessMonitor.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="TrayIcon.cpp" />
     <ClCompile Include="VolumeKeys.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="VolumeSyncQueue.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>

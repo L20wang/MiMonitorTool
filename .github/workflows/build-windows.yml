@@ -9,11 +9,6 @@ on:
       - 'Assets/**'
       - '.github/workflows/build-windows.yml'
       - 'LICENSE'
-  pull_request:
-    paths:
-      - 'windows/**'
-      - 'Assets/**'
-      - '.github/workflows/build-windows.yml'
   workflow_dispatch:
 
 permissions:

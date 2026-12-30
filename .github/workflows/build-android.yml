@@ -9,12 +9,6 @@ on:
       - 'web/**'
       - 'Assets/**'
       - '.github/workflows/build-android.yml'
-  pull_request:
-    paths:
-      - 'android/**'
-      - 'web/**'
-      - 'Assets/**'
-      - '.github/workflows/build-android.yml'
   workflow_dispatch:
 
 permissions:

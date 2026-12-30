@@ -45,7 +45,10 @@ namespace Device
         int failed{ 0 };
     };
 
-    PresetApplySummary ApplyPresetAdb(std::map<std::string, int> const& payload, GPro::MonitorState const& currentState);
+    PresetApplySummary ApplyPresetAdb(
+        std::map<std::string, int> const& payload,
+        GPro::MonitorState const& currentState,
+        bool hasBackRgbLight = false);
     std::wstring GenerateRandomToken(size_t length = 10);
     bool InstallCompanionApp(
         std::wstring const& adbAddress,

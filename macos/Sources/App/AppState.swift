@@ -65,9 +65,22 @@ final class AppState: ObservableObject {
     private var jarsDeployed = false
     private var adbRefreshInFlight = false
     private var updateCheckInFlight = false
+    private var presetsAreUnsavedDefaults = false
 
     init() {
-        presetStore.load(from: Config.presetsFileURL())
+        pollHostDisplay()
+        updateResolvedModel()
+
+        let presetsURL = Config.presetsFileURL()
+        let existed = FileManager.default.fileExists(atPath: presetsURL.path)
+        let loadedFromDisk = presetStore.load(from: presetsURL, model: effectiveModel)
+        if !loadedFromDisk && !existed {
+            if effectiveModel != .auto {
+                presetStore.save(to: presetsURL)
+            } else {
+                presetsAreUnsavedDefaults = true
+            }
+        }
         presets = presetStore.presets
         activePresetId = presetStore.activePresetId
 
@@ -100,7 +113,6 @@ final class AppState: ObservableObject {
             _ = volumeInterceptor.start()
         }
 
-        pollHostDisplay()
         reconnect()
 
         let pt = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
@@ -305,6 +317,13 @@ final class AppState: ObservableObject {
 
         if detectedModel != detected { detectedModel = detected }
         if effectiveModel != effective { effectiveModel = effective }
+        if presetsAreUnsavedDefaults && effectiveModel != .auto {
+            presetStore.loadDefaults(for: effectiveModel)
+            presets = presetStore.presets
+            activePresetId = presetStore.activePresetId
+            presetStore.save(to: Config.presetsFileURL())
+            presetsAreUnsavedDefaults = false
+        }
         let newCaps = effective.capabilities
         if capabilities != newCaps { capabilities = newCaps }
 
@@ -350,7 +369,7 @@ final class AppState: ObservableObject {
 
         if changed && online && !monitor.screenOff && Config.hdrAutoFollowPreset,
            let preset = presetStore.find(id: activePresetId) {
-            let payload = preset.composePictureSlotPayload(isHdr: hdr)
+            let payload = preset.composePictureSlotPayload(isHdr: hdr, model: effectiveModel)
             if !payload.isEmpty {
                 applyPresetPayload(payload, presetName: preset.name, isHdr: hdr, showHud: true)
             }
@@ -565,10 +584,11 @@ final class AppState: ObservableObject {
         guard let preset = presetStore.find(id: id) else { return }
         presetStore.activePresetId = id
         activePresetId = id
+        presetsAreUnsavedDefaults = false
         presetStore.save(to: Config.presetsFileURL())
 
         let isHdr = monitor.effectiveHdr
-        let payload = preset.composePayload(isHdr: isHdr)
+        let payload = preset.composePayload(isHdr: isHdr, model: effectiveModel)
         applyPresetPayload(payload, presetName: preset.name, isHdr: isHdr, showHud: true)
     }
 
@@ -590,15 +610,17 @@ final class AppState: ObservableObject {
     }
 
     func captureCurrentAsPreset(name: String, options: PresetOptions = PresetOptions()) {
-        _ = presetStore.captureNew(name: name, from: monitor, options: options)
+        _ = presetStore.captureNew(name: name, from: monitor, options: options, model: effectiveModel)
         presets = presetStore.presets
         activePresetId = presetStore.activePresetId
+        presetsAreUnsavedDefaults = false
         presetStore.save(to: Config.presetsFileURL())
     }
 
     func updatePresetOptions(id: String, options: PresetOptions) {
         guard presetStore.updateOptions(id: id, options: options) else { return }
         presets = presetStore.presets
+        presetsAreUnsavedDefaults = false
         presetStore.save(to: Config.presetsFileURL())
     }
 
@@ -610,11 +632,16 @@ final class AppState: ObservableObject {
         presetStore.exportShareCode(id: id, sourceModel: effectiveModel, sourceOsMajor: monitor.osMajor)
     }
 
+    func exportShareText(id: String) -> String? {
+        presetStore.exportShareText(id: id, sourceModel: effectiveModel, sourceOsMajor: monitor.osMajor)
+    }
+
     func importPresetsFromJson(_ json: String) -> PresetImportResult {
         let result = presetStore.importFromJson(json, targetModel: effectiveModel, targetOsMajor: monitor.osMajor)
         if result.ok {
             presets = presetStore.presets
             activePresetId = presetStore.activePresetId
+            presetsAreUnsavedDefaults = false
             presetStore.save(to: Config.presetsFileURL())
         }
         return result
@@ -625,6 +652,7 @@ final class AppState: ObservableObject {
         if result.ok {
             presets = presetStore.presets
             activePresetId = presetStore.activePresetId
+            presetsAreUnsavedDefaults = false
             presetStore.save(to: Config.presetsFileURL())
         }
         return result
@@ -634,6 +662,7 @@ final class AppState: ObservableObject {
         presetStore.delete(id: id)
         presets = presetStore.presets
         activePresetId = presetStore.activePresetId
+        presetsAreUnsavedDefaults = false
         presetStore.save(to: Config.presetsFileURL())
     }
 

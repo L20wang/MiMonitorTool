@@ -1274,7 +1274,8 @@ final class MonitorController {
             if (err == null) applied++; else failed.put(key + ":" + err);
         }
 
-        if (payload.has("back_light_mode")) {
+        boolean isBackRgbModel = "27u_2025".equals(cachedModelId);
+        if (payload.has("back_light_mode") && (isBackRgbModel || !payload.has("light_mode"))) {
             int blm = payload.getInt("back_light_mode");
             int blc = payload.optInt("back_light_color", 0);
             if (sameInt(cur, "backLightMode", blm) && sameInt(cur, "backLightColor", blc)) {

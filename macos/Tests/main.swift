@@ -82,7 +82,7 @@ check(store.presets.count == 4, "4 built-in presets")
 if let cinema = store.find(id: "cinema") {
     check(cinema.systemHdrAction == .forceHdr, "cinema defaults to forceHdr")
     let payload = cinema.composePayload(isHdr: true)
-    check(payload["picture_mode"] == 15 && payload["local_dimming"] == 3, "cinema HDR slot")
+    check(payload["picture_mode"] == 17 && payload["local_dimming"] == 3, "cinema HDR slot")
 } else {
     check(false, "cinema preset missing")
 }
@@ -218,17 +218,19 @@ do {
             "volume": 55,
         ]
     )
-    let expectedGolden = "GPROU:EQMECQzlpJzpl7TmiqTnnLwIAQ4DFgkDCvwHC-gHDLYHDQETAwQBEgMoDQIOAAMrACwELQKakg"
+    let expectedGolden = "GPROU:EQMECQzlpJzpl7TmiqTnnLwHAxYJAwr8BwvoBwy2Bw0BEwMBAygDKwAsBC0Cjwk"
     let encoded = PresetShareCodec.encode(golden, sourceModel: .redmiGPro32U_2026, sourceOsMajor: 4)
     check(encoded == expectedGolden, "golden GPROU share code matches C++ vector")
-    check(encoded.count <= 120, "golden share code is compact")
+    check(encoded.count <= 80, "golden share code is compact")
 
     let prose = PresetShareCodec.decode("我的32U调色作业：\(encoded) 亲测很护眼！")
     check(prose.result != nil, "prose share code decoded")
     if let (dp, meta) = prose.result {
         check(meta.sourceModel == .redmiGPro32U_2026 && meta.sourceOsMajor == 4 && !meta.unknownSourceModel, "golden metadata")
         check(dp.name == "夜间护眼" && dp.systemHdrAction == .forceSdr, "golden decoded fields")
-        check(dp.sdr["red_gain"] == 1020 && dp.sdr["hdr_tone_mapping"] == nil && dp.shared["volume"] == nil, "export sanitization enforced")
+        check(dp.sdr["red_gain"] == 1020 && dp.sdr["contrast"] == 50 && dp.sdr["hdr_tone_mapping"] == nil && dp.shared["volume"] == nil, "defaults expanded and sanitization enforced")
+        check(dp.hdr["backlight"] == 40 && dp.hdr["local_dimming"] == 2 && dp.hdr["red_gain"] == nil, "HDR defaults expanded without leaking RGB gains")
+        check(dp.shared["light_mode"] == 0 && dp.shared["light_brightness"] == 4 && dp.shared["light_temp"] == 2 && dp.shared["light_color"] == nil, "lighting branch sub-keys restored cleanly")
     }
 
     let cut = encoded.index(encoded.startIndex, offsetBy: 28)
@@ -272,7 +274,7 @@ do {
     let target25 = PresetStore()
     let origCount = target25.presets.count
     let src32uJson = """
-    {"format":"gpro-presets","version":2,"sourceModel":"32u_2026","sourceOs":"OS4","presets":[{"name":"日常办公","systemHdr":"unchanged","options":{"picture":true,"displaySync":true,"gameTools":true,"screenLight":true,"audio":true,"inputSource":true},"sdr":{"picture_mode":14,"backlight":200,"color_temp":99,"black_stretch":3,"dynamic_definition":1},"hdr":{},"shared":{"light_mode":1,"source":30,"sound_output":8,"game_timer":60}}]}
+    {"format":"gpro-presets","version":2,"sourceModel":"32u_2026","sourceOs":"OS4","presets":[{"name":"日常办公","systemHdr":"unchanged","options":{"picture":true,"displaySync":true,"gameTools":true,"screenLight":true,"audio":true,"inputSource":true},"sdr":{"picture_mode":14,"backlight":200,"color_temp":99,"dynamic_definition":1},"hdr":{},"shared":{"black_stretch":3,"light_mode":1,"source":30,"sound_output":8,"game_timer":60}}]}
     """
     let imp = target25.importFromJson(src32uJson, targetModel: .redmiGPro27U_2025, targetOsMajor: 3)
     check(imp.ok && imp.modelMismatch && !imp.unknownSourceModel && imp.sourceModel == .redmiGPro32U_2026, "import metadata")
@@ -282,7 +284,7 @@ do {
     check(imp.importedNames.first == "日常办公 (2)", "duplicate name disambiguated")
     if let addedId = imp.importedIds.first, let added = target25.find(id: addedId) {
         check(added.sdr["backlight"] == 100 && added.sdr["color_temp"] == nil, "value clamping and invalid enum drop")
-        check(added.sdr["black_stretch"] == nil && added.shared["light_mode"] == nil && added.shared["source"] == nil, "capability filtering enforced")
+        check(added.sdr["black_stretch"] == nil && added.shared["black_stretch"] == nil && added.shared["light_mode"] == nil && added.shared["source"] == nil, "capability filtering enforced")
     } else {
         check(false, "imported preset missing")
     }
@@ -303,9 +305,9 @@ do {
         name: "日常办公",
         systemHdr: "unchanged",
         options: PresetOptions(picture: true, displaySync: false, gameTools: true, screenLight: false, audio: false, inputSource: false),
-        sdr: ["picture_mode": 14, "backlight": 45, "black_stretch": 2],
+        sdr: ["picture_mode": 14, "backlight": 45],
         hdr: [:],
-        shared: ["game_timer": 60]
+        shared: ["black_stretch": 2, "game_timer": 60]
     )
     let encoded2 = PresetShareCodec.encode(secondShare, sourceModel: .redmiGPro32U_2026, sourceOsMajor: 4)
 
@@ -315,6 +317,7 @@ do {
     check(b1.ok && b1.importedIds.count == 2 && !b1.osMismatch && b1.sourceOsMajor == 4, "batch imported 2 presets from prose")
     check(b1.importedNames == ["日常办公 (2)", "夜间护眼 (2)"], "batch deduplicated names")
     check(batchStore1.find(id: b1.importedIds[0])?.sdr["backlight"] == 45, "first batch preset backlight")
+    check(batchStore1.find(id: b1.importedIds[0])?.sdr["black_stretch"] == nil && batchStore1.find(id: b1.importedIds[0])?.shared["black_stretch"] == 2, "first batch preset black_stretch in shared")
     check(batchStore1.find(id: b1.importedIds[1])?.sdr["red_gain"] == 1020, "second batch preset red_gain")
 
     // Two line-wrapped codes stacked directly on consecutive lines
@@ -337,6 +340,223 @@ do {
     check(b3.ok && b3.importedIds.count == 2 && b3.modelMismatch && b3.sourceModel == .redmiGPro32U_2026 && b3.osMismatch && b3.sourceOsMajor == 4, "batch cross-model & OS metadata")
     check(b3.droppedUnsupportedKeys >= 5, "batch dropped unsupported 32U keys on 27U 2025")
     check(b3.importedNames == ["日常办公 (2)", "夜间护眼 (2)"], "batch cross-model deduplicated names")
+
+    // 7f. Same-machine 27U (2025) export/share-text round-trip (no unsupported keys leaked)
+    let store25 = PresetStore()
+    let fpsShare25 = store25.exportShareText(id: "fps", sourceModel: .redmiGPro27U_2025, sourceOsMajor: 0) ?? ""
+    let nightShare25 = store25.exportShareText(id: "night", sourceModel: .redmiGPro27U_2025, sourceOsMajor: 0) ?? ""
+    check(fpsShare25.hasPrefix("【Redmi G Pro 27U (2025) · FPS 竞技】 GPROU:"), "27U 2025 share text label")
+    let autoLabel = PresetShareCodec.formatShareText(presetName: "FPS 竞技", shareCode: encoded2, sourceModel: .auto)
+    check(autoLabel.hasPrefix("【FPS 竞技】 GPROU:"), "auto model share text label")
+
+    let decodedFps25 = PresetShareCodec.decode(fpsShare25)
+    check(decodedFps25.result != nil, "27U 2025 labeled share text decoded")
+    if let (dp25, _) = decodedFps25.result {
+        check(dp25.shared["fps_counter"] == nil && dp25.shared["light_mode"] == nil && dp25.shared["light_brightness"] == nil && dp25.shared["light_temp"] == nil && dp25.shared["light_color"] == nil, "27U 2025 share code omits unsupported keys")
+    }
+
+    let fpsJson25 = store25.exportPresetsToJson(ids: ["fps"], sourceModel: .redmiGPro27U_2025, sourceOsMajor: 0)
+    check(!fpsJson25.contains("\"fps_counter\"") && !fpsJson25.contains("\"light_mode\"") && !fpsJson25.contains("\"light_brightness\"") && !fpsJson25.contains("\"light_temp\"") && !fpsJson25.contains("\"light_color\""), "27U 2025 JSON omits unsupported keys")
+
+    let reimport25 = PresetStore()
+    let riShare = reimport25.importFromShareCode(fpsShare25, targetModel: .redmiGPro27U_2025, targetOsMajor: 0)
+    check(riShare.ok && riShare.droppedUnsupportedKeys == 0 && !riShare.modelMismatch, "27U 2025 share text round-trip has zero drops")
+    let riJson = reimport25.importFromJson(fpsJson25, targetModel: .redmiGPro27U_2025, targetOsMajor: 0)
+    check(riJson.ok && riJson.droppedUnsupportedKeys == 0 && !riJson.modelMismatch, "27U 2025 JSON round-trip has zero drops")
+    let riBatch = reimport25.importFromShareCode("\(fpsShare25)\n\(nightShare25)", targetModel: .redmiGPro27U_2025, targetOsMajor: 0)
+    check(riBatch.ok && riBatch.importedIds.count == 2 && riBatch.droppedUnsupportedKeys == 0, "27U 2025 batch labeled share texts round-trip")
+
+    // 7g. Model-filtered snapshot capture
+    var fullState = MonitorState()
+    fullState.pictureMode = 14
+    fullState.backlight = 60
+    fullState.dynamicDefinition = 1
+    fullState.blackStretch = 2
+    fullState.fpsCounter = 2
+    fullState.fpsCounterLegacy = 1
+    fullState.stopwatch = 1
+    fullState.gameTimer = 60
+    fullState.lightMode = 1
+    fullState.backLightMode = 2
+    fullState.backLightColor = 5
+    fullState.source = 30
+    fullState.soundOutput = 8
+
+    let capStore = PresetStore()
+    let allOpts = PresetOptions(picture: true, displaySync: true, gameTools: true, screenLight: true, audio: true, inputSource: true)
+    let cap25 = capStore.captureNew(name: "25快照", from: fullState, options: allOpts, model: .redmiGPro27U_2025)
+    check(cap25.sdr["dynamic_definition"] == nil && cap25.sdr["black_stretch"] == nil, "27U 2025 capture omits unsupported SDR keys")
+    check(cap25.shared["black_stretch"] == nil && cap25.shared["fps_counter"] == nil && cap25.shared["stopwatch"] == nil && cap25.shared["game_timer"] == nil && cap25.shared["light_mode"] == nil && cap25.shared["light_brightness"] == nil && cap25.shared["light_temp"] == nil && cap25.shared["light_color"] == nil && cap25.shared["source"] == nil && cap25.shared["sound_output"] == nil, "27U 2025 capture omits unsupported shared keys")
+    check(cap25.shared["fps_counter_legacy"] == 1 && cap25.shared["back_light_mode"] == 2 && cap25.shared["back_light_color"] == 5, "27U 2025 capture preserves legacy FPS and back RGB keys")
+
+    let cap32 = capStore.captureNew(name: "32快照", from: fullState, options: allOpts, model: .redmiGPro32U_2026)
+    check(cap32.sdr["dynamic_definition"] != nil && cap32.sdr["black_stretch"] == nil, "32U 2026 capture keeps dynamic_definition in SDR and omits black_stretch")
+    check(cap32.shared["black_stretch"] == 2 && cap32.shared["fps_counter"] != nil && cap32.shared["stopwatch"] != nil && cap32.shared["game_timer"] != nil && cap32.shared["light_mode"] != nil && cap32.shared["source"] == 30 && cap32.shared["sound_output"] == 8, "32U 2026 capture keeps shared keys including black_stretch")
+    check(cap32.shared["fps_counter_legacy"] == nil && cap32.shared["back_light_mode"] == nil && cap32.shared["back_light_color"] == nil, "32U 2026 capture omits 27U 2025 keys")
+
+    // 7g2. black_stretch belongs to game_tools and is gated by options.gameTools
+    check(PresetSchema.keyOptionGroup("black_stretch") == "game_tools", "black_stretch grouped under game_tools")
+    var bsOn = cap32
+    bsOn.options.gameTools = true
+    check(bsOn.composePayload(isHdr: false, model: .redmiGPro32U_2026)["black_stretch"] == 2, "black_stretch included when gameTools enabled")
+    var bsOff = cap32
+    bsOff.options.gameTools = false
+    check(bsOff.composePayload(isHdr: false, model: .redmiGPro32U_2026)["black_stretch"] == nil, "black_stretch omitted when gameTools disabled")
+
+    // 7h. composePayload filters stale cross-model lighting & FPS keys
+    let dualLegacy = PresetGroup(
+        id: "dual_legacy",
+        name: "旧版混合预设",
+        options: PresetOptions(picture: true, gameTools: true, screenLight: true),
+        sdr: ["picture_mode": 14, "backlight": 50],
+        hdr: [:],
+        shared: [
+            "light_mode": 1, "light_brightness": 10, "light_temp": 1, "light_color": 0,
+            "back_light_mode": 2, "back_light_color": 5,
+            "fps_counter": 1, "fps_counter_legacy": 1,
+        ]
+    )
+    let payload32 = dualLegacy.composePayload(isHdr: false, model: .redmiGPro32U_2026)
+    check(payload32["light_mode"] == 1 && payload32["light_brightness"] != nil && payload32["light_temp"] != nil && payload32["light_color"] != nil && payload32["fps_counter"] == 1, "32U 2026 payload keeps screen light and fps_counter")
+    check(payload32["back_light_mode"] == nil && payload32["back_light_color"] == nil && payload32["fps_counter_legacy"] == nil, "32U 2026 payload strips back RGB light and legacy FPS")
+
+    let payload25 = dualLegacy.composePayload(isHdr: false, model: .redmiGPro27U_2025)
+    check(payload25["back_light_mode"] == 2 && payload25["back_light_color"] == 5 && payload25["fps_counter_legacy"] == 1, "27U 2025 payload keeps back RGB light and legacy FPS")
+    check(payload25["light_mode"] == nil && payload25["light_brightness"] == nil && payload25["light_temp"] == nil && payload25["light_color"] == nil && payload25["fps_counter"] == nil, "27U 2025 payload strips screen light and fps_counter")
+
+    // 7i. Dual-slot captureNew fills opposite slot with model defaults (no 32U keys on 27U 2025)
+    check(!cap25.hdr.isEmpty && cap25.hdr["picture_mode"] == 18 && cap25.hdr["backlight"] == 80 && cap25.hdr["dynamic_definition"] == nil, "27U 2025 capture fills HDR defaults without dynamic_definition")
+    check(!cap32.hdr.isEmpty && cap32.hdr["picture_mode"] == 18 && cap32.hdr["backlight"] == 80 && cap32.hdr["dynamic_definition"] == 0, "32U 2026 capture fills HDR defaults including dynamic_definition")
+    let cap25Share = PresetShareCodec.encode(cap25, sourceModel: .redmiGPro27U_2025, sourceOsMajor: 3)
+    let cap25Imp = PresetStore().importFromShareCode(cap25Share, targetModel: .redmiGPro27U_2025, targetOsMajor: 3)
+    check(cap25Imp.ok && cap25Imp.droppedUnsupportedKeys == 0, "27U 2025 dual-slot share code round-trips cleanly")
+
+    // 7j. All-default multi-group preset compresses tightly and round-trips losslessly
+    var all5 = PresetGroup(
+        id: "all5",
+        name: "极简",
+        options: PresetOptions(picture: true, displaySync: true, gameTools: true, screenLight: true, audio: true, inputSource: false),
+        sdr: PresetSchema.defaultPictureSlotValues(model: .redmiGPro32U_2026, isHdr: false),
+        hdr: PresetSchema.defaultPictureSlotValues(model: .redmiGPro32U_2026, isHdr: true),
+        shared: PresetSchema.defaultSharedValues(model: .redmiGPro32U_2026, options: PresetOptions(picture: true, displaySync: true, gameTools: true, screenLight: true, audio: true))
+    )
+    all5.shared["black_stretch"] = 3
+    all5.shared["freesync"] = 1
+    let all5Code = PresetShareCodec.encode(all5, sourceModel: .redmiGPro32U_2026, sourceOsMajor: 4)
+    check(all5Code.count <= 40, "all-default 5-group preset compresses under 40 chars (got \(all5Code.count))")
+    if let (all5Dec, _) = PresetShareCodec.decode(all5Code).result {
+        check(all5Dec.shared["black_stretch"] == 3 && all5Dec.shared["freesync"] == 1 && all5Dec.shared["volume"] == 20 && all5Dec.shared["light_mode"] == 4 && all5Dec.shared["light_brightness"] == nil, "all5 defaults restored and changed keys preserved")
+        check(all5Dec.sdr["backlight"] == 50 && all5Dec.hdr["backlight"] == 80 && all5Dec.sdr["dynamic_definition"] == 0, "all5 picture defaults restored")
+    } else {
+        check(false, "all5 share code decode failed")
+    }
+
+    // 7k. Branching sub-key pruning rules (screen light & back RGB light)
+    let lightOff = PresetGroup(
+        id: "lm4", name: "关灯",
+        options: PresetOptions(picture: false, screenLight: true),
+        shared: ["light_mode": 4, "light_brightness": 10, "light_temp": 1, "light_color": 2]
+    )
+    let lightOffClean = PresetSchema.sanitizeForExport(lightOff, sourceModel: .redmiGPro32U_2026)
+    check(lightOffClean.shared["light_mode"] == 4 && lightOffClean.shared.count == 1, "light_mode=4 strips all 3 sub-keys")
+    if let (decOff, _) = PresetShareCodec.decode(PresetShareCodec.encode(lightOff, sourceModel: .redmiGPro32U_2026)).result {
+        check(decOff.shared["light_mode"] == 4 && decOff.shared["light_brightness"] == nil && decOff.shared["light_temp"] == nil && decOff.shared["light_color"] == nil, "light_mode=4 does not inject sub-keys on decode")
+    } else {
+        check(false, "light_mode=4 decode failed")
+    }
+
+    let lightSolid = PresetGroup(
+        id: "lm2", name: "纯色",
+        options: PresetOptions(picture: false, screenLight: true),
+        shared: ["light_mode": 2, "light_brightness": 7, "light_temp": 1, "light_color": 3]
+    )
+    let lightSolidClean = PresetSchema.sanitizeForExport(lightSolid, sourceModel: .redmiGPro32U_2026)
+    check(lightSolidClean.shared["light_brightness"] == 7 && lightSolidClean.shared["light_color"] == 3 && lightSolidClean.shared["light_temp"] == nil, "light_mode=2 keeps brightness+color only")
+    if let (decSolid, _) = PresetShareCodec.decode(PresetShareCodec.encode(lightSolid, sourceModel: .redmiGPro32U_2026)).result {
+        check(decSolid.shared["light_brightness"] == 7 && decSolid.shared["light_color"] == 3 && decSolid.shared["light_temp"] == nil, "light_mode=2 round-trip preserves active sub-keys only")
+    } else {
+        check(false, "light_mode=2 decode failed")
+    }
+
+    let backOff = PresetGroup(
+        id: "blm0", name: "背灯关",
+        options: PresetOptions(picture: false, screenLight: true),
+        shared: ["back_light_mode": 0, "back_light_color": 5]
+    )
+    check(PresetSchema.sanitizeForExport(backOff, sourceModel: .redmiGPro27U_2025).shared["back_light_color"] == nil, "back_light_mode=0 strips back_light_color")
+    let backBreathe = PresetGroup(
+        id: "blm2", name: "背灯呼吸",
+        options: PresetOptions(picture: false, screenLight: true),
+        shared: ["back_light_mode": 2, "back_light_color": 5]
+    )
+    if let (decBack, _) = PresetShareCodec.decode(PresetShareCodec.encode(backBreathe, sourceModel: .redmiGPro27U_2025)).result {
+        check(decBack.shared["back_light_mode"] == 2 && decBack.shared["back_light_color"] == 5, "back_light_mode=2 preserves back_light_color")
+    } else {
+        check(false, "back_light_mode=2 decode failed")
+    }
+
+    // 7l. Real user 日常办公 scenario (32U, OS3, ForceSdr, dual slots kept)
+    let userOffice = PresetGroup(
+        id: "user_office", name: "日常办公", systemHdr: "sdr",
+        options: PresetOptions(picture: true, displaySync: true),
+        sdr: [
+            "picture_mode": 10, "light_sensor": 1, "backlight": 34, "black_level": 50,
+            "contrast": 50, "saturation": 50, "hue": 50, "sharpness": 0, "color_temp": 1,
+            "local_dimming": 1, "dynamic_definition": 0, "memc": 0, "response_time": 2, "gamut": 3,
+        ],
+        hdr: [
+            "picture_mode": 18, "light_sensor": 0, "backlight": 65, "black_level": 50,
+            "contrast": 50, "saturation": 50, "hue": 50, "sharpness": 1, "color_temp": 1,
+            "local_dimming": 2, "hdr_tone_mapping": 0, "dynamic_definition": 0, "memc": 0, "response_time": 2, "gamut": 0,
+        ],
+        shared: ["freesync": 1, "mode_320": 0]
+    )
+    let userCode = PresetShareCodec.encode(userOffice, sourceModel: .redmiGPro32U_2026, sourceOsMajor: 3)
+    check(userCode == "GPROU:EQMDAwzml6XluLjlip7lhawFAQoCAQMiDQETAwIDQQgBASEBpP8", "user 日常办公 share code matches Python vector")
+    check(userCode.count <= 64, "user 日常办公 share code is compact")
+    if let (uDec, _) = PresetShareCodec.decode(userCode).result {
+        check(uDec.sdr == userOffice.sdr && uDec.hdr == userOffice.hdr && uDec.shared == userOffice.shared, "user 日常办公 round-trips losslessly")
+    } else {
+        check(false, "user 日常办公 decode failed")
+    }
+
+    // 7m. Model-aware defaultPresets alignment (32U 2026, 27U 2025, Auto)
+    let def32 = PresetStore.defaultPresets(for: .redmiGPro32U_2026)
+    for p in def32 {
+        check(p.sdr["sharpness"] == 0 && p.hdr["sharpness"] == 0, "32U default \(p.id) sharpness == 0")
+        check(p.shared["back_light_mode"] == nil && p.shared["back_light_color"] == nil && p.shared["fps_counter_legacy"] == nil, "32U default \(p.id) omits 25-model keys")
+        let sc = PresetShareCodec.encode(p, sourceModel: .redmiGPro32U_2026, sourceOsMajor: 4)
+        let ri = PresetStore().importFromShareCode(sc, targetModel: .redmiGPro32U_2026, targetOsMajor: 4)
+        check(ri.ok && ri.droppedUnsupportedKeys == 0, "32U default \(p.id) share code round-trips cleanly")
+    }
+    if let f32 = def32.first(where: { $0.id == "fps" }) {
+        check(f32.hdr["picture_mode"] == 16 && f32.shared["fps_counter"] == 1 && f32.shared["light_mode"] == 1 && f32.shared["light_brightness"] == nil && f32.shared["light_temp"] == nil && f32.shared["light_color"] == nil, "32U fps defaults aligned")
+    } else { check(false, "32U fps missing") }
+    if let c32 = def32.first(where: { $0.id == "cinema" }) {
+        check(c32.sdr["picture_mode"] == 9 && c32.hdr["picture_mode"] == 17, "32U cinema picture modes fixed")
+    } else { check(false, "32U cinema missing") }
+    if let o32 = def32.first(where: { $0.id == "office" }), let n32 = def32.first(where: { $0.id == "night" }) {
+        check(o32.shared["light_mode"] == 0 && o32.shared["light_color"] == nil && n32.shared["light_mode"] == 0 && n32.shared["light_color"] == nil, "32U office/night light_mode=0 omit light_color")
+    } else { check(false, "32U office/night missing") }
+
+    let def25 = PresetStore.defaultPresets(for: .redmiGPro27U_2025)
+    for p in def25 {
+        check(p.sdr["sharpness"] == 0 && p.hdr["sharpness"] == 0, "27U 2025 default \(p.id) sharpness == 0")
+        check(p.sdr["dynamic_definition"] == nil && p.hdr["dynamic_definition"] == nil, "27U 2025 default \(p.id) omits dynamic_definition")
+        check(p.shared["black_stretch"] == nil && p.shared["fps_counter"] == nil && p.shared["light_mode"] == nil && p.shared["light_brightness"] == nil && p.shared["light_temp"] == nil && p.shared["light_color"] == nil, "27U 2025 default \(p.id) omits 32U keys")
+        let sc = PresetShareCodec.encode(p, sourceModel: .redmiGPro27U_2025, sourceOsMajor: 3)
+        let ri = PresetStore().importFromShareCode(sc, targetModel: .redmiGPro27U_2025, targetOsMajor: 3)
+        check(ri.ok && ri.droppedUnsupportedKeys == 0, "27U 2025 default \(p.id) share code round-trips cleanly")
+    }
+    if let f25 = def25.first(where: { $0.id == "fps" }), let n25 = def25.first(where: { $0.id == "night" }) {
+        check(f25.shared["fps_counter_legacy"] == 1 && f25.shared["back_light_mode"] == 5 && f25.shared["back_light_color"] == nil, "27U 2025 fps legacy/back_light aligned")
+        check(n25.shared["back_light_mode"] == 1 && n25.shared["back_light_color"] == 6, "27U 2025 night back_light aligned")
+    } else { check(false, "27U 2025 fps/night missing") }
+
+    let defAuto = PresetStore.defaultPresets(for: .auto)
+    for p in defAuto {
+        check(p.sdr["dynamic_definition"] == nil && p.hdr["dynamic_definition"] == nil && p.shared["black_stretch"] == nil && p.shared["fps_counter"] == nil && p.shared["fps_counter_legacy"] == nil && p.shared["light_mode"] == nil && p.shared["back_light_mode"] == nil, "Auto default \(p.id) omits model-specific keys")
+    }
 } catch {
     check(false, "preset v2 test threw: \(error)")
 }

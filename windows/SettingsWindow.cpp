@@ -15,6 +15,7 @@
 #include "Config.h"
 #include "Log.h"
 #include "Startup.h"
+#include "SystemBrightnessMonitor.h"
 #include "UiTheme.h"
 #include "UpdateCore.h"
 
@@ -67,7 +68,8 @@ namespace
     constexpr int kGamuts[]          = { 0, 3, 6, 4, 5, 7 };
     constexpr int kResponses[]       = { 1, 2, 3 };
     constexpr int kMemcValues[]      = { 0, 1, 2, 3 };
-    constexpr int kHdrToneValues[]   = { 0, 1, 2, 3 };
+    constexpr int kHdrToneValues[]     = { 0, 1, 2, 3 };
+    constexpr int kBlackStretchValues[] = { 0, 1, 2, 3 };
     constexpr int kCrosshairValues[] = { 0, 1, 2, 3, 4, 5 };
     constexpr int kSniperValues[]    = { 0, 1, 3, 5, 7, 10 };
     constexpr int kFpsValues[]       = { 0, 1, 2 };
@@ -295,6 +297,7 @@ SettingsWindow::SettingsWindow()
 
 SettingsWindow::~SettingsWindow()
 {
+    if (m_alive) m_alive->store(false);
     if (m_hwnd)
     {
         RemoveWindowSubclass(m_hwnd, &SettingsWindow::FrameSubclassProc, 1);
@@ -322,7 +325,6 @@ LRESULT CALLBACK SettingsWindow::FrameSubclassProc(HWND window, UINT message, WP
 void SettingsWindow::BuildUi()
 {
     m_root = Grid();
-    m_root.Padding(Thickness{ 24, 20, 24, 20 });
 
     Grid shell;
     RowDefinition r0, r1;
@@ -330,17 +332,10 @@ void SettingsWindow::BuildUi()
     r1.Height(GridLength{ 1, GridUnitType::Star });
     shell.RowDefinitions().Append(r0);
     shell.RowDefinitions().Append(r1);
-    shell.RowSpacing(16);
-
-    StackPanel topBar;
-    topBar.Spacing(12);
-    TextBlock heading;
-    heading.Text(L"GProControl 设置");
-    heading.FontSize(22);
-    heading.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
-    topBar.Children().Append(heading);
+    shell.RowSpacing(12);
 
     Grid tabBar;
+    tabBar.Margin(Thickness{ 24, 14, 24, 0 });
     tabBar.ColumnSpacing(8);
     wchar_t const* titles[] = { L"连接设置", L"预设组管理", L"联动与系统" };
     for (int i = 0; i < 3; ++i)
@@ -355,13 +350,13 @@ void SettingsWindow::BuildUi()
         tabBar.Children().Append(btn);
         m_tabButtons.push_back(btn);
     }
-    topBar.Children().Append(tabBar);
-    shell.Children().Append(topBar);
+    shell.Children().Append(tabBar);
 
     ScrollViewer scroll;
     scroll.HorizontalScrollBarVisibility(ScrollBarVisibility::Disabled);
     scroll.VerticalScrollBarVisibility(ScrollBarVisibility::Auto);
     StackPanel pages;
+    pages.Padding(Thickness{ 24, 0, 24, 18 });
     m_tabPanels.push_back(BuildConnectionTab());
     m_tabPanels.push_back(BuildPresetsTab());
     m_tabPanels.push_back(BuildSystemTab());
@@ -385,6 +380,33 @@ StackPanel SettingsWindow::BuildConnectionTab()
     auto cardBg = Application::Current().Resources().Lookup(box_value(L"CardBackgroundFillColorDefaultBrush")).as<Brush>();
     auto cardBorder = Application::Current().Resources().Lookup(box_value(L"CardStrokeColorDefaultBrush")).as<Brush>();
 
+    m_monitorModelCombo = ComboBox();
+    m_monitorModelCombo.Header(box_value(L"显示器型号（支持自动识别或手动指定）"));
+    m_monitorModelCombo.HorizontalAlignment(HorizontalAlignment::Stretch);
+    m_monitorModelCombo.Items().Append(box_value(L"自动识别（推荐）"));
+    m_monitorModelCombo.Items().Append(box_value(L"Redmi G Pro 27U (2025 款 · 无 Type-C / eARC)"));
+    m_monitorModelCombo.Items().Append(box_value(L"Redmi G Pro 27U (2026 款)"));
+    m_monitorModelCombo.Items().Append(box_value(L"Redmi G Pro 32U (2026 款)"));
+    m_monitorModelCombo.SelectionChanged([this](auto const&, auto const&) {
+        if (m_syncingSystem) return;
+        static constexpr char const* kModelKeys[] = { "auto", "27u_2025", "27u_2026", "32u_2026" };
+        int idx = m_monitorModelCombo.SelectedIndex();
+        if (idx >= 0 && idx < 4)
+        {
+            Config::SetMonitorModelOverride(kModelKeys[idx]);
+            if (OnReloadSettings) OnReloadSettings();
+        }
+    });
+    tab.Children().Append(m_monitorModelCombo);
+
+    m_detectedModelText = TextBlock();
+    m_detectedModelText.Text(L"当前自动识别：检测中...");
+    m_detectedModelText.FontSize(12);
+    m_detectedModelText.Opacity(0.72);
+    m_detectedModelText.TextWrapping(TextWrapping::Wrap);
+    m_detectedModelText.Margin({ 0, -8, 0, 2 });
+    tab.Children().Append(m_detectedModelText);
+
     m_mode = ComboBox();
     m_mode.Header(box_value(L"连接方式"));
     m_mode.HorizontalAlignment(HorizontalAlignment::Stretch);
@@ -395,14 +417,33 @@ StackPanel SettingsWindow::BuildConnectionTab()
 
     // LAN Direct section
     m_lanSection = StackPanel();
-    m_lanSection.Spacing(8);
+    m_lanSection.Spacing(6);
+    Grid lanHeaderRow;
+    lanHeaderRow.ColumnSpacing(8);
+    AddCol(lanHeaderRow, GridUnitType::Auto, 0);
+    AddCol(lanHeaderRow, GridUnitType::Star, 1);
+
+    TextBlock lanTitle;
+    lanTitle.Text(L"显示器局域网地址");
+    lanTitle.VerticalAlignment(VerticalAlignment::Bottom);
+    lanHeaderRow.Children().Append(lanTitle);
+
+    TextBlock lanHint;
+    lanHint.Text(L"同局域网直连伴侣 App · 默认端口 27892");
+    lanHint.FontSize(12);
+    lanHint.Foreground(secondaryBrush);
+    lanHint.HorizontalAlignment(HorizontalAlignment::Right);
+    lanHint.VerticalAlignment(VerticalAlignment::Bottom);
+    Grid::SetColumn(lanHint, 1);
+    lanHeaderRow.Children().Append(lanHint);
+    m_lanSection.Children().Append(lanHeaderRow);
+
     Grid lanRow;
     lanRow.ColumnSpacing(8);
     AddCol(lanRow, GridUnitType::Star, 1);
     AddCol(lanRow, GridUnitType::Auto, 0);
 
     m_lanAddressField = TextBox();
-    m_lanAddressField.Header(box_value(L"显示器局域网地址"));
     m_lanAddressField.PlaceholderText(L"例如 192.168.1.100:27892");
     m_lanAddressField.MaxLength(64);
     m_lanAddressField.HorizontalAlignment(HorizontalAlignment::Stretch);
@@ -411,7 +452,7 @@ StackPanel SettingsWindow::BuildConnectionTab()
 
     m_discoverLanBtn = Button();
     m_discoverLanBtn.Content(box_value(L"自动发现"));
-    m_discoverLanBtn.VerticalAlignment(VerticalAlignment::Bottom);
+    m_discoverLanBtn.VerticalAlignment(VerticalAlignment::Center);
     m_discoverLanBtn.Click([this](auto const&, auto const&) { if (OnStartLanDiscovery) OnStartLanDiscovery(); });
     Grid::SetColumn(m_discoverLanBtn, 1);
     lanRow.Children().Append(m_discoverLanBtn);
@@ -419,12 +460,8 @@ StackPanel SettingsWindow::BuildConnectionTab()
 
     m_lanScanResultsPanel = StackPanel();
     m_lanScanResultsPanel.Spacing(4);
+    m_lanScanResultsPanel.Visibility(Visibility::Collapsed);
     m_lanSection.Children().Append(m_lanScanResultsPanel);
-
-    TextBlock lanHint;
-    lanHint.Text(L"电脑与显示器处于同一局域网时，直接连接伴侣 App（默认端口 27892），响应最快且无需电脑蓝牙。");
-    lanHint.FontSize(12); lanHint.TextWrapping(TextWrapping::Wrap); lanHint.Foreground(secondaryBrush);
-    m_lanSection.Children().Append(lanHint);
     tab.Children().Append(m_lanSection);
 
     // BLE hint section (shown only in BLE mode)
@@ -517,6 +554,7 @@ StackPanel SettingsWindow::BuildConnectionTab()
 
     m_installScanResultsPanel = StackPanel();
     m_installScanResultsPanel.Spacing(4);
+    m_installScanResultsPanel.Visibility(Visibility::Collapsed);
     installBox.Children().Append(m_installScanResultsPanel);
 
     m_installStatusText = TextBlock();
@@ -555,6 +593,7 @@ StackPanel SettingsWindow::BuildConnectionTab()
 
     m_scanResultsPanel = StackPanel();
     m_scanResultsPanel.Spacing(4);
+    m_scanResultsPanel.Visibility(Visibility::Collapsed);
     m_adbSection.Children().Append(m_scanResultsPanel);
 
     TextBlock adbHint;
@@ -777,6 +816,23 @@ StackPanel SettingsWindow::BuildPresetsTab()
         if (IsVisible()) ResizeToContent();
     });
     topToolbar.Children().Append(m_presetActionInfo);
+
+    m_modelHintInfo = InfoBar();
+    m_modelHintInfo.Severity(InfoBarSeverity::Informational);
+    m_modelHintInfo.IsClosable(true);
+    m_modelHintInfo.IsOpen(false);
+    m_modelHintInfo.Visibility(Visibility::Collapsed);
+    m_modelHintInfo.Margin(Thickness{ 0, 8, 0, 0 });
+    m_modelHintInfo.Message(L"暂未自动识别到显示器型号，建议连接显示器或在「连接设置」中手动指定型号，以匹配对应菜单与分享码默认表。");
+    Button goConnBtn;
+    goConnBtn.Content(box_value(L"前往连接设置"));
+    goConnBtn.Click([this](auto const&, auto const&) { SelectTab(0); });
+    m_modelHintInfo.ActionButton(goConnBtn);
+    m_modelHintInfo.Closed([this](auto const&, auto const&) {
+        if (m_modelHintInfo) m_modelHintInfo.Visibility(Visibility::Collapsed);
+        if (IsVisible()) ResizeToContent();
+    });
+    topToolbar.Children().Append(m_modelHintInfo);
 
     tab.Children().Append(topToolbar);
 
@@ -1052,14 +1108,14 @@ StackPanel SettingsWindow::BuildPresetsTab()
     StackPanel gameBody{ nullptr };
     m_secGame = makeSectionCard(L"游戏工具", gameBody);
 
-    Grid gRow1; gRow1.ColumnSpacing(8); AddCol(gRow1, GridUnitType::Star, 1); AddCol(gRow1, GridUnitType::Auto, 0);
+    Grid gRow1; gRow1.ColumnSpacing(8); AddCol(gRow1, GridUnitType::Star, 1); AddCol(gRow1, GridUnitType::Star, 1);
     m_edCrosshair = makeCombo(L"游戏准星", { L"关", L"准星 1", L"准星 2", L"准星 3", L"准星 4", L"准星 5" });
     m_edDynCrosshair = makeToggle(L"动态准星");
     gRow1.Children().Append(m_edCrosshair);
     Grid::SetColumn(m_edDynCrosshair, 1); gRow1.Children().Append(m_edDynCrosshair);
     gameBody.Children().Append(gRow1);
 
-    Grid gRow2; gRow2.ColumnSpacing(8); AddCol(gRow2, GridUnitType::Star, 1); AddCol(gRow2, GridUnitType::Auto, 0);
+    Grid gRow2; gRow2.ColumnSpacing(8); AddCol(gRow2, GridUnitType::Star, 1); AddCol(gRow2, GridUnitType::Star, 1);
     m_edSniperScope = makeCombo(L"狙击镜", { L"关", L"1.1x", L"1.3x", L"1.5x", L"1.7x", L"2.0x" });
     m_edSniperNight = makeToggle(L"狙击夜视");
     gRow2.Children().Append(m_edSniperScope);
@@ -1068,27 +1124,64 @@ StackPanel SettingsWindow::BuildPresetsTab()
 
     Grid gRow3; gRow3.ColumnSpacing(8); AddCol(gRow3, GridUnitType::Star, 1); AddCol(gRow3, GridUnitType::Star, 1);
     m_edFpsCounter = makeCombo(L"FPS 计数器", { L"关", L"刷新率", L"柱状图" });
+    m_edFpsLegacy = makeToggle(L"FPS 帧率显示");
+    m_edFpsLegacy.Visibility(Visibility::Collapsed);
     m_edGameTimer = makeCombo(L"游戏定时器", { L"关", L"1 分钟", L"5 分钟", L"30 分钟", L"60 分钟" });
     gRow3.Children().Append(m_edFpsCounter);
+    gRow3.Children().Append(m_edFpsLegacy);
     Grid::SetColumn(m_edGameTimer, 1); gRow3.Children().Append(m_edGameTimer);
     gameBody.Children().Append(gRow3);
 
+    m_edGameExtraRow = Grid();
+    m_edGameExtraRow.ColumnSpacing(8);
+    AddCol(m_edGameExtraRow, GridUnitType::Star, 1);
+    AddCol(m_edGameExtraRow, GridUnitType::Star, 1);
+    m_edBlackStretch = makeCombo(L"暗场增强 Pro", { L"关闭", L"低", L"中", L"高" });
     m_edStopwatch = makeToggle(L"屏幕秒表");
-    gameBody.Children().Append(m_edStopwatch);
+    m_edGameExtraRow.Children().Append(m_edBlackStretch);
+    Grid::SetColumn(m_edStopwatch, 1); m_edGameExtraRow.Children().Append(m_edStopwatch);
+    gameBody.Children().Append(m_edGameExtraRow);
     ed.Children().Append(m_secGame);
 
-    // 4. Screen Light Section
+    // 4. Screen Light (26/32U) & Back RGB Atmosphere Light (25-model 27U) Section
     StackPanel lightBody{ nullptr };
     m_secLight = makeSectionCard(L"屏幕炫彩灯", lightBody);
-    m_edLightMode = makeCombo(L"灯效模式", { L"照明", L"氛围", L"纯色", L"循环", L"关" });
-    lightBody.Children().Append(m_edLightMode);
-    lightBody.Children().Append(makeSliderRow(L"灯效亮度", 1, 15, 10, m_edLightBright, m_edLightBrightText));
-    Grid lRow; lRow.ColumnSpacing(8); AddCol(lRow, GridUnitType::Star, 1); AddCol(lRow, GridUnitType::Star, 1);
+    m_secLightHeader = lightBody.Children().GetAt(0).as<TextBlock>();
+
+    m_edScreenLightPanel = StackPanel();
+    m_edScreenLightPanel.Spacing(8);
+    m_edLightMode = makeCombo(L"灯效模式", { L"照明", L"氛围", L"纯色", L"七彩", L"关" });
+    m_edLightMode.SelectionChanged([this](auto const&, auto const&) {
+        if (!m_syncingEditor)
+        {
+            UpdateEditorLightModeVisibility();
+            if (m_appWindow && m_appWindow.IsVisible()) ResizeToContent();
+        }
+    });
+    m_edScreenLightPanel.Children().Append(m_edLightMode);
+    m_edLightBrightRow = makeSliderRow(L"灯效亮度", 1, 15, 10, m_edLightBright, m_edLightBrightText);
+    m_edScreenLightPanel.Children().Append(m_edLightBrightRow);
     m_edLightTemp = makeCombo(L"照明色温", { L"暖光", L"标准", L"冷白" });
     m_edLightColor = makeCombo(L"纯色预设", { L"青", L"橙", L"绿", L"黄", L"红" });
-    lRow.Children().Append(m_edLightTemp);
-    Grid::SetColumn(m_edLightColor, 1); lRow.Children().Append(m_edLightColor);
-    lightBody.Children().Append(lRow);
+    m_edScreenLightPanel.Children().Append(m_edLightTemp);
+    m_edScreenLightPanel.Children().Append(m_edLightColor);
+    lightBody.Children().Append(m_edScreenLightPanel);
+
+    m_edBackLightPanel = StackPanel();
+    m_edBackLightPanel.Spacing(8);
+    m_edBackLightPanel.Visibility(Visibility::Collapsed);
+    m_edBackLightMode = makeCombo(L"灯效模式", { L"关", L"常亮", L"呼吸", L"七彩梦境", L"七彩跑马灯", L"屏幕同色" });
+    m_edBackLightMode.SelectionChanged([this](auto const&, auto const&) {
+        if (!m_syncingEditor)
+        {
+            UpdateEditorLightModeVisibility();
+            if (m_appWindow && m_appWindow.IsVisible()) ResizeToContent();
+        }
+    });
+    m_edBackLightColor = makeCombo(L"预设颜色（12 色）", { L"深蓝", L"天蓝", L"青色", L"绿色", L"浅黄", L"黄色", L"橙黄", L"橙红", L"红色", L"玫红", L"粉紫", L"紫色" });
+    m_edBackLightPanel.Children().Append(m_edBackLightMode);
+    m_edBackLightPanel.Children().Append(m_edBackLightColor);
+    lightBody.Children().Append(m_edBackLightPanel);
     ed.Children().Append(m_secLight);
 
     // 5. Audio Section
@@ -1133,34 +1226,75 @@ StackPanel SettingsWindow::BuildPresetsTab()
 StackPanel SettingsWindow::BuildSystemTab()
 {
     StackPanel tab;
-    tab.Spacing(14);
+    tab.Spacing(12);
+    auto resources = Application::Current().Resources();
+    auto secondaryBrush = resources.Lookup(box_value(L"TextFillColorSecondaryBrush")).as<Brush>();
+    auto cardBg = resources.Lookup(box_value(L"CardBackgroundFillColorDefaultBrush")).as<Brush>();
+    auto cardBorder = resources.Lookup(box_value(L"CardStrokeColorDefaultBrush")).as<Brush>();
 
-    m_monitorModelCombo = ComboBox();
-    m_monitorModelCombo.Header(box_value(L"显示器型号（支持自动识别或手动指定）"));
-    m_monitorModelCombo.HorizontalAlignment(HorizontalAlignment::Stretch);
-    m_monitorModelCombo.Items().Append(box_value(L"自动识别（推荐）"));
-    m_monitorModelCombo.Items().Append(box_value(L"Redmi G Pro 27U (2025 款 · 无 Type-C / eARC)"));
-    m_monitorModelCombo.Items().Append(box_value(L"Redmi G Pro 27U (2026 款)"));
-    m_monitorModelCombo.Items().Append(box_value(L"Redmi G Pro 32U (2026 款)"));
-    m_monitorModelCombo.SelectionChanged([this](auto const&, auto const&) {
-        if (m_syncingSystem) return;
-        static constexpr char const* kModelKeys[] = { "auto", "27u_2025", "27u_2026", "32u_2026" };
-        int idx = m_monitorModelCombo.SelectedIndex();
-        if (idx >= 0 && idx < 4)
+    auto makeCard = [&](wchar_t const* title, StackPanel& outBody) {
+        Border card;
+        card.Background(cardBg);
+        card.BorderBrush(cardBorder);
+        card.BorderThickness(Thickness{ 1, 1, 1, 1 });
+        card.CornerRadius(CornerRadius{ 8, 8, 8, 8 });
+        card.Padding(Thickness{ 14, 12, 14, 12 });
+
+        StackPanel body;
+        body.Spacing(10);
+        TextBlock hdr;
+        hdr.Text(title);
+        hdr.FontSize(13);
+        hdr.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
+        body.Children().Append(hdr);
+
+        card.Child(body);
+        outBody = body;
+        return card;
+    };
+
+    auto makeSwitchRow = [](wchar_t const* label, ToggleSwitch& outSwitch, TextBlock* outTitle = nullptr, TextBlock* subHint = nullptr) {
+        Grid row;
+        row.ColumnSpacing(12);
+        AddCol(row, GridUnitType::Star, 1);
+        AddCol(row, GridUnitType::Auto, 0);
+
+        TextBlock titleBlock;
+        titleBlock.Text(label);
+        titleBlock.FontSize(14);
+        titleBlock.TextWrapping(TextWrapping::Wrap);
+        if (outTitle) *outTitle = titleBlock;
+
+        if (subHint != nullptr)
         {
-            Config::SetMonitorModelOverride(kModelKeys[idx]);
-            if (OnReloadSettings) OnReloadSettings();
+            StackPanel textCol;
+            textCol.Spacing(2);
+            textCol.VerticalAlignment(VerticalAlignment::Center);
+            textCol.Children().Append(titleBlock);
+            textCol.Children().Append(*subHint);
+            row.Children().Append(textCol);
         }
-    });
-    tab.Children().Append(m_monitorModelCombo);
+        else
+        {
+            titleBlock.VerticalAlignment(VerticalAlignment::Center);
+            row.Children().Append(titleBlock);
+        }
 
-    m_detectedModelText = TextBlock();
-    m_detectedModelText.Text(L"当前自动识别：检测中...");
-    m_detectedModelText.FontSize(12);
-    m_detectedModelText.Opacity(0.72);
-    m_detectedModelText.TextWrapping(TextWrapping::Wrap);
-    m_detectedModelText.Margin({ 0, -8, 0, 2 });
-    tab.Children().Append(m_detectedModelText);
+        outSwitch = ToggleSwitch();
+        outSwitch.OnContent(box_value(L"开启"));
+        outSwitch.OffContent(box_value(L"关闭"));
+        outSwitch.MinWidth(0);
+        outSwitch.Padding(Thickness{ 0, 0, 0, 0 });
+        outSwitch.HorizontalAlignment(HorizontalAlignment::Right);
+        outSwitch.VerticalAlignment(VerticalAlignment::Center);
+        Grid::SetColumn(outSwitch, 1);
+        row.Children().Append(outSwitch);
+        return row;
+    };
+
+    // Card 1: Monitor Link
+    StackPanel linkBody{ nullptr };
+    tab.Children().Append(makeCard(L"显示器联动", linkBody));
 
     m_hdrDisplayCombo = ComboBox();
     m_hdrDisplayCombo.Header(box_value(L"HDR 检测目标显示器"));
@@ -1173,21 +1307,14 @@ StackPanel SettingsWindow::BuildSystemTab()
             Config::SetHdrTargetDisplayId(m_displays[idx - 1].deviceId);
         if (OnReloadSettings) OnReloadSettings();
     });
-    tab.Children().Append(m_hdrDisplayCombo);
+    linkBody.Children().Append(m_hdrDisplayCombo);
 
-    auto makeSwitch = [](wchar_t const* header) {
-        ToggleSwitch s; s.Header(box_value(header));
-        s.OnContent(box_value(L"开启")); s.OffContent(box_value(L"关闭"));
-        return s;
-    };
-
-    m_hdrAutoPresetSwitch = makeSwitch(L"Windows 切换 SDR / HDR 时自动应用当前预设对应槽位");
+    linkBody.Children().Append(makeSwitchRow(L"Windows 切换 SDR / HDR 时自动应用当前预设对应槽位", m_hdrAutoPresetSwitch));
     m_hdrAutoPresetSwitch.Toggled([this](auto const&, auto const&) {
         if (m_syncingSystem) return;
         Config::SetHdrAutoFollowPreset(m_hdrAutoPresetSwitch.IsOn());
         if (OnReloadSettings) OnReloadSettings();
     });
-    tab.Children().Append(m_hdrAutoPresetSwitch);
 
     m_volumeKeyModeCombo = ComboBox();
     m_volumeKeyModeCombo.Header(box_value(L"键盘音量键控制模式"));
@@ -1207,41 +1334,78 @@ StackPanel SettingsWindow::BuildSystemTab()
             m_syncingSystem = false;
         }
     });
-    tab.Children().Append(m_volumeKeyModeCombo);
+    linkBody.Children().Append(m_volumeKeyModeCombo);
 
-    m_startupSwitch = makeSwitch(L"开机自启动并最小化到系统托盘");
+    m_systemBrightnessHintText = TextBlock();
+    m_systemBrightnessHintText.FontSize(12);
+    m_systemBrightnessHintText.Foreground(secondaryBrush);
+    m_systemBrightnessHintText.TextWrapping(TextWrapping::Wrap);
+    linkBody.Children().Append(makeSwitchRow(
+        L"联动 Windows 系统亮度滑块（同步调节显示器背光）",
+        m_syncSystemBrightnessSwitch,
+        &m_systemBrightnessTitle,
+        &m_systemBrightnessHintText));
+    m_syncSystemBrightnessSwitch.Toggled([this](auto const&, auto const&) {
+        if (m_syncingSystem) return;
+        Config::SetSyncSystemBrightness(m_syncSystemBrightnessSwitch.IsOn());
+        if (OnReloadSettings) OnReloadSettings();
+    });
+
+    // Card 2: App & System
+    StackPanel sysBody{ nullptr };
+    tab.Children().Append(makeCard(L"应用与系统", sysBody));
+
+    sysBody.Children().Append(makeSwitchRow(L"开机自启动并最小化到系统托盘", m_startupSwitch));
     m_startupSwitch.Toggled([this](auto const&, auto const&) {
         if (m_syncingSystem) return;
         Startup::SetEnabled(m_startupSwitch.IsOn());
     });
-    tab.Children().Append(m_startupSwitch);
 
-    m_autoUpdateSwitch = makeSwitch(L"启动时自动检查新版本（仅正式版）");
+    sysBody.Children().Append(makeSwitchRow(L"启动时自动检查新版本（仅正式版）", m_autoUpdateSwitch));
     m_autoUpdateSwitch.Toggled([this](auto const&, auto const&) {
         if (m_syncingSystem) return;
         Config::SetAutoCheckUpdates(m_autoUpdateSwitch.IsOn());
     });
-    tab.Children().Append(m_autoUpdateSwitch);
 
-    StackPanel updateCard;
-    updateCard.Spacing(6);
+    Border divider;
+    divider.Height(1);
+    divider.Background(cardBorder);
+    divider.Margin(Thickness{ 0, 2, 0, 2 });
+    sysBody.Children().Append(divider);
 
-    StackPanel versionRow;
-    versionRow.Orientation(Orientation::Horizontal);
-    versionRow.Spacing(8);
+    Grid bottomRow;
+    bottomRow.ColumnSpacing(10);
+    AddCol(bottomRow, GridUnitType::Star, 1);
+    AddCol(bottomRow, GridUnitType::Auto, 0);
+
+    StackPanel verCol;
+    verCol.Spacing(2);
+    verCol.VerticalAlignment(VerticalAlignment::Center);
 
     m_versionText = TextBlock();
     m_versionText.Text(hstring(L"当前版本 v" + Config::Utf8ToWide(GPRO_APP_VERSION)));
     m_versionText.FontSize(13);
-    m_versionText.VerticalAlignment(VerticalAlignment::Center);
-    versionRow.Children().Append(m_versionText);
+    verCol.Children().Append(m_versionText);
+
+    m_updateStatusText = TextBlock();
+    m_updateStatusText.FontSize(12);
+    m_updateStatusText.Foreground(secondaryBrush);
+    m_updateStatusText.TextWrapping(TextWrapping::Wrap);
+    m_updateStatusText.Visibility(Visibility::Collapsed);
+    verCol.Children().Append(m_updateStatusText);
+    bottomRow.Children().Append(verCol);
+
+    StackPanel btnRow;
+    btnRow.Orientation(Orientation::Horizontal);
+    btnRow.Spacing(8);
+    btnRow.VerticalAlignment(VerticalAlignment::Center);
 
     m_checkUpdateBtn = Button();
     m_checkUpdateBtn.Content(box_value(L"检查更新"));
     m_checkUpdateBtn.Click([this](auto const&, auto const&) {
         if (OnCheckForUpdates) OnCheckForUpdates();
     });
-    versionRow.Children().Append(m_checkUpdateBtn);
+    btnRow.Children().Append(m_checkUpdateBtn);
 
     m_downloadUpdateBtn = Button();
     m_downloadUpdateBtn.Content(box_value(L"前往下载"));
@@ -1251,25 +1415,18 @@ StackPanel SettingsWindow::BuildSystemTab()
                                                        : L"https://github.com/lingjiameng/MiMonitorTool/releases";
         ShellExecuteW(nullptr, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     });
-    versionRow.Children().Append(m_downloadUpdateBtn);
-
-    updateCard.Children().Append(versionRow);
-
-    m_updateStatusText = TextBlock();
-    m_updateStatusText.FontSize(12);
-    m_updateStatusText.Opacity(0.75);
-    m_updateStatusText.TextWrapping(TextWrapping::Wrap);
-    m_updateStatusText.Visibility(Visibility::Collapsed);
-    updateCard.Children().Append(m_updateStatusText);
-
-    tab.Children().Append(updateCard);
+    btnRow.Children().Append(m_downloadUpdateBtn);
 
     Button openLogsBtn;
-    openLogsBtn.Content(box_value(L"打开操作日志目录"));
+    openLogsBtn.Content(box_value(L"打开日志"));
     openLogsBtn.Click([](auto const&, auto const&) {
         ShellExecuteW(nullptr, L"open", Log::DirectoryPath().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     });
-    tab.Children().Append(openLogsBtn);
+    btnRow.Children().Append(openLogsBtn);
+
+    Grid::SetColumn(btnRow, 1);
+    bottomRow.Children().Append(btnRow);
+    sysBody.Children().Append(bottomRow);
 
     return tab;
 }
@@ -1360,7 +1517,20 @@ void SettingsWindow::ApplyState(
     std::string const& presetsJson,
     std::string const& scanResultsJson)
 {
+    bool capsChanged =
+        (m_lastSnapshot.effectiveModel != state.effectiveModel) ||
+        (m_lastSnapshot.hasBackRgbLight != state.hasBackRgbLight) ||
+        (m_lastSnapshot.fpsBinaryOnly != state.fpsBinaryOnly) ||
+        (m_lastSnapshot.hasGameTimer != state.hasGameTimer) ||
+        (m_lastSnapshot.hasStopwatch != state.hasStopwatch) ||
+        (m_lastSnapshot.hasDynamicDefinition != state.hasDynamicDefinition) ||
+        (m_lastSnapshot.hasBlackStretch != state.hasBlackStretch);
     m_lastSnapshot = state;
+    if (capsChanged)
+    {
+        UpdateEditorCapabilityVisibility();
+        if (m_appWindow && m_appWindow.IsVisible()) ResizeToContent();
+    }
     if (m_detectedModelText)
     {
         std::wstring detail(state.detectedModelDetail);
@@ -1385,14 +1555,19 @@ void SettingsWindow::ApplyState(
     if (m_updateStatusText)
     {
         std::wstring msg(state.updateMessage);
-        if (msg.empty())
+        if (msg != m_lastUpdateMessage)
         {
-            m_updateStatusText.Visibility(Visibility::Collapsed);
-        }
-        else
-        {
-            m_updateStatusText.Text(hstring(msg));
-            m_updateStatusText.Visibility(Visibility::Visible);
+            m_lastUpdateMessage = msg;
+            if (msg.empty())
+            {
+                m_updateStatusText.Visibility(Visibility::Collapsed);
+            }
+            else
+            {
+                m_updateStatusText.Text(hstring(msg));
+                m_updateStatusText.Visibility(Visibility::Visible);
+            }
+            if (m_appWindow && m_appWindow.IsVisible()) ResizeToContent();
         }
     }
     if (m_bleDetail)
@@ -1520,6 +1695,12 @@ void SettingsWindow::RebuildScanResults(std::string const& json)
         }
         pos = endIp + 1;
     }
+    if (m_scanResultsPanel)
+        m_scanResultsPanel.Visibility(m_scanResultsPanel.Children().Size() > 0 ? Visibility::Visible : Visibility::Collapsed);
+    if (m_lanScanResultsPanel)
+        m_lanScanResultsPanel.Visibility(m_lanScanResultsPanel.Children().Size() > 0 ? Visibility::Visible : Visibility::Collapsed);
+    if (m_installScanResultsPanel)
+        m_installScanResultsPanel.Visibility(m_installScanResultsPanel.Children().Size() > 0 ? Visibility::Visible : Visibility::Collapsed);
     ResizeToContent();
 }
 
@@ -1533,9 +1714,6 @@ void SettingsWindow::RebuildPresetList()
     {
         auto const& p = presets[i];
         std::wstring row = Config::Utf8ToWide(p.name);
-        if (p.sdrPicture.populated && p.hdrPicture.populated) row += L"  [SDR+HDR]";
-        else if (p.hdrPicture.populated) row += L"  [HDR]";
-        else if (p.sdrPicture.populated) row += L"  [SDR]";
         if (!p.hotkey.Empty()) row += L"  (" + Config::Utf8ToWide(p.hotkey.FormatUtf8()) + L")";
         ListViewItem item;
         item.Content(box_value(row));
@@ -1595,16 +1773,21 @@ void SettingsWindow::LoadPresetIntoEditor(std::string const& id)
     m_edSniperScope.SelectedIndex(IndexOf(kSniperValues, sharedOr("sniper_scope", 0)));
     m_edSniperNight.IsOn(sharedOr("sniper_night", 0) == 1);
     m_edFpsCounter.SelectedIndex(IndexOf(kFpsValues, sharedOr("fps_counter", 0)));
+    if (m_edFpsLegacy) m_edFpsLegacy.IsOn(sharedOr("fps_counter_legacy", 0) == 1);
     m_edGameTimer.SelectedIndex(IndexOf(kTimerValues, sharedOr("game_timer", 0)));
+    if (m_edBlackStretch)
+        m_edBlackStretch.SelectedIndex(IndexOf(kBlackStretchValues, sharedOr("black_stretch", 0), 0));
     m_edStopwatch.IsOn(sharedOr("stopwatch", 0) == 1);
 
-    // Screen Light
+    // Screen Light (26/32U) & Back RGB Atmosphere Light (25-model 27U)
     m_edLightMode.SelectedIndex(std::clamp(sharedOr("light_mode", 4), 0, 4));
     int lb = std::clamp(sharedOr("light_brightness", 9), 0, 14) + 1;
     m_edLightBright.Value(lb);
     m_edLightBrightText.Text(std::to_wstring(lb));
     m_edLightTemp.SelectedIndex(std::clamp(sharedOr("light_temp", 1), 0, 2));
     m_edLightColor.SelectedIndex(std::clamp(sharedOr("light_color", 0), 0, 4));
+    if (m_edBackLightMode) m_edBackLightMode.SelectedIndex(std::clamp(sharedOr("back_light_mode", 0), 0, 5));
+    if (m_edBackLightColor) m_edBackLightColor.SelectedIndex(std::clamp(sharedOr("back_light_color", 0), 0, 11));
 
     // Audio & Source
     m_edSoundOutput.SelectedIndex(IndexOf(kSoundOutputs, sharedOr("sound_output", 0)));
@@ -1616,7 +1799,47 @@ void SettingsWindow::LoadPresetIntoEditor(std::string const& id)
 
     m_syncingEditor = false;
     LoadSlotFieldsToEditor(m_editingHdrSlot);
+    UpdateEditorCapabilityVisibility();
     UpdatePresetSectionVisibility();
+}
+
+void SettingsWindow::UpdateEditorLightModeVisibility()
+{
+    int lm = m_edLightMode ? m_edLightMode.SelectedIndex() : 4;
+    if (m_edLightBrightRow)
+        m_edLightBrightRow.Visibility((lm == 0 || lm == 2) ? Visibility::Visible : Visibility::Collapsed);
+    if (m_edLightTemp)
+        m_edLightTemp.Visibility(lm == 0 ? Visibility::Visible : Visibility::Collapsed);
+    if (m_edLightColor)
+        m_edLightColor.Visibility(lm == 2 ? Visibility::Visible : Visibility::Collapsed);
+
+    int blm = m_edBackLightMode ? m_edBackLightMode.SelectedIndex() : 0;
+    if (m_edBackLightColor)
+        m_edBackLightColor.Visibility((blm == 1 || blm == 2) ? Visibility::Visible : Visibility::Collapsed);
+}
+
+void SettingsWindow::UpdateEditorCapabilityVisibility()
+{
+    bool backRgb = m_lastSnapshot.hasBackRgbLight;
+    if (m_optLight) m_optLight.Content(box_value(backRgb ? L"氛围灯" : L"屏幕灯"));
+    if (m_secLightHeader) m_secLightHeader.Text(backRgb ? L"背部氛围灯" : L"屏幕炫彩灯");
+    if (m_edScreenLightPanel) m_edScreenLightPanel.Visibility(backRgb ? Visibility::Collapsed : Visibility::Visible);
+    if (m_edBackLightPanel) m_edBackLightPanel.Visibility(backRgb ? Visibility::Visible : Visibility::Collapsed);
+    if (m_edDynDef) m_edDynDef.Visibility(m_lastSnapshot.hasDynamicDefinition ? Visibility::Visible : Visibility::Collapsed);
+    if (m_edBlackStretch) m_edBlackStretch.Visibility(m_lastSnapshot.hasBlackStretch ? Visibility::Visible : Visibility::Collapsed);
+    if (m_edFpsCounter) m_edFpsCounter.Visibility(m_lastSnapshot.fpsBinaryOnly ? Visibility::Collapsed : Visibility::Visible);
+    if (m_edFpsLegacy) m_edFpsLegacy.Visibility(m_lastSnapshot.fpsBinaryOnly ? Visibility::Visible : Visibility::Collapsed);
+    if (m_edGameTimer) m_edGameTimer.Visibility(m_lastSnapshot.hasGameTimer ? Visibility::Visible : Visibility::Collapsed);
+    if (m_edStopwatch) m_edStopwatch.Visibility(m_lastSnapshot.hasStopwatch ? Visibility::Visible : Visibility::Collapsed);
+    if (m_edGameExtraRow)
+        m_edGameExtraRow.Visibility((m_lastSnapshot.hasBlackStretch || m_lastSnapshot.hasStopwatch) ? Visibility::Visible : Visibility::Collapsed);
+    if (m_modelHintInfo)
+    {
+        bool showHint = (m_lastSnapshot.effectiveModel == GPro::MonitorModel::Auto);
+        m_modelHintInfo.IsOpen(showHint);
+        m_modelHintInfo.Visibility(showHint ? Visibility::Visible : Visibility::Collapsed);
+    }
+    UpdateEditorLightModeVisibility();
 }
 
 void SettingsWindow::UpdatePresetSectionVisibility()
@@ -1693,7 +1916,7 @@ void SettingsWindow::LoadSlotFieldsToEditor(bool hdrSlot)
     setSlider(m_edContrast,   m_edContrastText,   std::clamp(getOr("contrast", 50), 0, 100));
     setSlider(m_edSaturation, m_edSaturationText, std::clamp(getOr("saturation", 50), 0, 100));
     setSlider(m_edHue,        m_edHueText,        std::clamp(getOr("hue", 50), 0, 100));
-    setSlider(m_edSharpness,  m_edSharpnessText,  std::clamp(getOr("sharpness", 1), 0, 100));
+    setSlider(m_edSharpness,  m_edSharpnessText,  std::clamp(getOr("sharpness", 0), 0, 100));
 }
 
 void SettingsWindow::SaveSlotFieldsFromEditor(bool hdrSlot)
@@ -1713,13 +1936,22 @@ void SettingsWindow::SaveSlotFieldsFromEditor(bool hdrSlot)
         slot.values["green_gain"] = std::clamp(static_cast<int>(std::lround(m_edGreenGain.Value())), 524, 1524);
         slot.values["blue_gain"] = std::clamp(static_cast<int>(std::lround(m_edBlueGain.Value())), 524, 1524);
     }
+    else
+    {
+        slot.values.erase("red_gain");
+        slot.values.erase("green_gain");
+        slot.values.erase("blue_gain");
+    }
     slot.values["gamut"] = kGamuts[std::clamp(m_edGamut.SelectedIndex(), 0, 5)];
     slot.values["response_time"] = kResponses[std::clamp(m_edResponse.SelectedIndex(), 0, 2)];
     slot.values["memc"] = kMemcValues[std::clamp(m_edMemc.SelectedIndex(), 0, 3)];
     if (hdrSlot)
         slot.values["hdr_tone_mapping"] = kHdrToneValues[std::clamp(m_edHdrTone.SelectedIndex(), 0, 3)];
     slot.values["light_sensor"] = m_edLightSensor.IsOn() ? 1 : 0;
-    slot.values["dynamic_definition"] = m_edDynDef.IsOn() ? 1 : 0;
+    if (m_lastSnapshot.hasDynamicDefinition)
+        slot.values["dynamic_definition"] = m_edDynDef.IsOn() ? 1 : 0;
+    else
+        slot.values.erase("dynamic_definition");
     slot.values["backlight"] = std::clamp(static_cast<int>(std::lround(m_edBacklight.Value())), 1, 100);
     slot.values["black_level"] = std::clamp(static_cast<int>(std::lround(m_edBlackLevel.Value())), 0, 100);
     slot.values["contrast"] = std::clamp(static_cast<int>(std::lround(m_edContrast.Value())), 0, 100);
@@ -1762,15 +1994,62 @@ void SettingsWindow::SaveEditorToPreset()
     p->sharedValues["dynamic_crosshair"] = m_edDynCrosshair.IsOn() ? 1 : 0;
     p->sharedValues["sniper_scope"] = kSniperValues[std::clamp(m_edSniperScope.SelectedIndex(), 0, 5)];
     p->sharedValues["sniper_night"] = m_edSniperNight.IsOn() ? 1 : 0;
-    p->sharedValues["fps_counter"] = kFpsValues[std::clamp(m_edFpsCounter.SelectedIndex(), 0, 2)];
-    p->sharedValues["game_timer"] = kTimerValues[std::clamp(m_edGameTimer.SelectedIndex(), 0, 4)];
-    p->sharedValues["stopwatch"] = m_edStopwatch.IsOn() ? 1 : 0;
+    if (m_lastSnapshot.fpsBinaryOnly && m_edFpsLegacy)
+    {
+        p->sharedValues["fps_counter_legacy"] = m_edFpsLegacy.IsOn() ? 1 : 0;
+        p->sharedValues.erase("fps_counter");
+    }
+    else
+    {
+        p->sharedValues["fps_counter"] = kFpsValues[std::clamp(m_edFpsCounter.SelectedIndex(), 0, 2)];
+        p->sharedValues.erase("fps_counter_legacy");
+    }
+    if (m_lastSnapshot.hasGameTimer)
+        p->sharedValues["game_timer"] = kTimerValues[std::clamp(m_edGameTimer.SelectedIndex(), 0, 4)];
+    else
+        p->sharedValues.erase("game_timer");
+    if (m_lastSnapshot.hasBlackStretch && m_edBlackStretch)
+        p->sharedValues["black_stretch"] = kBlackStretchValues[std::clamp(m_edBlackStretch.SelectedIndex(), 0, 3)];
+    else
+        p->sharedValues.erase("black_stretch");
+    if (m_lastSnapshot.hasStopwatch)
+        p->sharedValues["stopwatch"] = m_edStopwatch.IsOn() ? 1 : 0;
+    else
+        p->sharedValues.erase("stopwatch");
 
-    // Screen Light
-    p->sharedValues["light_mode"] = std::clamp(m_edLightMode.SelectedIndex(), 0, 4);
-    p->sharedValues["light_brightness"] = std::clamp(static_cast<int>(std::lround(m_edLightBright.Value())) - 1, 0, 14);
-    p->sharedValues["light_temp"] = std::clamp(m_edLightTemp.SelectedIndex(), 0, 2);
-    p->sharedValues["light_color"] = std::clamp(m_edLightColor.SelectedIndex(), 0, 4);
+    // Screen Light (26/32U) vs Back RGB Atmosphere Light (25-model 27U) — erase stale opposite & inactive sub-keys!
+    if (m_lastSnapshot.hasBackRgbLight && m_edBackLightMode && m_edBackLightColor)
+    {
+        int blm = std::clamp(m_edBackLightMode.SelectedIndex(), 0, 5);
+        p->sharedValues["back_light_mode"] = blm;
+        if (blm == 1 || blm == 2)
+            p->sharedValues["back_light_color"] = std::clamp(m_edBackLightColor.SelectedIndex(), 0, 11);
+        else
+            p->sharedValues.erase("back_light_color");
+        p->sharedValues.erase("light_mode");
+        p->sharedValues.erase("light_brightness");
+        p->sharedValues.erase("light_temp");
+        p->sharedValues.erase("light_color");
+    }
+    else
+    {
+        int lm = std::clamp(m_edLightMode.SelectedIndex(), 0, 4);
+        p->sharedValues["light_mode"] = lm;
+        if (lm == 0 || lm == 2)
+            p->sharedValues["light_brightness"] = std::clamp(static_cast<int>(std::lround(m_edLightBright.Value())) - 1, 0, 14);
+        else
+            p->sharedValues.erase("light_brightness");
+        if (lm == 0)
+            p->sharedValues["light_temp"] = std::clamp(m_edLightTemp.SelectedIndex(), 0, 2);
+        else
+            p->sharedValues.erase("light_temp");
+        if (lm == 2)
+            p->sharedValues["light_color"] = std::clamp(m_edLightColor.SelectedIndex(), 0, 4);
+        else
+            p->sharedValues.erase("light_color");
+        p->sharedValues.erase("back_light_mode");
+        p->sharedValues.erase("back_light_color");
+    }
 
     // Audio & Source
     p->sharedValues["sound_output"] = kSoundOutputs[std::clamp(m_edSoundOutput.SelectedIndex(), 0, 2)];
@@ -1810,18 +2089,18 @@ void SettingsWindow::CopySelectedShareCode()
         ShowPresetActionFeedback(InfoBarSeverity::Warning, L"未找到当前选中的预设。");
         return;
     }
-    std::string code = m_store.ExportShareCode(
+    std::string shareText = m_store.ExportShareText(
         m_selectedPresetId, m_lastSnapshot.effectiveModel, m_lastSnapshot.monitor.osMajor);
-    if (code.empty())
+    if (shareText.empty())
     {
         ShowPresetActionFeedback(InfoBarSeverity::Error, L"生成分享码失败。");
         return;
     }
-    std::wstring codeW = Config::Utf8ToWide(code);
-    if (SetClipboardTextW(m_hwnd, codeW))
+    std::wstring shareTextW = Config::Utf8ToWide(shareText);
+    if (SetClipboardTextW(m_hwnd, shareTextW))
     {
         std::wstring msg = L"已复制「" + Config::Utf8ToWide(p->name) + L"」分享码（" +
-            std::to_wstring(code.size()) + L" 字符），可直接粘贴到评论区或群聊。";
+            std::to_wstring(shareTextW.size()) + L" 字），可直接粘贴到评论区或群聊。";
         ShowPresetActionFeedback(InfoBarSeverity::Success, msg);
     }
     else
@@ -1955,6 +2234,68 @@ void SettingsWindow::SyncSystemSwitches()
     }
     m_hdrAutoPresetSwitch.IsOn(Config::HdrAutoFollowPreset());
     m_volumeKeyModeCombo.SelectedIndex(Config::VolumeKeyCaptureMode());
+    if (m_syncSystemBrightnessSwitch)
+    {
+        bool enabled = Config::SyncSystemBrightness();
+        m_syncSystemBrightnessSwitch.IsOn(enabled);
+        auto applyAvailability = [this](bool available) {
+            bool currentEnabled = Config::SyncSystemBrightness();
+            bool canToggle = available || currentEnabled;
+            if (m_syncSystemBrightnessSwitch)
+                m_syncSystemBrightnessSwitch.IsEnabled(canToggle);
+            if (m_systemBrightnessTitle)
+                m_systemBrightnessTitle.Opacity(canToggle ? 1.0 : 0.45);
+            if (m_systemBrightnessHintText)
+            {
+                m_systemBrightnessHintText.Opacity(canToggle ? 1.0 : 0.65);
+                m_systemBrightnessHintText.Text(available
+                    ? L"已检测到 WMI 亮度接口：拖动系统亮度滑块或按快捷键时同步调节背光（需保持内置屏开启/扩展）。"
+                    : L"当前设备未检测到系统原生亮度接口（通常仅笔记本/一体机内置屏支持）。");
+            }
+        };
+        if (m_cachedSystemBrightnessAvailable.has_value())
+        {
+            applyAvailability(*m_cachedSystemBrightnessAvailable);
+        }
+        else
+        {
+            m_syncSystemBrightnessSwitch.IsEnabled(enabled);
+            if (m_systemBrightnessTitle)
+                m_systemBrightnessTitle.Opacity(enabled ? 1.0 : 0.45);
+            if (m_systemBrightnessHintText)
+            {
+                m_systemBrightnessHintText.Opacity(enabled ? 1.0 : 0.65);
+                m_systemBrightnessHintText.Text(L"正在检测系统原生亮度接口…");
+            }
+        }
+
+        uint64_t gen = ++m_brightnessProbeGen;
+        auto dq = m_window ? m_window.DispatcherQueue() : nullptr;
+        auto alive = m_alive;
+        if (dq)
+        {
+            SystemBrightnessMonitor::ProbeAvailabilityAsync([this, alive, dq, gen](bool available) {
+                dq.TryEnqueue([this, alive, gen, available] {
+                    if (!alive->load() || gen != m_brightnessProbeGen.load()) return;
+                    m_cachedSystemBrightnessAvailable = available;
+                    bool currentEnabled = Config::SyncSystemBrightness();
+                    bool canToggle = available || currentEnabled;
+                    if (m_syncSystemBrightnessSwitch)
+                        m_syncSystemBrightnessSwitch.IsEnabled(canToggle);
+                    if (m_systemBrightnessTitle)
+                        m_systemBrightnessTitle.Opacity(canToggle ? 1.0 : 0.45);
+                    if (m_systemBrightnessHintText)
+                    {
+                        m_systemBrightnessHintText.Opacity(canToggle ? 1.0 : 0.65);
+                        m_systemBrightnessHintText.Text(available
+                            ? L"已检测到 WMI 亮度接口：拖动系统亮度滑块或按快捷键时同步调节背光（需保持内置屏开启/扩展）。"
+                            : L"当前设备未检测到系统原生亮度接口（通常仅笔记本/一体机内置屏支持）。");
+                    }
+                    if (IsVisible()) ResizeToContent();
+                });
+            });
+        }
+    }
     m_startupSwitch.IsOn(Startup::IsEnabled().value_or(false));
     if (m_autoUpdateSwitch) m_autoUpdateSwitch.IsOn(Config::AutoCheckUpdates());
     m_syncingSystem = false;
@@ -1964,6 +2305,7 @@ void SettingsWindow::SyncSystemSwitches()
 void SettingsWindow::Show(int initialTab)
 {
     SyncSystemSwitches();
+    UpdateEditorCapabilityVisibility();
     bool wasVisible = m_appWindow.IsVisible();
     if (!wasVisible)
     {

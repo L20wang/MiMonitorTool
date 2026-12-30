@@ -2,7 +2,10 @@
 
 #include <windows.h>
 
+#include <atomic>
 #include <functional>
+#include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -61,6 +64,8 @@ private:
     void LoadSlotFieldsToEditor(bool hdrSlot);
     void SaveSlotFieldsFromEditor(bool hdrSlot);
     void UpdatePresetSectionVisibility();
+    void UpdateEditorLightModeVisibility();
+    void UpdateEditorCapabilityVisibility();
     void ShowPresetActionFeedback(winrt::Microsoft::UI::Xaml::Controls::InfoBarSeverity severity, std::wstring const& message);
     void CopySelectedShareCode();
     void ImportShareCodeFromInput();
@@ -182,15 +187,24 @@ private:
     winrt::Microsoft::UI::Xaml::Controls::ComboBox m_edSniperScope{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_edSniperNight{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ComboBox m_edFpsCounter{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_edFpsLegacy{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ComboBox m_edGameTimer{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::Grid m_edGameExtraRow{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::ComboBox m_edBlackStretch{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_edStopwatch{ nullptr };
 
-    // Screen Light
+    // Screen Light (26/32U) & Back RGB Atmosphere Light (25-model 27U)
+    winrt::Microsoft::UI::Xaml::Controls::TextBlock m_secLightHeader{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::StackPanel m_edScreenLightPanel{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::Grid m_edLightBrightRow{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ComboBox m_edLightMode{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::Slider m_edLightBright{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::TextBlock m_edLightBrightText{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ComboBox m_edLightTemp{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ComboBox m_edLightColor{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::StackPanel m_edBackLightPanel{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::ComboBox m_edBackLightMode{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::ComboBox m_edBackLightColor{ nullptr };
 
     // Audio & Source
     winrt::Microsoft::UI::Xaml::Controls::ComboBox m_edSoundOutput{ nullptr };
@@ -202,6 +216,7 @@ private:
     winrt::Microsoft::UI::Xaml::Controls::Border m_shareImportCard{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::TextBox m_shareCodeInput{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::InfoBar m_presetActionInfo{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::InfoBar m_modelHintInfo{ nullptr };
 
     // System Tab
     std::vector<HdrMonitor::DisplayInfo> m_displays;
@@ -210,11 +225,18 @@ private:
     winrt::Microsoft::UI::Xaml::Controls::ComboBox m_hdrDisplayCombo{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_hdrAutoPresetSwitch{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ComboBox m_volumeKeyModeCombo{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_syncSystemBrightnessSwitch{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::TextBlock m_systemBrightnessTitle{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::TextBlock m_systemBrightnessHintText{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_startupSwitch{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_autoUpdateSwitch{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::TextBlock m_versionText{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::Button m_checkUpdateBtn{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::Button m_downloadUpdateBtn{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::TextBlock m_updateStatusText{ nullptr };
+    std::wstring m_lastUpdateMessage;
     bool m_syncingSystem{ false };
+    std::shared_ptr<std::atomic<bool>> m_alive{ std::make_shared<std::atomic<bool>>(true) };
+    std::atomic<uint64_t> m_brightnessProbeGen{ 0 };
+    std::optional<bool> m_cachedSystemBrightnessAvailable;
 };
