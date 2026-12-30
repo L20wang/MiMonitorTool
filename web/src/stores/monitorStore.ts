@@ -57,9 +57,12 @@ let pollTimer: number | null = null
 let pollingInFlight = false
 const debounceTimers = new Map<string, number>()
 let initialWebHash = ''
-let reloadScheduled = false
+let latestWebHash = ''
+let dismissedWebHash = ''
 let listenersBound = false
 let lastVersionCheckAt = 0
+
+export const webUpdateAvailable = ref(false)
 
 export const effectiveModel = computed<MonitorModel>(() =>
   detectMonitorModel(monitor.modelId, monitor.marketName || deviceName.value, modelOverride.value),
@@ -207,8 +210,18 @@ function bindLifecycleListeners(): void {
   })
 }
 
+export function applyWebUpdate(): void {
+  stopPolling()
+  window.location.reload()
+}
+
+export function dismissWebUpdate(): void {
+  dismissedWebHash = latestWebHash
+  webUpdateAvailable.value = false
+}
+
 async function checkForWebUpdate(force: boolean): Promise<void> {
-  if (isMock || reloadScheduled) return
+  if (isMock) return
   const now = Date.now()
   if (!force && now - lastVersionCheckAt < 10_000) return
   lastVersionCheckAt = now
@@ -221,10 +234,10 @@ async function checkForWebUpdate(force: boolean): Promise<void> {
       return
     }
     if (info.webHash !== initialWebHash) {
-      reloadScheduled = true
-      stopPolling()
-      showToast('检测到新版控制台，正在更新…', 'info', 2500)
-      window.setTimeout(() => window.location.reload(), 600)
+      latestWebHash = info.webHash
+      if (dismissedWebHash !== info.webHash) {
+        webUpdateAvailable.value = true
+      }
     }
   } catch {
     // Ignore transient network failures during background version check

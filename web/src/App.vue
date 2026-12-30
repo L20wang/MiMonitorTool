@@ -7,8 +7,10 @@ import PictureGameTab from './components/PictureGameTab.vue'
 import LightPresetTab from './components/LightPresetTab.vue'
 import {
   activeTab,
+  applyWebUpdate,
   authPhase,
   deviceVersion,
+  dismissWebUpdate,
   effectiveModelLabel,
   initStore,
   isDemoMode,
@@ -17,6 +19,7 @@ import {
   online,
   refreshState,
   toast,
+  webUpdateAvailable,
   type TabKey,
 } from './stores/monitorStore.ts'
 
@@ -113,6 +116,32 @@ onMounted(() => {
             >
               刷新
             </button>
+          </div>
+        </div>
+
+        <div
+          v-if="webUpdateAvailable"
+          role="status"
+          class="border-t border-blue-500/30 bg-blue-500/15"
+        >
+          <div class="max-w-5xl mx-auto px-4 py-2 flex items-center justify-between gap-2 text-xs">
+            <span class="text-blue-100">检测到新版控制台，刷新后生效</span>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                class="h-7 px-2.5 rounded-lg bg-blue-500 hover:bg-blue-400 text-white font-medium cursor-pointer"
+                @click="applyWebUpdate"
+              >
+                立即更新
+              </button>
+              <button
+                type="button"
+                class="h-7 px-2 rounded-lg bg-white/10 hover:bg-white/15 text-slate-200 cursor-pointer"
+                @click="dismissWebUpdate"
+              >
+                稍后
+              </button>
+            </div>
           </div>
         </div>
       </header>
