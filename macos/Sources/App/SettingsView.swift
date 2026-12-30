@@ -353,7 +353,7 @@ struct SettingsView: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(preset.name).font(.system(size: 13, weight: .medium))
-                            Text("分组：\(preset.options.summaryText) · SDR \(preset.sdr.count) · HDR \(preset.hdr.count)")
+                            Text("分组：\(preset.options.summaryText)")
                                 .font(.system(size: 11))
                                 .foregroundStyle(.secondary)
                         }

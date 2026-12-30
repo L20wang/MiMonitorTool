@@ -857,9 +857,12 @@ namespace GPro
             pos += nameLen;
             if (p.name.empty()) p.name = "导入预设";
 
-            if (!ReadShareSection(data, pos, end, p.sdrPicture.values)) return BinaryDecodeStatus::Corrupt;
-            if (!ReadShareSection(data, pos, end, p.hdrPicture.values)) return BinaryDecodeStatus::Corrupt;
-            if (!ReadShareSection(data, pos, end, p.sharedValues)) return BinaryDecodeStatus::Corrupt;
+            std::map<std::string, int> sdrDiff;
+            std::map<std::string, int> hdrDiff;
+            std::map<std::string, int> sharedDiff;
+            if (!ReadShareSection(data, pos, end, sdrDiff)) return BinaryDecodeStatus::Corrupt;
+            if (!ReadShareSection(data, pos, end, hdrDiff)) return BinaryDecodeStatus::Corrupt;
+            if (!ReadShareSection(data, pos, end, sharedDiff)) return BinaryDecodeStatus::Corrupt;
 
             if (hasExt)
             {
@@ -877,14 +880,75 @@ namespace GPro
                 return BinaryDecodeStatus::Corrupt;
             }
 
-            p.sdrPicture.populated = !p.sdrPicture.values.empty();
-            p.hdrPicture.populated = !p.hdrPicture.values.empty();
-            outPreset = std::move(p);
             bool unknownModel = false;
-            outMeta.sourceModel = ShareCodeToModel(modelCode, unknownModel);
+            MonitorModel sourceModel = ShareCodeToModel(modelCode, unknownModel);
+            if (p.options.picture)
+            {
+                p.sdrPicture.values = DefaultPictureSlotValues(sourceModel, false);
+                for (auto const& [k, v] : sdrDiff) p.sdrPicture.values[k] = v;
+                p.sdrPicture.populated = true;
+
+                p.hdrPicture.values = DefaultPictureSlotValues(sourceModel, true);
+                for (auto const& [k, v] : hdrDiff) p.hdrPicture.values[k] = v;
+                p.hdrPicture.populated = true;
+            }
+            else
+            {
+                p.sdrPicture.values.clear();
+                p.sdrPicture.populated = false;
+                p.hdrPicture.values.clear();
+                p.hdrPicture.populated = false;
+            }
+
+            p.sharedValues = DefaultSharedValues(sourceModel, p.options);
+            for (auto const& [k, v] : sharedDiff) p.sharedValues[k] = v;
+
+            outPreset = std::move(p);
+            outMeta.sourceModel = sourceModel;
             outMeta.sourceOsMajor = static_cast<int>(osMajor);
             outMeta.unknownSourceModel = unknownModel;
             return BinaryDecodeStatus::Ok;
+        }
+
+        void PruneInactiveSharedSubkeys(std::map<std::string, int>& shared)
+        {
+            if (auto it = shared.find("light_mode"); it != shared.end())
+            {
+                int lm = it->second;
+                if (lm != 0 && lm != 2) shared.erase("light_brightness");
+                if (lm != 0) shared.erase("light_temp");
+                if (lm != 2) shared.erase("light_color");
+            }
+            else
+            {
+                shared.erase("light_brightness");
+                shared.erase("light_temp");
+                shared.erase("light_color");
+            }
+
+            if (auto it = shared.find("back_light_mode"); it != shared.end())
+            {
+                int blm = it->second;
+                if (blm != 1 && blm != 2) shared.erase("back_light_color");
+            }
+            else
+            {
+                shared.erase("back_light_color");
+            }
+        }
+
+        std::map<std::string, int> DiffFromDefaults(
+            std::map<std::string, int> const& full,
+            std::map<std::string, int> const& defaults)
+        {
+            std::map<std::string, int> diff;
+            for (auto const& [k, v] : full)
+            {
+                auto it = defaults.find(k);
+                if (it == defaults.end() || it->second != v)
+                    diff[k] = v;
+            }
+            return diff;
         }
 
         size_t FindPrefixCaseInsensitive(std::string_view text, size_t from)
@@ -978,6 +1042,7 @@ namespace GPro
                 }
                 clean.sharedValues[k] = *clamped;
             }
+            PruneInactiveSharedSubkeys(clean.sharedValues);
 
             size_t keptCount = clean.sdrPicture.values.size() +
                                clean.hdrPicture.values.size() +
@@ -1172,6 +1237,74 @@ namespace GPro
         return opts;
     }
 
+    std::map<std::string, int> DefaultPictureSlotValues(MonitorModel model, bool isHdr)
+    {
+        std::map<std::string, int> out = {
+            { "picture_mode", isHdr ? 18 : 14 },
+            { "light_sensor", 0 },
+            { "backlight", isHdr ? 80 : 50 },
+            { "black_level", 50 },
+            { "contrast", 50 },
+            { "saturation", 50 },
+            { "hue", 50 },
+            { "sharpness", 0 },
+            { "color_temp", 1 },
+            { "local_dimming", isHdr ? 2 : 0 },
+            { "memc", 0 },
+            { "response_time", 2 },
+            { "gamut", 0 },
+        };
+        if (isHdr)
+            out["hdr_tone_mapping"] = 0;
+        if (model != MonitorModel::Auto && CapabilitiesFor(model).hasDynamicDefinition)
+            out["dynamic_definition"] = 0;
+        return out;
+    }
+
+    std::map<std::string, int> DefaultSharedValues(MonitorModel model, PresetOptions const& options)
+    {
+        std::map<std::string, int> out;
+        if (options.displaySync)
+        {
+            out["freesync"] = 0;
+            out["mode_320"] = 0;
+        }
+        if (options.gameTools)
+        {
+            out["crosshair"] = 0;
+            out["dynamic_crosshair"] = 0;
+            out["sniper_scope"] = 0;
+            out["sniper_night"] = 0;
+            if (model != MonitorModel::Auto)
+            {
+                auto caps = CapabilitiesFor(model);
+                if (!caps.fpsBinaryOnly) out["fps_counter"] = 0;
+                if (caps.fpsBinaryOnly) out["fps_counter_legacy"] = 0;
+                if (caps.hasGameTimer) out["game_timer"] = 0;
+                if (caps.hasBlackStretch) out["black_stretch"] = 0;
+                if (caps.hasStopwatch) out["stopwatch"] = 0;
+            }
+        }
+        if (options.screenLight && model != MonitorModel::Auto)
+        {
+            if (CapabilitiesFor(model).hasBackRgbLight)
+                out["back_light_mode"] = 0;
+            else
+                out["light_mode"] = 4;
+        }
+        if (options.audio)
+        {
+            out["sound_output"] = 0;
+            out["volume"] = 20;
+            out["muted"] = 0;
+        }
+        if (options.inputSource)
+        {
+            out["source"] = 29;
+        }
+        return out;
+    }
+
     PresetGroup SanitizePresetForExport(PresetGroup const& preset, MonitorModel sourceModel)
     {
         PresetGroup out = preset;
@@ -1207,6 +1340,7 @@ namespace GPro
                 sharedClean[k] = *clamped;
             }
         }
+        PruneInactiveSharedSubkeys(sharedClean);
         out.sharedValues = std::move(sharedClean);
         return out;
     }
@@ -1290,6 +1424,7 @@ namespace GPro
                     ++it;
             }
         }
+        PruneInactiveSharedSubkeys(shared);
         return shared;
     }
 
@@ -1723,9 +1858,18 @@ namespace GPro
         bin.push_back(static_cast<uint8_t>(truncName.size()));
         bin.insert(bin.end(), truncName.begin(), truncName.end());
 
-        WriteShareSection(bin, clean.sdrPicture.values);
-        WriteShareSection(bin, clean.hdrPicture.values);
-        WriteShareSection(bin, clean.sharedValues);
+        std::map<std::string, int> sdrDiff;
+        std::map<std::string, int> hdrDiff;
+        if (clean.options.picture)
+        {
+            sdrDiff = DiffFromDefaults(clean.sdrPicture.values, DefaultPictureSlotValues(sourceModel, false));
+            hdrDiff = DiffFromDefaults(clean.hdrPicture.values, DefaultPictureSlotValues(sourceModel, true));
+        }
+        auto sharedDiff = DiffFromDefaults(clean.sharedValues, DefaultSharedValues(sourceModel, clean.options));
+
+        WriteShareSection(bin, sdrDiff);
+        WriteShareSection(bin, hdrDiff);
+        WriteShareSection(bin, sharedDiff);
 
         uint16_t crc = Crc16CcittFalse(bin, bin.size());
         bin.push_back(static_cast<uint8_t>((crc >> 8) & 0xFF));
@@ -2082,9 +2226,17 @@ namespace GPro
         p.name = MakeUniqueName(name.empty() ? "自定义预设" : name);
         p.options = options;
         if (isHdr)
+        {
             p.hdrPicture = CapturePictureSlot(state, true, model);
+            p.sdrPicture.values = DefaultPictureSlotValues(model, false);
+            p.sdrPicture.populated = true;
+        }
         else
+        {
             p.sdrPicture = CapturePictureSlot(state, false, model);
+            p.hdrPicture.values = DefaultPictureSlotValues(model, true);
+            p.hdrPicture.populated = true;
+        }
         p.sharedValues = CaptureSharedValues(state, model);
         p.showInQuickPanel = true;
         std::string id = p.id;

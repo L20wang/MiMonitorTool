@@ -105,7 +105,7 @@ static int TestPresetEngine()
     CHECK(hdrPayload.at("local_dimming") == 3);
     CHECK(hdrPayload.at("hdr_tone_mapping") == 1);
 
-    // Cross-slot fallback: SDR-only snapshot applied under HDR routes ONLY picture_mode (no backlight leak)
+    // Snapshot fills active SDR slot from live state and opposite HDR slot from model defaults
     MonitorState snap{};
     snap.source = 29;
     snap.pictureMode = 14;
@@ -113,20 +113,35 @@ static int TestPresetEngine()
     snap.localDimming = 0;
     snap.volume = 22;
     PresetOptions opts{ true, false, false, false, true, true };
-    auto customId = store.CreateFromSnapshot("仅SDR快照", snap, false, opts);
+    auto customId = store.CreateFromSnapshot("双槽快照", snap, false, opts);
     auto const* custom = store.FindById(customId);
     CHECK(custom != nullptr);
-    CHECK(custom->sdrPicture.populated && !custom->hdrPicture.populated);
+    CHECK(custom->sdrPicture.populated && custom->hdrPicture.populated);
 
     auto customSdr = ComposePresetPayload(*custom, false);
     CHECK(customSdr.at("backlight") == 35);
     CHECK(customSdr.at("source") == 29);
     CHECK(customSdr.at("volume") == 22);
 
-    auto customHdr = ComposePresetPayload(*custom, true);
-    CHECK(customHdr.at("picture_mode") == 18); // Routed 14 -> 18
-    CHECK(customHdr.count("backlight") == 0);  // SDR backlight MUST NOT leak into HDR!
-    CHECK(customHdr.at("source") == 29);
+    auto customHdrDefault = ComposePresetPayload(*custom, true);
+    CHECK(customHdrDefault.at("picture_mode") == 18);
+    CHECK(customHdrDefault.at("backlight") == 80);
+    CHECK(customHdrDefault.at("local_dimming") == 2);
+    CHECK(customHdrDefault.at("hdr_tone_mapping") == 0);
+    CHECK(customHdrDefault.at("source") == 29);
+
+    // Cross-slot fallback (e.g. single-slot baseline): SDR-only routes ONLY picture_mode (no backlight leak)
+    PresetGroup sdrOnly;
+    sdrOnly.id = "sdr_only_baseline";
+    sdrOnly.name = "单槽基线";
+    sdrOnly.options = opts;
+    sdrOnly.sdrPicture = custom->sdrPicture;
+    sdrOnly.hdrPicture.populated = false;
+    sdrOnly.sharedValues = custom->sharedValues;
+    auto fallbackHdr = ComposePresetPayload(sdrOnly, true);
+    CHECK(fallbackHdr.at("picture_mode") == 18);
+    CHECK(fallbackHdr.count("backlight") == 0);
+    CHECK(fallbackHdr.at("source") == 29);
 
     // Update HDR slot from live HDR state
     snap.pictureMode = 18;
@@ -529,11 +544,11 @@ static int TestPresetUpgradeAndShare()
     CHECK(cleanedCt.sdrPicture.values.count("green_gain") == 0);
     CHECK(cleanedCt.sdrPicture.values.count("blue_gain") == 0);
 
-    // Exact cross-platform golden share code vector (4-byte header: v1, 32u_2026, OS4, ForceSdr)
-    const std::string expectedGolden = "GPROU:EQMECQzlpJzpl7TmiqTnnLwIAQ4DFgkDCvwHC-gHDLYHDQETAwQBEgMoDQIOAAMrACwELQKakg";
+    // Exact cross-platform golden share code vector (4-byte header: v1, 32u_2026, OS4, ForceSdr, default-diff)
+    const std::string expectedGolden = "GPROU:EQMECQzlpJzpl7TmiqTnnLwHAxYJAwr8BwvoBwy2Bw0BEwMBAygDKwAsBC0Cjwk";
     std::string code = PresetStore::EncodeShareCode(golden, MonitorModel::RedmiGPro32U_2026, 4);
     CHECK(code == expectedGolden);
-    CHECK(code.size() <= 120);
+    CHECK(code.size() <= 80);
 
     // Prose extraction & line-wrapped extraction
     std::string err;
@@ -545,9 +560,16 @@ static int TestPresetUpgradeAndShare()
     CHECK(proseDecoded->first.name == "夜间护眼");
     CHECK(proseDecoded->first.systemHdr == SystemHdrAction::ForceSdr);
     CHECK(proseDecoded->first.sdrPicture.values.at("red_gain") == 1020);
+    CHECK(proseDecoded->first.sdrPicture.values.at("contrast") == 50);
     CHECK(proseDecoded->first.sdrPicture.values.count("hdr_tone_mapping") == 0);
+    CHECK(proseDecoded->first.hdrPicture.values.at("backlight") == 40);
+    CHECK(proseDecoded->first.hdrPicture.values.at("local_dimming") == 2);
+    CHECK(proseDecoded->first.hdrPicture.values.count("red_gain") == 0);
     CHECK(proseDecoded->first.sharedValues.count("volume") == 0);
+    CHECK(proseDecoded->first.sharedValues.at("light_mode") == 0);
     CHECK(proseDecoded->first.sharedValues.at("light_brightness") == 4);
+    CHECK(proseDecoded->first.sharedValues.at("light_temp") == 2);
+    CHECK(proseDecoded->first.sharedValues.count("light_color") == 0);
 
     std::string wrapped = code.substr(0, 28) + "\r\n  " + code.substr(28);
     auto wrappedDecoded = PresetStore::DecodeShareCode("看这里：\n" + wrapped + "\n结束", &err);
@@ -822,6 +844,112 @@ static int TestPresetUpgradeAndShare()
     CHECK(payload25.count("light_temp") == 0);
     CHECK(payload25.count("light_color") == 0);
     CHECK(payload25.count("fps_counter") == 0);
+
+    // 9. Dual-slot CreateFromSnapshot fills opposite slot with model defaults (no 32U keys on 27U 2025)
+    CHECK(cap25->hdrPicture.populated && cap25->hdrPicture.values.at("picture_mode") == 18 &&
+          cap25->hdrPicture.values.at("backlight") == 80 && cap25->hdrPicture.values.count("dynamic_definition") == 0);
+    CHECK(cap32->hdrPicture.populated && cap32->hdrPicture.values.at("picture_mode") == 18 &&
+          cap32->hdrPicture.values.at("backlight") == 80 && cap32->hdrPicture.values.at("dynamic_definition") == 0);
+    std::string cap25Share = PresetStore::EncodeShareCode(*cap25, MonitorModel::RedmiGPro27U_2025, 3);
+    PresetStore cap25Target;
+    auto cap25Imp = cap25Target.ImportFromShareCode(cap25Share, MonitorModel::RedmiGPro27U_2025, 3);
+    CHECK(cap25Imp.ok && cap25Imp.droppedUnsupportedKeys == 0);
+
+    // 10. All-default multi-group preset compresses tightly and round-trips losslessly
+    PresetOptions fiveOpts{ true, true, true, true, true, false };
+    PresetGroup all5;
+    all5.id = "all5";
+    all5.name = "极简";
+    all5.options = fiveOpts;
+    all5.sdrPicture.populated = true;
+    all5.sdrPicture.values = DefaultPictureSlotValues(MonitorModel::RedmiGPro32U_2026, false);
+    all5.hdrPicture.populated = true;
+    all5.hdrPicture.values = DefaultPictureSlotValues(MonitorModel::RedmiGPro32U_2026, true);
+    all5.sharedValues = DefaultSharedValues(MonitorModel::RedmiGPro32U_2026, fiveOpts);
+    all5.sharedValues["black_stretch"] = 3;
+    all5.sharedValues["freesync"] = 1;
+    std::string all5Code = PresetStore::EncodeShareCode(all5, MonitorModel::RedmiGPro32U_2026, 4);
+    CHECK(all5Code.size() <= 40);
+    auto all5Dec = PresetStore::DecodeShareCode(all5Code, &err);
+    CHECK(all5Dec.has_value());
+    CHECK(all5Dec->first.sharedValues.at("black_stretch") == 3);
+    CHECK(all5Dec->first.sharedValues.at("freesync") == 1);
+    CHECK(all5Dec->first.sharedValues.at("volume") == 20);
+    CHECK(all5Dec->first.sharedValues.at("light_mode") == 4);
+    CHECK(all5Dec->first.sharedValues.count("light_brightness") == 0);
+    CHECK(all5Dec->first.sdrPicture.values.at("backlight") == 50);
+    CHECK(all5Dec->first.hdrPicture.values.at("backlight") == 80);
+    CHECK(all5Dec->first.sdrPicture.values.at("dynamic_definition") == 0);
+
+    // 11. Branching sub-key pruning rules (screen light & back RGB light)
+    PresetGroup lightOff;
+    lightOff.name = "关灯";
+    lightOff.options = { false, false, false, true, false, false };
+    lightOff.sharedValues = { { "light_mode", 4 }, { "light_brightness", 10 }, { "light_temp", 1 }, { "light_color", 2 } };
+    auto lightOffClean = SanitizePresetForExport(lightOff, MonitorModel::RedmiGPro32U_2026);
+    CHECK(lightOffClean.sharedValues.size() == 1 && lightOffClean.sharedValues.at("light_mode") == 4);
+    auto decOff = PresetStore::DecodeShareCode(PresetStore::EncodeShareCode(lightOff, MonitorModel::RedmiGPro32U_2026), &err);
+    CHECK(decOff.has_value() && decOff->first.sharedValues.size() == 1 && decOff->first.sharedValues.at("light_mode") == 4);
+
+    PresetGroup lightSolid;
+    lightSolid.name = "纯色";
+    lightSolid.options = { false, false, false, true, false, false };
+    lightSolid.sharedValues = { { "light_mode", 2 }, { "light_brightness", 7 }, { "light_temp", 1 }, { "light_color", 3 } };
+    auto lightSolidClean = SanitizePresetForExport(lightSolid, MonitorModel::RedmiGPro32U_2026);
+    CHECK(lightSolidClean.sharedValues.at("light_brightness") == 7 && lightSolidClean.sharedValues.at("light_color") == 3);
+    CHECK(lightSolidClean.sharedValues.count("light_temp") == 0);
+    auto decSolid = PresetStore::DecodeShareCode(PresetStore::EncodeShareCode(lightSolid, MonitorModel::RedmiGPro32U_2026), &err);
+    CHECK(decSolid.has_value() && decSolid->first.sharedValues.at("light_brightness") == 7 &&
+          decSolid->first.sharedValues.at("light_color") == 3 && decSolid->first.sharedValues.count("light_temp") == 0);
+
+    PresetGroup lightWarm;
+    lightWarm.name = "照明";
+    lightWarm.options = { false, false, false, true, false, false };
+    lightWarm.sharedValues = { { "light_mode", 0 }, { "light_brightness", 5 }, { "light_temp", 2 }, { "light_color", 3 } };
+    auto lightWarmClean = SanitizePresetForExport(lightWarm, MonitorModel::RedmiGPro32U_2026);
+    CHECK(lightWarmClean.sharedValues.at("light_brightness") == 5 && lightWarmClean.sharedValues.at("light_temp") == 2);
+    CHECK(lightWarmClean.sharedValues.count("light_color") == 0);
+
+    PresetGroup backOff;
+    backOff.name = "背灯关";
+    backOff.options = { false, false, false, true, false, false };
+    backOff.sharedValues = { { "back_light_mode", 0 }, { "back_light_color", 5 } };
+    CHECK(SanitizePresetForExport(backOff, MonitorModel::RedmiGPro27U_2025).sharedValues.count("back_light_color") == 0);
+
+    PresetGroup backBreathe;
+    backBreathe.name = "背灯呼吸";
+    backBreathe.options = { false, false, false, true, false, false };
+    backBreathe.sharedValues = { { "back_light_mode", 2 }, { "back_light_color", 5 } };
+    auto decBack = PresetStore::DecodeShareCode(PresetStore::EncodeShareCode(backBreathe, MonitorModel::RedmiGPro27U_2025), &err);
+    CHECK(decBack.has_value() && decBack->first.sharedValues.at("back_light_mode") == 2 &&
+          decBack->first.sharedValues.at("back_light_color") == 5);
+
+    // 12. Real user 日常办公 scenario (32U, OS3, ForceSdr, dual slots kept)
+    PresetGroup userOffice;
+    userOffice.name = "日常办公";
+    userOffice.systemHdr = SystemHdrAction::ForceSdr;
+    userOffice.options = { true, true, false, false, false, false };
+    userOffice.sdrPicture.populated = true;
+    userOffice.sdrPicture.values = {
+        { "picture_mode", 10 }, { "light_sensor", 1 }, { "backlight", 34 }, { "black_level", 50 },
+        { "contrast", 50 }, { "saturation", 50 }, { "hue", 50 }, { "sharpness", 0 }, { "color_temp", 1 },
+        { "local_dimming", 1 }, { "dynamic_definition", 0 }, { "memc", 0 }, { "response_time", 2 }, { "gamut", 3 }
+    };
+    userOffice.hdrPicture.populated = true;
+    userOffice.hdrPicture.values = {
+        { "picture_mode", 18 }, { "light_sensor", 0 }, { "backlight", 65 }, { "black_level", 50 },
+        { "contrast", 50 }, { "saturation", 50 }, { "hue", 50 }, { "sharpness", 1 }, { "color_temp", 1 },
+        { "local_dimming", 2 }, { "hdr_tone_mapping", 0 }, { "dynamic_definition", 0 }, { "memc", 0 }, { "response_time", 2 }, { "gamut", 0 }
+    };
+    userOffice.sharedValues = { { "freesync", 1 }, { "mode_320", 0 } };
+    std::string userCode = PresetStore::EncodeShareCode(userOffice, MonitorModel::RedmiGPro32U_2026, 3);
+    CHECK(userCode == "GPROU:EQMDAwzml6XluLjlip7lhawFAQoCAQMiDQETAwIDQQgBASEBpP8");
+    CHECK(userCode.size() <= 64);
+    auto uDec = PresetStore::DecodeShareCode(userCode, &err);
+    CHECK(uDec.has_value());
+    CHECK(uDec->first.sdrPicture.values == userOffice.sdrPicture.values);
+    CHECK(uDec->first.hdrPicture.values == userOffice.hdrPicture.values);
+    CHECK(uDec->first.sharedValues == userOffice.sharedValues);
     return 0;
 }
 

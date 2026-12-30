@@ -101,6 +101,8 @@ namespace GPro
     bool IsKeySupportedByModel(std::string_view key, int value, MonitorModel targetModel);
     PresetGroup SanitizePresetForExport(PresetGroup const& preset, MonitorModel sourceModel = MonitorModel::Auto);
     PresetOptions InferOptionsFromPreset(PresetGroup const& preset);
+    std::map<std::string, int> DefaultPictureSlotValues(MonitorModel model, bool isHdr);
+    std::map<std::string, int> DefaultSharedValues(MonitorModel model, PresetOptions const& options);
 
     // Captures MonitorState into a PresetGroup's SDR/HDR picture slot + shared values
     PictureSlot CapturePictureSlot(MonitorState const& state, bool isHdr, MonitorModel model = MonitorModel::Auto);

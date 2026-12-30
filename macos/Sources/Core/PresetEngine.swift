@@ -304,6 +304,87 @@ enum PresetSchema {
         return dst
     }
 
+    static func defaultPictureSlotValues(model: MonitorModel, isHdr: Bool) -> [String: Int] {
+        var out: [String: Int] = [
+            "picture_mode": isHdr ? 18 : 14,
+            "light_sensor": 0,
+            "backlight": isHdr ? 80 : 50,
+            "black_level": 50,
+            "contrast": 50,
+            "saturation": 50,
+            "hue": 50,
+            "sharpness": 0,
+            "color_temp": 1,
+            "local_dimming": isHdr ? 2 : 0,
+            "memc": 0,
+            "response_time": 2,
+            "gamut": 0,
+        ]
+        if isHdr {
+            out["hdr_tone_mapping"] = 0
+        }
+        if model != .auto && model.capabilities.hasDynamicDefinition {
+            out["dynamic_definition"] = 0
+        }
+        return out
+    }
+
+    static func defaultSharedValues(model: MonitorModel, options: PresetOptions) -> [String: Int] {
+        var out: [String: Int] = [:]
+        if options.displaySync {
+            out["freesync"] = 0
+            out["mode_320"] = 0
+        }
+        if options.gameTools {
+            out["crosshair"] = 0
+            out["dynamic_crosshair"] = 0
+            out["sniper_scope"] = 0
+            out["sniper_night"] = 0
+            if model != .auto {
+                let caps = model.capabilities
+                if !caps.fpsBinaryOnly { out["fps_counter"] = 0 }
+                if caps.fpsBinaryOnly { out["fps_counter_legacy"] = 0 }
+                if caps.hasGameTimer { out["game_timer"] = 0 }
+                if caps.hasBlackStretch { out["black_stretch"] = 0 }
+                if caps.hasStopwatch { out["stopwatch"] = 0 }
+            }
+        }
+        if options.screenLight && model != .auto {
+            if model.capabilities.hasBackRgbLight {
+                out["back_light_mode"] = 0
+            } else {
+                out["light_mode"] = 4
+            }
+        }
+        if options.audio {
+            out["sound_output"] = 0
+            out["volume"] = 20
+            out["muted"] = 0
+        }
+        if options.inputSource {
+            out["source"] = 29
+        }
+        return out
+    }
+
+    static func pruneInactiveSharedSubkeys(_ shared: inout [String: Int]) {
+        if let lm = shared["light_mode"] {
+            if lm != 0 && lm != 2 { shared.removeValue(forKey: "light_brightness") }
+            if lm != 0 { shared.removeValue(forKey: "light_temp") }
+            if lm != 2 { shared.removeValue(forKey: "light_color") }
+        } else {
+            shared.removeValue(forKey: "light_brightness")
+            shared.removeValue(forKey: "light_temp")
+            shared.removeValue(forKey: "light_color")
+        }
+
+        if let blm = shared["back_light_mode"] {
+            if blm != 1 && blm != 2 { shared.removeValue(forKey: "back_light_color") }
+        } else {
+            shared.removeValue(forKey: "back_light_color")
+        }
+    }
+
     static func sanitizeForExport(_ preset: PresetGroup, sourceModel: MonitorModel = .auto) -> PresetGroup {
         var out = preset
         out.id = ""
@@ -329,6 +410,7 @@ enum PresetSchema {
                 sharedClean[k] = clamped
             }
         }
+        pruneInactiveSharedSubkeys(&sharedClean)
         out.shared = sharedClean
         return out
     }
@@ -804,9 +886,9 @@ enum PresetShareCodec {
         let nameStr = String(decoding: data[pos..<(pos + nameLen)], as: UTF8.self)
         pos += nameLen
 
-        guard let sdr = readSection(data, pos: &pos, end: end),
-              let hdr = readSection(data, pos: &pos, end: end),
-              let shared = readSection(data, pos: &pos, end: end) else {
+        guard let sdrDiff = readSection(data, pos: &pos, end: end),
+              let hdrDiff = readSection(data, pos: &pos, end: end),
+              let sharedDiff = readSection(data, pos: &pos, end: end) else {
             return .corrupt
         }
 
@@ -832,6 +914,18 @@ enum PresetShareCodec {
             inputSource: (optMask & 0x20) != 0
         )
 
+        let (srcModel, unknownModel) = codeToModel(modelCode)
+        var sdr: [String: Int] = [:]
+        var hdr: [String: Int] = [:]
+        if opts.picture {
+            sdr = PresetSchema.defaultPictureSlotValues(model: srcModel, isHdr: false)
+            for (k, v) in sdrDiff { sdr[k] = v }
+            hdr = PresetSchema.defaultPictureSlotValues(model: srcModel, isHdr: true)
+            for (k, v) in hdrDiff { hdr[k] = v }
+        }
+        var shared = PresetSchema.defaultSharedValues(model: srcModel, options: opts)
+        for (k, v) in sharedDiff { shared[k] = v }
+
         let preset = PresetGroup(
             id: "",
             name: nameStr.isEmpty ? "导入预设" : nameStr,
@@ -841,13 +935,22 @@ enum PresetShareCodec {
             hdr: hdr,
             shared: shared
         )
-        let (srcModel, unknownModel) = codeToModel(modelCode)
         let meta = ShareCodeMetadata(
             sourceModel: srcModel,
             sourceOsMajor: Int(osMajor),
             unknownSourceModel: unknownModel
         )
         return .ok(preset, meta)
+    }
+
+    private static func diffFromDefaults(_ full: [String: Int], defaults: [String: Int]) -> [String: Int] {
+        var diff: [String: Int] = [:]
+        for (k, v) in full {
+            if defaults[k] != v {
+                diff[k] = v
+            }
+        }
+        return diff
     }
 
     static func encode(_ preset: PresetGroup, sourceModel: MonitorModel, sourceOsMajor: Int = 0) -> String {
@@ -878,9 +981,17 @@ enum PresetShareCodec {
         bin.append(UInt8(nameBytes.count))
         bin.append(contentsOf: nameBytes)
 
-        writeSection(&bin, map: clean.sdr)
-        writeSection(&bin, map: clean.hdr)
-        writeSection(&bin, map: clean.shared)
+        let sdrDiff = clean.options.picture
+            ? diffFromDefaults(clean.sdr, defaults: PresetSchema.defaultPictureSlotValues(model: sourceModel, isHdr: false))
+            : [:]
+        let hdrDiff = clean.options.picture
+            ? diffFromDefaults(clean.hdr, defaults: PresetSchema.defaultPictureSlotValues(model: sourceModel, isHdr: true))
+            : [:]
+        let sharedDiff = diffFromDefaults(clean.shared, defaults: PresetSchema.defaultSharedValues(model: sourceModel, options: clean.options))
+
+        writeSection(&bin, map: sdrDiff)
+        writeSection(&bin, map: hdrDiff)
+        writeSection(&bin, map: sharedDiff)
 
         let crc = crc16CcittFalse(bin, length: bin.count)
         bin.append(UInt8((crc >> 8) & 0xFF))
@@ -1227,7 +1338,9 @@ final class PresetStore {
             slot = slot.filter { PresetSchema.isKeySupported(key: $0.key, value: $0.value, model: model) }
             shared = shared.filter { PresetSchema.isKeySupported(key: $0.key, value: $0.value, model: model) }
         }
+        PresetSchema.pruneInactiveSharedSubkeys(&shared)
 
+        let oppositeDefaults = PresetSchema.defaultPictureSlotValues(model: model, isHdr: !isHdr)
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let group = PresetGroup(
             id: generateUniqueId(prefix: "preset"),
@@ -1235,8 +1348,8 @@ final class PresetStore {
             showInQuickPanel: true,
             systemHdr: "unchanged",
             options: options,
-            sdr: isHdr ? [:] : slot,
-            hdr: isHdr ? slot : [:],
+            sdr: isHdr ? oppositeDefaults : slot,
+            hdr: isHdr ? slot : oppositeDefaults,
             shared: shared
         )
         presets.append(group)
@@ -1466,6 +1579,7 @@ final class PresetStore {
             }
             sharedClean[k] = clamped
         }
+        PresetSchema.pruneInactiveSharedSubkeys(&sharedClean)
 
         if sdrClean.isEmpty && hdrClean.isEmpty && sharedClean.isEmpty {
             let msg = dropped > 0 ? "当前机型不支持该预设中的任何参数" : "预设不包含有效参数"

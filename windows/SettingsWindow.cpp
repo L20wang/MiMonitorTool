@@ -1600,9 +1600,6 @@ void SettingsWindow::RebuildPresetList()
     {
         auto const& p = presets[i];
         std::wstring row = Config::Utf8ToWide(p.name);
-        if (p.sdrPicture.populated && p.hdrPicture.populated) row += L"  [SDR+HDR]";
-        else if (p.hdrPicture.populated) row += L"  [HDR]";
-        else if (p.sdrPicture.populated) row += L"  [SDR]";
         if (!p.hotkey.Empty()) row += L"  (" + Config::Utf8ToWide(p.hotkey.FormatUtf8()) + L")";
         ListViewItem item;
         item.Content(box_value(row));
@@ -1900,11 +1897,15 @@ void SettingsWindow::SaveEditorToPreset()
     else
         p->sharedValues.erase("stopwatch");
 
-    // Screen Light (26/32U) vs Back RGB Atmosphere Light (25-model 27U) — erase stale opposite keys!
+    // Screen Light (26/32U) vs Back RGB Atmosphere Light (25-model 27U) — erase stale opposite & inactive sub-keys!
     if (m_lastSnapshot.hasBackRgbLight && m_edBackLightMode && m_edBackLightColor)
     {
-        p->sharedValues["back_light_mode"] = std::clamp(m_edBackLightMode.SelectedIndex(), 0, 5);
-        p->sharedValues["back_light_color"] = std::clamp(m_edBackLightColor.SelectedIndex(), 0, 11);
+        int blm = std::clamp(m_edBackLightMode.SelectedIndex(), 0, 5);
+        p->sharedValues["back_light_mode"] = blm;
+        if (blm == 1 || blm == 2)
+            p->sharedValues["back_light_color"] = std::clamp(m_edBackLightColor.SelectedIndex(), 0, 11);
+        else
+            p->sharedValues.erase("back_light_color");
         p->sharedValues.erase("light_mode");
         p->sharedValues.erase("light_brightness");
         p->sharedValues.erase("light_temp");
@@ -1912,10 +1913,20 @@ void SettingsWindow::SaveEditorToPreset()
     }
     else
     {
-        p->sharedValues["light_mode"] = std::clamp(m_edLightMode.SelectedIndex(), 0, 4);
-        p->sharedValues["light_brightness"] = std::clamp(static_cast<int>(std::lround(m_edLightBright.Value())) - 1, 0, 14);
-        p->sharedValues["light_temp"] = std::clamp(m_edLightTemp.SelectedIndex(), 0, 2);
-        p->sharedValues["light_color"] = std::clamp(m_edLightColor.SelectedIndex(), 0, 4);
+        int lm = std::clamp(m_edLightMode.SelectedIndex(), 0, 4);
+        p->sharedValues["light_mode"] = lm;
+        if (lm == 0 || lm == 2)
+            p->sharedValues["light_brightness"] = std::clamp(static_cast<int>(std::lround(m_edLightBright.Value())) - 1, 0, 14);
+        else
+            p->sharedValues.erase("light_brightness");
+        if (lm == 0)
+            p->sharedValues["light_temp"] = std::clamp(m_edLightTemp.SelectedIndex(), 0, 2);
+        else
+            p->sharedValues.erase("light_temp");
+        if (lm == 2)
+            p->sharedValues["light_color"] = std::clamp(m_edLightColor.SelectedIndex(), 0, 4);
+        else
+            p->sharedValues.erase("light_color");
         p->sharedValues.erase("back_light_mode");
         p->sharedValues.erase("back_light_color");
     }
