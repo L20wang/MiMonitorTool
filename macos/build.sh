@@ -50,6 +50,12 @@ if [[ -n "${BUNDLED_ADB_PATH:-}" && -f "${BUNDLED_ADB_PATH}" ]]; then
   chmod +x "$APP/Contents/Resources/adb"
 fi
 
+for doc in LICENSE NOTICE; do
+  if [[ -f "${doc}" ]]; then
+    cp "${doc}" "$APP/Contents/Resources/${doc}"
+  fi
+done
+
 SIGN_IDENTITY="${CODESIGN_IDENTITY:--}"
 SIGN_ARGS=(--force --deep --sign "$SIGN_IDENTITY")
 if [[ -n "${CODESIGN_KEYCHAIN:-}" ]]; then

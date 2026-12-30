@@ -55,6 +55,9 @@ if ($crtDir) {
     Get-ChildItem -LiteralPath $crtDir -Filter '*.dll' -File | Copy-Item -Destination $stageDir -Force
 }
 Copy-Item -LiteralPath (Join-Path $repoRoot 'LICENSE') -Destination $stageDir
+if (Test-Path -LiteralPath (Join-Path $repoRoot 'NOTICE')) {
+    Copy-Item -LiteralPath (Join-Path $repoRoot 'NOTICE') -Destination $stageDir
+}
 
 $zipPath = Join-Path $outputDir "GProControl-$Version-Windows-x64.zip"
 if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath }

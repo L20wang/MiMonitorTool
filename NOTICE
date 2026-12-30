@@ -1,0 +1,49 @@
+GProControl (MiMonitorTool)
+Copyright 2026 GProControl contributors
+
+This product includes software developed by GProControl contributors
+(https://github.com/lingjiameng/MiMonitorTool), licensed under the
+Apache License, Version 2.0 (see LICENSE).
+
+========================================================================
+Third-Party Notices and Attributions
+========================================================================
+
+1. HanHan666666/redmi-g-pro-27u-monitorswitch
+   https://github.com/HanHan666666/redmi-g-pro-27u-monitorswitch
+   Components referenced or included: VolDirectTool.jar,
+   VolDirectTool.java, BLE GATT architecture, and Windows WinUI 3 tray
+   flyout pattern.
+
+   MIT License
+
+   Copyright (c) 2026 MonitorSwitch Contributors
+
+   Permission is hereby granted, free of charge, to any person obtaining a copy
+   of this software and associated documentation files (the "Software"), to deal
+   in the Software without restriction, including without limitation the rights
+   to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+   copies of the Software, and to permit persons to whom the Software is
+   furnished to do so, subject to the following conditions:
+
+   The above copyright notice and this permission notice shall be included in all
+   copies or substantial portions of the Software.
+
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+   AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+   SOFTWARE.
+
+2. YiHoooong/Mimonitor_Toolbox
+   https://github.com/YiHoooong/Mimonitor_Toolbox
+   Components referenced or included: MtkDirectTool.jar,
+   ColorfulLedTool.jar, AdbGuardian, and MTK register mappings.
+
+3. Android Platform-Tools (adb)
+   Bundled into Windows and macOS release packages during CI builds from
+   Google's official Android SDK Platform-Tools distribution.
+   Copyright (C) The Android Open Source Project
+   Licensed under the Apache License, Version 2.0.
