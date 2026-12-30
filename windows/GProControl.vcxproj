@@ -83,7 +83,7 @@
       <SubSystem>Windows</SubSystem>
       <DelayLoadDLLs>dbghelp.dll;%(DelayLoadDLLs)</DelayLoadDLLs>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalDependencies>windowsapp.lib;gdi32.lib;gdiplus.lib;dwmapi.lib;dxgi.lib;ws2_32.lib;iphlpapi.lib;winhttp.lib;shell32.lib;shlwapi.lib;advapi32.lib;user32.lib;comctl32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>windowsapp.lib;gdi32.lib;gdiplus.lib;dwmapi.lib;dxgi.lib;ws2_32.lib;iphlpapi.lib;winhttp.lib;shell32.lib;shlwapi.lib;advapi32.lib;user32.lib;comctl32.lib;wbemuuid.lib;ole32.lib;oleaut32.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
     <Manifest>
       <AdditionalManifestFiles>app.manifest</AdditionalManifestFiles>
@@ -135,6 +135,8 @@
     <ClInclude Include="PresetEngine.h" />
     <ClInclude Include="SettingsWindow.h" />
     <ClInclude Include="Startup.h" />
+    <ClInclude Include="SystemBrightnessMonitor.h" />
+    <ClInclude Include="SystemBrightnessPolicy.h" />
     <ClInclude Include="TrayIcon.h" />
     <ClInclude Include="TrayProtocol.h" />
     <ClInclude Include="UiTheme.h" />
@@ -170,6 +172,7 @@
     <ClCompile Include="Hotkeys.cpp" />
     <ClCompile Include="NetworkScan.cpp" />
     <ClCompile Include="Startup.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="SystemBrightnessMonitor.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="TrayIcon.cpp" />
     <ClCompile Include="VolumeKeys.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="VolumeSyncQueue.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>

@@ -2,6 +2,7 @@
 #include "../MonitorTypes.h"
 #include "../PanelPlacement.h"
 #include "../PresetEngine.h"
+#include "../SystemBrightnessPolicy.h"
 #include "../UpdateCore.h"
 #include "../VolumeKeyPolicy.h"
 #include "../VolumeSyncQueue.h"
@@ -778,6 +779,65 @@ static int TestPresetUpgradeAndShare()
     return 0;
 }
 
+static int TestSystemBrightnessPolicy()
+{
+    // Mapping bounds (Windows 0..100 -> Monitor backlight 1..100)
+    CHECK(MapSystemBrightnessToBacklight(-10) == 1);
+    CHECK(MapSystemBrightnessToBacklight(0) == 1);
+    CHECK(MapSystemBrightnessToBacklight(1) == 1);
+    CHECK(MapSystemBrightnessToBacklight(42) == 42);
+    CHECK(MapSystemBrightnessToBacklight(100) == 100);
+    CHECK(MapSystemBrightnessToBacklight(150) == 100);
+
+    // Baseline seeding never triggers an unsolicited backlight write
+    SystemBrightnessSyncTracker tracker;
+    CHECK(!tracker.OnSystemBrightnessObserved(60).has_value());
+    CHECK(!tracker.OnSystemBrightnessObserved(60).has_value());
+    auto changed = tracker.OnSystemBrightnessObserved(75);
+    CHECK(changed.has_value() && *changed == 75);
+
+    // Transition to 0 maps to 1; redundant 0 -> 1 stays deduplicated
+    auto toZero = tracker.OnSystemBrightnessObserved(0);
+    CHECK(toZero.has_value() && *toZero == 1);
+    CHECK(!tracker.OnSystemBrightnessObserved(1).has_value());
+
+    // Reset + explicit SeedBaseline lets the very first drag emit immediately
+    tracker.Reset();
+    tracker.SeedBaseline(50);
+    auto firstDrag = tracker.OnSystemBrightnessObserved(55);
+    CHECK(firstDrag.has_value() && *firstDrag == 55);
+
+    // Leading-edge + trailing-edge throttle
+    using Clock = SystemBrightnessThrottle::Clock;
+    SystemBrightnessThrottle throttle(std::chrono::milliseconds(80));
+    auto t0 = Clock::now();
+    auto d1 = throttle.Submit(40, t0);
+    CHECK(d1.sendNow.has_value() && *d1.sendNow == 40 && !d1.scheduleDelay.has_value());
+
+    auto d2 = throttle.Submit(50, t0 + std::chrono::milliseconds(20));
+    CHECK(!d2.sendNow.has_value() && d2.scheduleDelay.has_value() && d2.scheduleDelay->count() == 60);
+
+    auto d3 = throttle.Submit(65, t0 + std::chrono::milliseconds(50));
+    CHECK(!d3.sendNow.has_value() && d3.scheduleDelay.has_value() && d3.scheduleDelay->count() == 30);
+
+    auto flushed = throttle.Flush(t0 + std::chrono::milliseconds(80));
+    CHECK(flushed.has_value() && *flushed == 65);
+    CHECK(!throttle.HasPending());
+
+    // Next update after interval sends immediately again
+    auto d4 = throttle.Submit(80, t0 + std::chrono::milliseconds(200));
+    CHECK(d4.sendNow.has_value() && *d4.sendNow == 80);
+
+    // Pure ADB mode uses a longer throttle interval (e.g. 450ms)
+    throttle.SetMinInterval(std::chrono::milliseconds(450));
+    CHECK(throttle.MinInterval().count() == 450);
+    auto d5 = throttle.Submit(90, t0 + std::chrono::milliseconds(300));
+    CHECK(!d5.sendNow.has_value() && d5.scheduleDelay.has_value() && d5.scheduleDelay->count() == 350);
+    auto flushedAdb = throttle.Flush(t0 + std::chrono::milliseconds(650));
+    CHECK(flushedAdb.has_value() && *flushedAdb == 90);
+    return 0;
+}
+
 int main()
 {
     if (TestMonitorMappings() != 0) return 1;
@@ -787,6 +847,7 @@ int main()
     if (TestMonitorModelDetection() != 0) return 1;
     if (TestUpdateCore() != 0) return 1;
     if (TestPresetUpgradeAndShare() != 0) return 1;
+    if (TestSystemBrightnessPolicy() != 0) return 1;
     std::cout << "ALL CORE TESTS PASSED (" << g_passed << " assertions)\n";
     return 0;
 }

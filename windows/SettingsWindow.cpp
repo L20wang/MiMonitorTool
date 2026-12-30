@@ -15,6 +15,7 @@
 #include "Config.h"
 #include "Log.h"
 #include "Startup.h"
+#include "SystemBrightnessMonitor.h"
 #include "UiTheme.h"
 #include "UpdateCore.h"
 
@@ -295,6 +296,7 @@ SettingsWindow::SettingsWindow()
 
 SettingsWindow::~SettingsWindow()
 {
+    if (m_alive) m_alive->store(false);
     if (m_hwnd)
     {
         RemoveWindowSubclass(m_hwnd, &SettingsWindow::FrameSubclassProc, 1);
@@ -1209,6 +1211,21 @@ StackPanel SettingsWindow::BuildSystemTab()
     });
     tab.Children().Append(m_volumeKeyModeCombo);
 
+    m_syncSystemBrightnessSwitch = makeSwitch(L"联动 Windows 系统亮度滑块（同步调节显示器背光）");
+    m_syncSystemBrightnessSwitch.Toggled([this](auto const&, auto const&) {
+        if (m_syncingSystem) return;
+        Config::SetSyncSystemBrightness(m_syncSystemBrightnessSwitch.IsOn());
+        if (OnReloadSettings) OnReloadSettings();
+    });
+    tab.Children().Append(m_syncSystemBrightnessSwitch);
+
+    m_systemBrightnessHintText = TextBlock();
+    m_systemBrightnessHintText.FontSize(12);
+    m_systemBrightnessHintText.Opacity(0.72);
+    m_systemBrightnessHintText.TextWrapping(TextWrapping::Wrap);
+    m_systemBrightnessHintText.Margin({ 0, -8, 0, 2 });
+    tab.Children().Append(m_systemBrightnessHintText);
+
     m_startupSwitch = makeSwitch(L"开机自启动并最小化到系统托盘");
     m_startupSwitch.Toggled([this](auto const&, auto const&) {
         if (m_syncingSystem) return;
@@ -1955,6 +1972,55 @@ void SettingsWindow::SyncSystemSwitches()
     }
     m_hdrAutoPresetSwitch.IsOn(Config::HdrAutoFollowPreset());
     m_volumeKeyModeCombo.SelectedIndex(Config::VolumeKeyCaptureMode());
+    if (m_syncSystemBrightnessSwitch)
+    {
+        bool enabled = Config::SyncSystemBrightness();
+        m_syncSystemBrightnessSwitch.IsOn(enabled);
+        auto applyAvailability = [this](bool available) {
+            bool currentEnabled = Config::SyncSystemBrightness();
+            if (m_syncSystemBrightnessSwitch)
+                m_syncSystemBrightnessSwitch.IsEnabled(available || currentEnabled);
+            if (m_systemBrightnessHintText)
+            {
+                m_systemBrightnessHintText.Text(available
+                    ? L"已检测到系统原生亮度接口（WMI）：拖动 Windows 快捷设置亮度滑块或按笔记本亮度快捷键时，将同步调节显示器背光（需保持笔记本内置屏开启/扩展，仅第二屏幕或合盖时系统滑块会被 Windows 置灰）。"
+                    : L"当前设备未检测到 Windows 系统原生亮度接口（通常仅笔记本/一体机内置屏支持）。");
+            }
+        };
+        if (m_cachedSystemBrightnessAvailable.has_value())
+        {
+            applyAvailability(*m_cachedSystemBrightnessAvailable);
+        }
+        else
+        {
+            m_syncSystemBrightnessSwitch.IsEnabled(enabled);
+            if (m_systemBrightnessHintText)
+                m_systemBrightnessHintText.Text(L"正在检测 Windows 系统原生亮度接口…");
+        }
+
+        uint64_t gen = ++m_brightnessProbeGen;
+        auto dq = m_window ? m_window.DispatcherQueue() : nullptr;
+        auto alive = m_alive;
+        if (dq)
+        {
+            SystemBrightnessMonitor::ProbeAvailabilityAsync([this, alive, dq, gen](bool available) {
+                dq.TryEnqueue([this, alive, gen, available] {
+                    if (!alive->load() || gen != m_brightnessProbeGen.load()) return;
+                    m_cachedSystemBrightnessAvailable = available;
+                    bool currentEnabled = Config::SyncSystemBrightness();
+                    if (m_syncSystemBrightnessSwitch)
+                        m_syncSystemBrightnessSwitch.IsEnabled(available || currentEnabled);
+                    if (m_systemBrightnessHintText)
+                    {
+                        m_systemBrightnessHintText.Text(available
+                            ? L"已检测到系统原生亮度接口（WMI）：拖动 Windows 快捷设置亮度滑块或按笔记本亮度快捷键时，将同步调节显示器背光（需保持笔记本内置屏开启/扩展，仅第二屏幕或合盖时系统滑块会被 Windows 置灰）。"
+                            : L"当前设备未检测到 Windows 系统原生亮度接口（通常仅笔记本/一体机内置屏支持）。");
+                    }
+                    if (IsVisible()) ResizeToContent();
+                });
+            });
+        }
+    }
     m_startupSwitch.IsOn(Startup::IsEnabled().value_or(false));
     if (m_autoUpdateSwitch) m_autoUpdateSwitch.IsOn(Config::AutoCheckUpdates());
     m_syncingSystem = false;

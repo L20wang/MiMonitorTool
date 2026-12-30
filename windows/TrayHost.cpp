@@ -5,6 +5,8 @@
 #include "Config.h"
 #include "Hotkeys.h"
 #include "Log.h"
+#include "SystemBrightnessMonitor.h"
+#include "SystemBrightnessPolicy.h"
 #include "TrayIcon.h"
 #include "TrayProtocol.h"
 #include "VolumeKeys.h"
@@ -21,8 +23,9 @@ namespace
     constexpr UINT_PTR PublishRetryTimer = 3;
     constexpr UINT_PTR UiExitTimer       = 4;
     constexpr UINT_PTR BluetoothTimer    = 5;
-    constexpr UINT_PTR HdrPollTimer      = 6;
-    constexpr UINT_PTR UpdateCheckTimer  = 7;
+    constexpr UINT_PTR HdrPollTimer          = 6;
+    constexpr UINT_PTR UpdateCheckTimer      = 7;
+    constexpr UINT_PTR SystemBrightnessTimer = 8;
     constexpr ULONGLONG UiStartupTimeoutMs = 15000;
 
     struct CallbackQueue
@@ -98,6 +101,7 @@ namespace
             auto initialMode = static_cast<VolumeKeyMode>(Config::VolumeKeyCaptureMode());
             if (initialMode != VolumeKeyMode::Off && !SetCaptureMode(initialMode))
                 Log::Line(L"Volume key listener could not start");
+            SyncSystemBrightnessListener();
 
             SetTimer(tray.Window(), PollTimer, 10000, nullptr);
             SetTimer(tray.Window(), HdrPollTimer, 3000, nullptr);
@@ -121,6 +125,7 @@ namespace
 
             hotkeys.UnregisterAll();
             keys.Stop();
+            systemBrightnessMonitor.Stop();
             state->StopBluetooth();
             callbacks->Close();
             if (child)
@@ -215,6 +220,10 @@ namespace
                 case UpdateCheckTimer:
                     KillTimer(hwnd, UpdateCheckTimer);
                     if (Config::AutoCheckUpdates()) host.state->CheckForUpdates(false);
+                    return 0;
+                case SystemBrightnessTimer:
+                    KillTimer(hwnd, SystemBrightnessTimer);
+                    host.FlushSystemBrightness();
                     return 0;
                 }
             }
@@ -339,7 +348,10 @@ namespace
             case Command::StartLanDiscovery: state->StartLanDiscovery(); break;
             case Command::CyclePreset: state->CyclePreset(); break;
             case Command::RestoreBaseline: state->RestoreBaseline(); break;
-            case Command::ReloadSettings: state->ReloadSettings(); break;
+            case Command::ReloadSettings:
+                state->ReloadSettings();
+                SyncSystemBrightnessListener();
+                break;
             case Command::CheckForUpdates: state->CheckForUpdates(value != 0); break;
             case Command::IgnoreUpdate: state->IgnoreAvailableUpdate(); break;
             case Command::Exit: PostQuitMessage(0); break;
@@ -378,6 +390,70 @@ namespace
                 state->ResetVolumeAcceleration();
             }
             return true;
+        }
+
+        void SyncSystemBrightnessListener()
+        {
+            bool enabled = Config::SyncSystemBrightness();
+            if (!enabled)
+            {
+                KillTimer(tray.Window(), SystemBrightnessTimer);
+                systemBrightnessMonitor.Stop();
+                systemBrightnessTracker.Reset();
+                systemBrightnessThrottle.Reset();
+                return;
+            }
+            if (systemBrightnessMonitor.Running()) return;
+            systemBrightnessTracker.Reset();
+            systemBrightnessThrottle.Reset();
+            bool started = systemBrightnessMonitor.Start(
+                [this, queue = callbacks](int brightness, bool isInitial) {
+                    queue->Post([this, brightness, isInitial] { HandleSystemBrightness(brightness, isInitial); });
+                });
+            if (!started)
+            {
+                Log::Line(L"System brightness sync listener could not start");
+                return;
+            }
+            Log::Line(L"System brightness sync listener started");
+        }
+
+        void HandleSystemBrightness(int brightness, bool isInitial)
+        {
+            if (!Config::SyncSystemBrightness()) return;
+            if (isInitial)
+            {
+                systemBrightnessTracker.SeedBaseline(brightness);
+                return;
+            }
+            auto mapped = systemBrightnessTracker.OnSystemBrightnessObserved(brightness);
+            if (!mapped || !state->Online()) return;
+            auto minInterval = state->IsCompanion()
+                ? std::chrono::milliseconds(80)
+                : std::chrono::milliseconds(450);
+            systemBrightnessThrottle.SetMinInterval(minInterval);
+            auto decision = systemBrightnessThrottle.Submit(*mapped, GPro::SystemBrightnessThrottle::Clock::now());
+            if (decision.sendNow)
+            {
+                KillTimer(tray.Window(), SystemBrightnessTimer);
+                state->SetBacklight(*decision.sendNow);
+            }
+            else if (decision.scheduleDelay)
+            {
+                SetTimer(tray.Window(), SystemBrightnessTimer,
+                    static_cast<UINT>(std::max<int64_t>(1, decision.scheduleDelay->count())), nullptr);
+            }
+        }
+
+        void FlushSystemBrightness()
+        {
+            if (!Config::SyncSystemBrightness() || !state->Online())
+            {
+                systemBrightnessThrottle.Reset();
+                return;
+            }
+            if (auto pending = systemBrightnessThrottle.Flush(GPro::SystemBrightnessThrottle::Clock::now()))
+                state->SetBacklight(*pending);
         }
 
         void Changed()
@@ -535,6 +611,9 @@ namespace
         std::shared_ptr<AppState> state;
         VolumeKeys keys;
         VolumeKeyMode captureMode{ VolumeKeyMode::Off };
+        SystemBrightnessMonitor systemBrightnessMonitor;
+        GPro::SystemBrightnessSyncTracker systemBrightnessTracker;
+        GPro::SystemBrightnessThrottle systemBrightnessThrottle;
         winrt::handle child;
         HWND endpoint{};
         UINT_PTR serial{};
