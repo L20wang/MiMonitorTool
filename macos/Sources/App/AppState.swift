@@ -350,7 +350,7 @@ final class AppState: ObservableObject {
 
         if changed && online && !monitor.screenOff && Config.hdrAutoFollowPreset,
            let preset = presetStore.find(id: activePresetId) {
-            let payload = preset.composePictureSlotPayload(isHdr: hdr)
+            let payload = preset.composePictureSlotPayload(isHdr: hdr, model: effectiveModel)
             if !payload.isEmpty {
                 applyPresetPayload(payload, presetName: preset.name, isHdr: hdr, showHud: true)
             }
@@ -568,7 +568,7 @@ final class AppState: ObservableObject {
         presetStore.save(to: Config.presetsFileURL())
 
         let isHdr = monitor.effectiveHdr
-        let payload = preset.composePayload(isHdr: isHdr)
+        let payload = preset.composePayload(isHdr: isHdr, model: effectiveModel)
         applyPresetPayload(payload, presetName: preset.name, isHdr: isHdr, showHud: true)
     }
 

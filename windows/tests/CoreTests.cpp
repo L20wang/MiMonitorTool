@@ -776,6 +776,38 @@ static int TestPresetUpgradeAndShare()
     CHECK(cap32->sharedValues.count("fps_counter_legacy") == 0);
     CHECK(cap32->sharedValues.count("back_light_mode") == 0);
     CHECK(cap32->sharedValues.count("back_light_color") == 0);
+
+    // 8. ComposePresetPayload filters stale cross-model lighting & FPS keys (2026 32U vs 2025 27U)
+    PresetGroup dualLegacy;
+    dualLegacy.id = "dual_legacy";
+    dualLegacy.name = "旧版混合预设";
+    dualLegacy.options = { true, false, true, true, false, false };
+    dualLegacy.sdrPicture.populated = true;
+    dualLegacy.sdrPicture.values = { { "picture_mode", 14 }, { "backlight", 50 } };
+    dualLegacy.sharedValues = {
+        { "light_mode", 1 }, { "light_brightness", 10 }, { "light_temp", 1 }, { "light_color", 0 },
+        { "back_light_mode", 2 }, { "back_light_color", 5 },
+        { "fps_counter", 1 }, { "fps_counter_legacy", 1 }
+    };
+    auto payload32 = ComposePresetPayload(dualLegacy, false, MonitorModel::RedmiGPro32U_2026);
+    CHECK(payload32.count("light_mode") == 1 && payload32.at("light_mode") == 1);
+    CHECK(payload32.count("light_brightness") == 1);
+    CHECK(payload32.count("light_temp") == 1);
+    CHECK(payload32.count("light_color") == 1);
+    CHECK(payload32.count("fps_counter") == 1 && payload32.at("fps_counter") == 1);
+    CHECK(payload32.count("back_light_mode") == 0);
+    CHECK(payload32.count("back_light_color") == 0);
+    CHECK(payload32.count("fps_counter_legacy") == 0);
+
+    auto payload25 = ComposePresetPayload(dualLegacy, false, MonitorModel::RedmiGPro27U_2025);
+    CHECK(payload25.count("back_light_mode") == 1 && payload25.at("back_light_mode") == 2);
+    CHECK(payload25.count("back_light_color") == 1 && payload25.at("back_light_color") == 5);
+    CHECK(payload25.count("fps_counter_legacy") == 1 && payload25.at("fps_counter_legacy") == 1);
+    CHECK(payload25.count("light_mode") == 0);
+    CHECK(payload25.count("light_brightness") == 0);
+    CHECK(payload25.count("light_temp") == 0);
+    CHECK(payload25.count("light_color") == 0);
+    CHECK(payload25.count("fps_counter") == 0);
     return 0;
 }
 

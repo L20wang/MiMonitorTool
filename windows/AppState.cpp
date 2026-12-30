@@ -253,7 +253,7 @@ void AppState::PollWindowsHdr()
             // Only apply the SDR/HDR picture slot; never re-apply EDID (320Hz/FreeSync), source, or systemHdr!
             if (auto const* preset = m_presets.FindById(m_presets.ActivePresetId()))
             {
-                auto picPayload = GPro::ComposePictureSlotPayload(*preset, *hdr);
+                auto picPayload = GPro::ComposePictureSlotPayload(*preset, *hdr, m_effectiveModel);
                 if (!picPayload.empty())
                     ApplyPresetPayload(picPayload, preset->name, *hdr, true);
             }
@@ -923,7 +923,7 @@ void AppState::ApplyPresetById(std::string const& id, bool showHud)
         ? (preset->systemHdr == GPro::SystemHdrAction::ForceHdr)
         : currentHdr;
 
-    auto payload = GPro::ComposePresetPayload(*preset, desiredHdr);
+    auto payload = GPro::ComposePresetPayload(*preset, desiredHdr, m_effectiveModel);
     std::string presetName = preset->name;
     PersistPresets();
 
@@ -1105,9 +1105,10 @@ void AppState::ApplyPresetById(std::string const& id, bool showHud)
         else
         {
             auto snapState = m_monitor;
-            std::thread([linkPayload = std::move(linkPayload), snapState, runPostLinkPhase = std::move(runPostLinkPhase), self, connection, gen]() mutable {
+            bool hasBackRgb = m_capabilities.hasBackRgbLight;
+            std::thread([linkPayload = std::move(linkPayload), snapState, hasBackRgb, runPostLinkPhase = std::move(runPostLinkPhase), self, connection, gen]() mutable {
                 if (gen != self->m_presetApplyGeneration.load() || connection != self->m_connection.load()) return;
-                Device::ApplyPresetAdb(linkPayload, snapState);
+                Device::ApplyPresetAdb(linkPayload, snapState, hasBackRgb);
                 runPostLinkPhase();
             }).detach();
             return;
@@ -1183,7 +1184,7 @@ void AppState::RestoreBaseline()
         return;
     }
     bool isHdr = m_monitor.EffectiveHdr();
-    auto payload = GPro::ComposePresetPayload(*base, isHdr);
+    auto payload = GPro::ComposePresetPayload(*base, isHdr, m_effectiveModel);
     m_presets.ClearBaseline();
     PersistPresets();
     ApplyPresetPayload(payload, "已还原无预设状态", isHdr, true);
@@ -1223,10 +1224,11 @@ void AppState::ApplyPresetPayload(
     {
         auto self = shared_from_this();
         auto snapState = m_monitor;
+        bool hasBackRgb = m_capabilities.hasBackRgbLight;
         auto connection = m_connection.load();
-        std::thread([self, payload, snapState, connection] {
+        std::thread([self, payload, snapState, hasBackRgb, connection] {
             if (connection != self->m_connection) return;
-            Device::ApplyPresetAdb(payload, snapState);
+            Device::ApplyPresetAdb(payload, snapState, hasBackRgb);
             std::this_thread::sleep_for(std::chrono::milliseconds(300));
             self->Post([self] { self->RefreshFull(); });
         }).detach();

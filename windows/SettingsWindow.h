@@ -64,6 +64,8 @@ private:
     void LoadSlotFieldsToEditor(bool hdrSlot);
     void SaveSlotFieldsFromEditor(bool hdrSlot);
     void UpdatePresetSectionVisibility();
+    void UpdateEditorLightModeVisibility();
+    void UpdateEditorCapabilityVisibility();
     void ShowPresetActionFeedback(winrt::Microsoft::UI::Xaml::Controls::InfoBarSeverity severity, std::wstring const& message);
     void CopySelectedShareCode();
     void ImportShareCodeFromInput();
@@ -166,6 +168,7 @@ private:
     winrt::Microsoft::UI::Xaml::Controls::ComboBox m_edResponse{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ComboBox m_edMemc{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ComboBox m_edHdrTone{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::ComboBox m_edBlackStretch{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_edLightSensor{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_edDynDef{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::Slider m_edBlackLevel{ nullptr };
@@ -185,15 +188,22 @@ private:
     winrt::Microsoft::UI::Xaml::Controls::ComboBox m_edSniperScope{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_edSniperNight{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ComboBox m_edFpsCounter{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_edFpsLegacy{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ComboBox m_edGameTimer{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_edStopwatch{ nullptr };
 
-    // Screen Light
+    // Screen Light (26/32U) & Back RGB Atmosphere Light (25-model 27U)
+    winrt::Microsoft::UI::Xaml::Controls::TextBlock m_secLightHeader{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::StackPanel m_edScreenLightPanel{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::Grid m_edLightBrightRow{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ComboBox m_edLightMode{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::Slider m_edLightBright{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::TextBlock m_edLightBrightText{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ComboBox m_edLightTemp{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ComboBox m_edLightColor{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::StackPanel m_edBackLightPanel{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::ComboBox m_edBackLightMode{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::ComboBox m_edBackLightColor{ nullptr };
 
     // Audio & Source
     winrt::Microsoft::UI::Xaml::Controls::ComboBox m_edSoundOutput{ nullptr };

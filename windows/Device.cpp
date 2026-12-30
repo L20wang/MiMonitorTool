@@ -641,7 +641,8 @@ bool Device::QueryFullStateAdb(GPro::MonitorState& s)
 
 Device::PresetApplySummary Device::ApplyPresetAdb(
     std::map<std::string, int> const& payload,
-    GPro::MonitorState const& currentState)
+    GPro::MonitorState const& currentState,
+    bool hasBackRgbLight)
 {
     PresetApplySummary summary{};
     GPro::MonitorState working = currentState;
@@ -797,7 +798,7 @@ Device::PresetApplySummary Device::ApplyPresetAdb(
     }
 
     // 6. Screen light / 25-model back RGB light
-    if (payload.count("back_light_mode"))
+    if (payload.count("back_light_mode") && (hasBackRgbLight || !payload.count("light_mode")))
     {
         int blm = payload.at("back_light_mode");
         int blc = payload.count("back_light_color") ? payload.at("back_light_color") : 0;

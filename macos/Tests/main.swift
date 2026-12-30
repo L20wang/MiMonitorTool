@@ -390,6 +390,27 @@ do {
     check(cap32.sdr["dynamic_definition"] != nil && cap32.sdr["black_stretch"] != nil, "32U 2026 capture keeps SDR keys")
     check(cap32.shared["fps_counter"] != nil && cap32.shared["stopwatch"] != nil && cap32.shared["game_timer"] != nil && cap32.shared["light_mode"] != nil && cap32.shared["source"] == 30 && cap32.shared["sound_output"] == 8, "32U 2026 capture keeps shared keys")
     check(cap32.shared["fps_counter_legacy"] == nil && cap32.shared["back_light_mode"] == nil && cap32.shared["back_light_color"] == nil, "32U 2026 capture omits 27U 2025 keys")
+
+    // 7h. composePayload filters stale cross-model lighting & FPS keys
+    let dualLegacy = PresetGroup(
+        id: "dual_legacy",
+        name: "旧版混合预设",
+        options: PresetOptions(picture: true, gameTools: true, screenLight: true),
+        sdr: ["picture_mode": 14, "backlight": 50],
+        hdr: [:],
+        shared: [
+            "light_mode": 1, "light_brightness": 10, "light_temp": 1, "light_color": 0,
+            "back_light_mode": 2, "back_light_color": 5,
+            "fps_counter": 1, "fps_counter_legacy": 1,
+        ]
+    )
+    let payload32 = dualLegacy.composePayload(isHdr: false, model: .redmiGPro32U_2026)
+    check(payload32["light_mode"] == 1 && payload32["light_brightness"] != nil && payload32["light_temp"] != nil && payload32["light_color"] != nil && payload32["fps_counter"] == 1, "32U 2026 payload keeps screen light and fps_counter")
+    check(payload32["back_light_mode"] == nil && payload32["back_light_color"] == nil && payload32["fps_counter_legacy"] == nil, "32U 2026 payload strips back RGB light and legacy FPS")
+
+    let payload25 = dualLegacy.composePayload(isHdr: false, model: .redmiGPro27U_2025)
+    check(payload25["back_light_mode"] == 2 && payload25["back_light_color"] == 5 && payload25["fps_counter_legacy"] == 1, "27U 2025 payload keeps back RGB light and legacy FPS")
+    check(payload25["light_mode"] == nil && payload25["light_brightness"] == nil && payload25["light_temp"] == nil && payload25["light_color"] == nil && payload25["fps_counter"] == nil, "27U 2025 payload strips screen light and fps_counter")
 } catch {
     check(false, "preset v2 test threw: \(error)")
 }

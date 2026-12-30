@@ -1293,7 +1293,7 @@ namespace GPro
         return shared;
     }
 
-    std::map<std::string, int> ComposePresetPayload(PresetGroup const& preset, bool isHdr)
+    std::map<std::string, int> ComposePresetPayload(PresetGroup const& preset, bool isHdr, MonitorModel model)
     {
         std::map<std::string, int> out;
 
@@ -1347,10 +1347,21 @@ namespace GPro
             out.erase("hdr_tone_mapping");
         }
 
+        if (model != MonitorModel::Auto)
+        {
+            for (auto it = out.begin(); it != out.end(); )
+            {
+                if (!IsKeySupportedByModel(it->first, it->second, model))
+                    it = out.erase(it);
+                else
+                    ++it;
+            }
+        }
+
         return out;
     }
 
-    std::map<std::string, int> ComposePictureSlotPayload(PresetGroup const& preset, bool isHdr)
+    std::map<std::string, int> ComposePictureSlotPayload(PresetGroup const& preset, bool isHdr, MonitorModel model)
     {
         PresetGroup picOnly = preset;
         picOnly.options.displaySync = false;
@@ -1358,7 +1369,7 @@ namespace GPro
         picOnly.options.screenLight = false;
         picOnly.options.audio = false;
         picOnly.options.inputSource = false;
-        return ComposePresetPayload(picOnly, isHdr);
+        return ComposePresetPayload(picOnly, isHdr, model);
     }
 
     std::string SerializePayloadJson(std::map<std::string, int> const& payload)

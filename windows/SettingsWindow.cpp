@@ -68,7 +68,8 @@ namespace
     constexpr int kGamuts[]          = { 0, 3, 6, 4, 5, 7 };
     constexpr int kResponses[]       = { 1, 2, 3 };
     constexpr int kMemcValues[]      = { 0, 1, 2, 3 };
-    constexpr int kHdrToneValues[]   = { 0, 1, 2, 3 };
+    constexpr int kHdrToneValues[]     = { 0, 1, 2, 3 };
+    constexpr int kBlackStretchValues[] = { 0, 1, 2, 3 };
     constexpr int kCrosshairValues[] = { 0, 1, 2, 3, 4, 5 };
     constexpr int kSniperValues[]    = { 0, 1, 3, 5, 7, 10 };
     constexpr int kFpsValues[]       = { 0, 1, 2 };
@@ -1015,6 +1016,9 @@ StackPanel SettingsWindow::BuildPresetsTab()
     m_edHdrTone.Visibility(Visibility::Collapsed);
     picBody.Children().Append(m_edHdrTone);
 
+    m_edBlackStretch = makeCombo(L"暗场增强 Pro", { L"关闭", L"低", L"中", L"高" });
+    picBody.Children().Append(m_edBlackStretch);
+
     Grid pSwRow; pSwRow.ColumnSpacing(8); AddCol(pSwRow, GridUnitType::Star, 1); AddCol(pSwRow, GridUnitType::Star, 1);
     m_edLightSensor = makeToggle(L"自动光感");
     m_edDynDef = makeToggle(L"动态清晰度");
@@ -1070,8 +1074,11 @@ StackPanel SettingsWindow::BuildPresetsTab()
 
     Grid gRow3; gRow3.ColumnSpacing(8); AddCol(gRow3, GridUnitType::Star, 1); AddCol(gRow3, GridUnitType::Star, 1);
     m_edFpsCounter = makeCombo(L"FPS 计数器", { L"关", L"刷新率", L"柱状图" });
+    m_edFpsLegacy = makeToggle(L"FPS 帧率显示");
+    m_edFpsLegacy.Visibility(Visibility::Collapsed);
     m_edGameTimer = makeCombo(L"游戏定时器", { L"关", L"1 分钟", L"5 分钟", L"30 分钟", L"60 分钟" });
     gRow3.Children().Append(m_edFpsCounter);
+    gRow3.Children().Append(m_edFpsLegacy);
     Grid::SetColumn(m_edGameTimer, 1); gRow3.Children().Append(m_edGameTimer);
     gameBody.Children().Append(gRow3);
 
@@ -1079,18 +1086,45 @@ StackPanel SettingsWindow::BuildPresetsTab()
     gameBody.Children().Append(m_edStopwatch);
     ed.Children().Append(m_secGame);
 
-    // 4. Screen Light Section
+    // 4. Screen Light (26/32U) & Back RGB Atmosphere Light (25-model 27U) Section
     StackPanel lightBody{ nullptr };
     m_secLight = makeSectionCard(L"屏幕炫彩灯", lightBody);
-    m_edLightMode = makeCombo(L"灯效模式", { L"照明", L"氛围", L"纯色", L"循环", L"关" });
-    lightBody.Children().Append(m_edLightMode);
-    lightBody.Children().Append(makeSliderRow(L"灯效亮度", 1, 15, 10, m_edLightBright, m_edLightBrightText));
-    Grid lRow; lRow.ColumnSpacing(8); AddCol(lRow, GridUnitType::Star, 1); AddCol(lRow, GridUnitType::Star, 1);
+    m_secLightHeader = lightBody.Children().GetAt(0).as<TextBlock>();
+
+    m_edScreenLightPanel = StackPanel();
+    m_edScreenLightPanel.Spacing(8);
+    m_edLightMode = makeCombo(L"灯效模式", { L"照明", L"氛围", L"纯色", L"七彩", L"关" });
+    m_edLightMode.SelectionChanged([this](auto const&, auto const&) {
+        if (!m_syncingEditor)
+        {
+            UpdateEditorLightModeVisibility();
+            if (m_appWindow && m_appWindow.IsVisible()) ResizeToContent();
+        }
+    });
+    m_edScreenLightPanel.Children().Append(m_edLightMode);
+    m_edLightBrightRow = makeSliderRow(L"灯效亮度", 1, 15, 10, m_edLightBright, m_edLightBrightText);
+    m_edScreenLightPanel.Children().Append(m_edLightBrightRow);
     m_edLightTemp = makeCombo(L"照明色温", { L"暖光", L"标准", L"冷白" });
     m_edLightColor = makeCombo(L"纯色预设", { L"青", L"橙", L"绿", L"黄", L"红" });
-    lRow.Children().Append(m_edLightTemp);
-    Grid::SetColumn(m_edLightColor, 1); lRow.Children().Append(m_edLightColor);
-    lightBody.Children().Append(lRow);
+    m_edScreenLightPanel.Children().Append(m_edLightTemp);
+    m_edScreenLightPanel.Children().Append(m_edLightColor);
+    lightBody.Children().Append(m_edScreenLightPanel);
+
+    m_edBackLightPanel = StackPanel();
+    m_edBackLightPanel.Spacing(8);
+    m_edBackLightPanel.Visibility(Visibility::Collapsed);
+    m_edBackLightMode = makeCombo(L"灯效模式", { L"关", L"常亮", L"呼吸", L"七彩梦境", L"七彩跑马灯", L"屏幕同色" });
+    m_edBackLightMode.SelectionChanged([this](auto const&, auto const&) {
+        if (!m_syncingEditor)
+        {
+            UpdateEditorLightModeVisibility();
+            if (m_appWindow && m_appWindow.IsVisible()) ResizeToContent();
+        }
+    });
+    m_edBackLightColor = makeCombo(L"预设颜色（12 色）", { L"深蓝", L"天蓝", L"青色", L"绿色", L"浅黄", L"黄色", L"橙黄", L"橙红", L"红色", L"玫红", L"粉紫", L"紫色" });
+    m_edBackLightPanel.Children().Append(m_edBackLightMode);
+    m_edBackLightPanel.Children().Append(m_edBackLightColor);
+    lightBody.Children().Append(m_edBackLightPanel);
     ed.Children().Append(m_secLight);
 
     // 5. Audio Section
@@ -1377,7 +1411,19 @@ void SettingsWindow::ApplyState(
     std::string const& presetsJson,
     std::string const& scanResultsJson)
 {
+    bool capsChanged =
+        (m_lastSnapshot.hasBackRgbLight != state.hasBackRgbLight) ||
+        (m_lastSnapshot.fpsBinaryOnly != state.fpsBinaryOnly) ||
+        (m_lastSnapshot.hasGameTimer != state.hasGameTimer) ||
+        (m_lastSnapshot.hasStopwatch != state.hasStopwatch) ||
+        (m_lastSnapshot.hasDynamicDefinition != state.hasDynamicDefinition) ||
+        (m_lastSnapshot.hasBlackStretch != state.hasBlackStretch);
     m_lastSnapshot = state;
+    if (capsChanged)
+    {
+        UpdateEditorCapabilityVisibility();
+        if (m_appWindow && m_appWindow.IsVisible()) ResizeToContent();
+    }
     if (m_detectedModelText)
     {
         std::wstring detail(state.detectedModelDetail);
@@ -1612,16 +1658,19 @@ void SettingsWindow::LoadPresetIntoEditor(std::string const& id)
     m_edSniperScope.SelectedIndex(IndexOf(kSniperValues, sharedOr("sniper_scope", 0)));
     m_edSniperNight.IsOn(sharedOr("sniper_night", 0) == 1);
     m_edFpsCounter.SelectedIndex(IndexOf(kFpsValues, sharedOr("fps_counter", 0)));
+    if (m_edFpsLegacy) m_edFpsLegacy.IsOn(sharedOr("fps_counter_legacy", 0) == 1);
     m_edGameTimer.SelectedIndex(IndexOf(kTimerValues, sharedOr("game_timer", 0)));
     m_edStopwatch.IsOn(sharedOr("stopwatch", 0) == 1);
 
-    // Screen Light
+    // Screen Light (26/32U) & Back RGB Atmosphere Light (25-model 27U)
     m_edLightMode.SelectedIndex(std::clamp(sharedOr("light_mode", 4), 0, 4));
     int lb = std::clamp(sharedOr("light_brightness", 9), 0, 14) + 1;
     m_edLightBright.Value(lb);
     m_edLightBrightText.Text(std::to_wstring(lb));
     m_edLightTemp.SelectedIndex(std::clamp(sharedOr("light_temp", 1), 0, 2));
     m_edLightColor.SelectedIndex(std::clamp(sharedOr("light_color", 0), 0, 4));
+    if (m_edBackLightMode) m_edBackLightMode.SelectedIndex(std::clamp(sharedOr("back_light_mode", 0), 0, 5));
+    if (m_edBackLightColor) m_edBackLightColor.SelectedIndex(std::clamp(sharedOr("back_light_color", 0), 0, 11));
 
     // Audio & Source
     m_edSoundOutput.SelectedIndex(IndexOf(kSoundOutputs, sharedOr("sound_output", 0)));
@@ -1633,7 +1682,39 @@ void SettingsWindow::LoadPresetIntoEditor(std::string const& id)
 
     m_syncingEditor = false;
     LoadSlotFieldsToEditor(m_editingHdrSlot);
+    UpdateEditorCapabilityVisibility();
     UpdatePresetSectionVisibility();
+}
+
+void SettingsWindow::UpdateEditorLightModeVisibility()
+{
+    int lm = m_edLightMode ? m_edLightMode.SelectedIndex() : 4;
+    if (m_edLightBrightRow)
+        m_edLightBrightRow.Visibility((lm == 0 || lm == 2) ? Visibility::Visible : Visibility::Collapsed);
+    if (m_edLightTemp)
+        m_edLightTemp.Visibility(lm == 0 ? Visibility::Visible : Visibility::Collapsed);
+    if (m_edLightColor)
+        m_edLightColor.Visibility(lm == 2 ? Visibility::Visible : Visibility::Collapsed);
+
+    int blm = m_edBackLightMode ? m_edBackLightMode.SelectedIndex() : 0;
+    if (m_edBackLightColor)
+        m_edBackLightColor.Visibility((blm == 1 || blm == 2) ? Visibility::Visible : Visibility::Collapsed);
+}
+
+void SettingsWindow::UpdateEditorCapabilityVisibility()
+{
+    bool backRgb = m_lastSnapshot.hasBackRgbLight;
+    if (m_optLight) m_optLight.Content(box_value(backRgb ? L"氛围灯" : L"屏幕灯"));
+    if (m_secLightHeader) m_secLightHeader.Text(backRgb ? L"背部氛围灯" : L"屏幕炫彩灯");
+    if (m_edScreenLightPanel) m_edScreenLightPanel.Visibility(backRgb ? Visibility::Collapsed : Visibility::Visible);
+    if (m_edBackLightPanel) m_edBackLightPanel.Visibility(backRgb ? Visibility::Visible : Visibility::Collapsed);
+    if (m_edDynDef) m_edDynDef.Visibility(m_lastSnapshot.hasDynamicDefinition ? Visibility::Visible : Visibility::Collapsed);
+    if (m_edBlackStretch) m_edBlackStretch.Visibility(m_lastSnapshot.hasBlackStretch ? Visibility::Visible : Visibility::Collapsed);
+    if (m_edFpsCounter) m_edFpsCounter.Visibility(m_lastSnapshot.fpsBinaryOnly ? Visibility::Collapsed : Visibility::Visible);
+    if (m_edFpsLegacy) m_edFpsLegacy.Visibility(m_lastSnapshot.fpsBinaryOnly ? Visibility::Visible : Visibility::Collapsed);
+    if (m_edGameTimer) m_edGameTimer.Visibility(m_lastSnapshot.hasGameTimer ? Visibility::Visible : Visibility::Collapsed);
+    if (m_edStopwatch) m_edStopwatch.Visibility(m_lastSnapshot.hasStopwatch ? Visibility::Visible : Visibility::Collapsed);
+    UpdateEditorLightModeVisibility();
 }
 
 void SettingsWindow::UpdatePresetSectionVisibility()
@@ -1696,6 +1777,8 @@ void SettingsWindow::LoadSlotFieldsToEditor(bool hdrSlot)
 
     m_edHdrTone.Visibility(hdrSlot ? Visibility::Visible : Visibility::Collapsed);
     m_edHdrTone.SelectedIndex(IndexOf(kHdrToneValues, getOr("hdr_tone_mapping", 0), 0));
+    if (m_edBlackStretch)
+        m_edBlackStretch.SelectedIndex(IndexOf(kBlackStretchValues, getOr("black_stretch", 0), 0));
 
     m_edLightSensor.IsOn(getOr("light_sensor", 0) == 1);
     m_edDynDef.Visibility(m_lastSnapshot.hasDynamicDefinition ? Visibility::Visible : Visibility::Collapsed);
@@ -1730,13 +1813,26 @@ void SettingsWindow::SaveSlotFieldsFromEditor(bool hdrSlot)
         slot.values["green_gain"] = std::clamp(static_cast<int>(std::lround(m_edGreenGain.Value())), 524, 1524);
         slot.values["blue_gain"] = std::clamp(static_cast<int>(std::lround(m_edBlueGain.Value())), 524, 1524);
     }
+    else
+    {
+        slot.values.erase("red_gain");
+        slot.values.erase("green_gain");
+        slot.values.erase("blue_gain");
+    }
     slot.values["gamut"] = kGamuts[std::clamp(m_edGamut.SelectedIndex(), 0, 5)];
     slot.values["response_time"] = kResponses[std::clamp(m_edResponse.SelectedIndex(), 0, 2)];
     slot.values["memc"] = kMemcValues[std::clamp(m_edMemc.SelectedIndex(), 0, 3)];
     if (hdrSlot)
         slot.values["hdr_tone_mapping"] = kHdrToneValues[std::clamp(m_edHdrTone.SelectedIndex(), 0, 3)];
     slot.values["light_sensor"] = m_edLightSensor.IsOn() ? 1 : 0;
-    slot.values["dynamic_definition"] = m_edDynDef.IsOn() ? 1 : 0;
+    if (m_lastSnapshot.hasDynamicDefinition)
+        slot.values["dynamic_definition"] = m_edDynDef.IsOn() ? 1 : 0;
+    else
+        slot.values.erase("dynamic_definition");
+    if (m_lastSnapshot.hasBlackStretch && m_edBlackStretch)
+        slot.values["black_stretch"] = kBlackStretchValues[std::clamp(m_edBlackStretch.SelectedIndex(), 0, 3)];
+    else
+        slot.values.erase("black_stretch");
     slot.values["backlight"] = std::clamp(static_cast<int>(std::lround(m_edBacklight.Value())), 1, 100);
     slot.values["black_level"] = std::clamp(static_cast<int>(std::lround(m_edBlackLevel.Value())), 0, 100);
     slot.values["contrast"] = std::clamp(static_cast<int>(std::lround(m_edContrast.Value())), 0, 100);
@@ -1779,15 +1875,44 @@ void SettingsWindow::SaveEditorToPreset()
     p->sharedValues["dynamic_crosshair"] = m_edDynCrosshair.IsOn() ? 1 : 0;
     p->sharedValues["sniper_scope"] = kSniperValues[std::clamp(m_edSniperScope.SelectedIndex(), 0, 5)];
     p->sharedValues["sniper_night"] = m_edSniperNight.IsOn() ? 1 : 0;
-    p->sharedValues["fps_counter"] = kFpsValues[std::clamp(m_edFpsCounter.SelectedIndex(), 0, 2)];
-    p->sharedValues["game_timer"] = kTimerValues[std::clamp(m_edGameTimer.SelectedIndex(), 0, 4)];
-    p->sharedValues["stopwatch"] = m_edStopwatch.IsOn() ? 1 : 0;
+    if (m_lastSnapshot.fpsBinaryOnly && m_edFpsLegacy)
+    {
+        p->sharedValues["fps_counter_legacy"] = m_edFpsLegacy.IsOn() ? 1 : 0;
+        p->sharedValues.erase("fps_counter");
+    }
+    else
+    {
+        p->sharedValues["fps_counter"] = kFpsValues[std::clamp(m_edFpsCounter.SelectedIndex(), 0, 2)];
+        p->sharedValues.erase("fps_counter_legacy");
+    }
+    if (m_lastSnapshot.hasGameTimer)
+        p->sharedValues["game_timer"] = kTimerValues[std::clamp(m_edGameTimer.SelectedIndex(), 0, 4)];
+    else
+        p->sharedValues.erase("game_timer");
+    if (m_lastSnapshot.hasStopwatch)
+        p->sharedValues["stopwatch"] = m_edStopwatch.IsOn() ? 1 : 0;
+    else
+        p->sharedValues.erase("stopwatch");
 
-    // Screen Light
-    p->sharedValues["light_mode"] = std::clamp(m_edLightMode.SelectedIndex(), 0, 4);
-    p->sharedValues["light_brightness"] = std::clamp(static_cast<int>(std::lround(m_edLightBright.Value())) - 1, 0, 14);
-    p->sharedValues["light_temp"] = std::clamp(m_edLightTemp.SelectedIndex(), 0, 2);
-    p->sharedValues["light_color"] = std::clamp(m_edLightColor.SelectedIndex(), 0, 4);
+    // Screen Light (26/32U) vs Back RGB Atmosphere Light (25-model 27U) — erase stale opposite keys!
+    if (m_lastSnapshot.hasBackRgbLight && m_edBackLightMode && m_edBackLightColor)
+    {
+        p->sharedValues["back_light_mode"] = std::clamp(m_edBackLightMode.SelectedIndex(), 0, 5);
+        p->sharedValues["back_light_color"] = std::clamp(m_edBackLightColor.SelectedIndex(), 0, 11);
+        p->sharedValues.erase("light_mode");
+        p->sharedValues.erase("light_brightness");
+        p->sharedValues.erase("light_temp");
+        p->sharedValues.erase("light_color");
+    }
+    else
+    {
+        p->sharedValues["light_mode"] = std::clamp(m_edLightMode.SelectedIndex(), 0, 4);
+        p->sharedValues["light_brightness"] = std::clamp(static_cast<int>(std::lround(m_edLightBright.Value())) - 1, 0, 14);
+        p->sharedValues["light_temp"] = std::clamp(m_edLightTemp.SelectedIndex(), 0, 2);
+        p->sharedValues["light_color"] = std::clamp(m_edLightColor.SelectedIndex(), 0, 4);
+        p->sharedValues.erase("back_light_mode");
+        p->sharedValues.erase("back_light_color");
+    }
 
     // Audio & Source
     p->sharedValues["sound_output"] = kSoundOutputs[std::clamp(m_edSoundOutput.SelectedIndex(), 0, 2)];
@@ -2030,6 +2155,7 @@ void SettingsWindow::SyncSystemSwitches()
 void SettingsWindow::Show(int initialTab)
 {
     SyncSystemSwitches();
+    UpdateEditorCapabilityVisibility();
     bool wasVisible = m_appWindow.IsVisible();
     if (!wasVisible)
     {

@@ -472,7 +472,7 @@ struct PresetGroup: Codable, Identifiable, Equatable {
         set { systemHdr = newValue.rawValue }
     }
 
-    func composePayload(isHdr: Bool) -> [String: Int] {
+    func composePayload(isHdr: Bool, model: MonitorModel = .auto) -> [String: Int] {
         var out: [String: Int] = [:]
 
         for (key, value) in shared {
@@ -509,17 +509,21 @@ struct PresetGroup: Codable, Identifiable, Equatable {
         if !MonitorMappings.isHdrPictureMode(effectiveMode) {
             out.removeValue(forKey: "hdr_tone_mapping")
         }
+
+        if model != .auto {
+            out = out.filter { PresetSchema.isKeySupported(key: $0.key, value: $0.value, model: model) }
+        }
         return out
     }
 
-    func composePictureSlotPayload(isHdr: Bool) -> [String: Int] {
+    func composePictureSlotPayload(isHdr: Bool, model: MonitorModel = .auto) -> [String: Int] {
         var picOnly = self
         picOnly.options.displaySync = false
         picOnly.options.gameTools = false
         picOnly.options.screenLight = false
         picOnly.options.audio = false
         picOnly.options.inputSource = false
-        return picOnly.composePayload(isHdr: isHdr)
+        return picOnly.composePayload(isHdr: isHdr, model: model)
     }
 }
 
