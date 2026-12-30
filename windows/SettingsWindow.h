@@ -210,6 +210,8 @@ private:
     winrt::Microsoft::UI::Xaml::Controls::ComboBox m_hdrDisplayCombo{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_hdrAutoPresetSwitch{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ComboBox m_volumeKeyModeCombo{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_syncSystemBrightnessSwitch{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::TextBlock m_systemBrightnessHintText{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_startupSwitch{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_autoUpdateSwitch{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::TextBlock m_versionText{ nullptr };

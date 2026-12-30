@@ -15,6 +15,7 @@
 #include "Config.h"
 #include "Log.h"
 #include "Startup.h"
+#include "SystemBrightnessMonitor.h"
 #include "UiTheme.h"
 #include "UpdateCore.h"
 
@@ -1209,6 +1210,21 @@ StackPanel SettingsWindow::BuildSystemTab()
     });
     tab.Children().Append(m_volumeKeyModeCombo);
 
+    m_syncSystemBrightnessSwitch = makeSwitch(L"联动 Windows 系统亮度滑块（同步调节显示器背光）");
+    m_syncSystemBrightnessSwitch.Toggled([this](auto const&, auto const&) {
+        if (m_syncingSystem) return;
+        Config::SetSyncSystemBrightness(m_syncSystemBrightnessSwitch.IsOn());
+        if (OnReloadSettings) OnReloadSettings();
+    });
+    tab.Children().Append(m_syncSystemBrightnessSwitch);
+
+    m_systemBrightnessHintText = TextBlock();
+    m_systemBrightnessHintText.FontSize(12);
+    m_systemBrightnessHintText.Opacity(0.72);
+    m_systemBrightnessHintText.TextWrapping(TextWrapping::Wrap);
+    m_systemBrightnessHintText.Margin({ 0, -8, 0, 2 });
+    tab.Children().Append(m_systemBrightnessHintText);
+
     m_startupSwitch = makeSwitch(L"开机自启动并最小化到系统托盘");
     m_startupSwitch.Toggled([this](auto const&, auto const&) {
         if (m_syncingSystem) return;
@@ -1955,6 +1971,19 @@ void SettingsWindow::SyncSystemSwitches()
     }
     m_hdrAutoPresetSwitch.IsOn(Config::HdrAutoFollowPreset());
     m_volumeKeyModeCombo.SelectedIndex(Config::VolumeKeyCaptureMode());
+    if (m_syncSystemBrightnessSwitch)
+    {
+        bool available = SystemBrightnessMonitor::IsAvailable();
+        bool enabled = Config::SyncSystemBrightness();
+        m_syncSystemBrightnessSwitch.IsOn(enabled);
+        m_syncSystemBrightnessSwitch.IsEnabled(available || enabled);
+        if (m_systemBrightnessHintText)
+        {
+            m_systemBrightnessHintText.Text(available
+                ? L"已检测到系统原生亮度接口（WMI）：拖动 Windows 快捷设置亮度滑块或按笔记本亮度快捷键时，将同步调节显示器背光。"
+                : L"当前设备未检测到 Windows 系统原生亮度接口（通常仅笔记本/一体机内置屏支持）。");
+        }
+    }
     m_startupSwitch.IsOn(Startup::IsEnabled().value_or(false));
     if (m_autoUpdateSwitch) m_autoUpdateSwitch.IsOn(Config::AutoCheckUpdates());
     m_syncingSystem = false;
