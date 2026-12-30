@@ -34,12 +34,26 @@ for jar in MtkDirectTool.jar VolDirectTool.jar ColorfulLedTool.jar; do
     fi
 done
 
+web_dist="$PWD/../web/dist"
+if [[ ! -f "$web_dist/index.html" ]]; then
+    if [[ -d "$PWD/../web/node_modules" ]] && command -v npm >/dev/null 2>&1; then
+        echo "Building web/ frontend..."
+        (cd "$PWD/../web" && npm run build)
+    else
+        echo "Missing web/dist/index.html; run: (cd web && npm ci && npm run build)" >&2
+        exit 1
+    fi
+fi
+
 umask 077
 mkdir -p build .keystore
 work="$(mktemp -d "$PWD/build/work.XXXXXXXX")"
 trap 'rm -rf "$work"' EXIT
-mkdir "$work/classes" "$work/dex" "$work/assets"
+mkdir -p "$work/classes" "$work/dex" "$work/assets/web"
 cp "$assets_src/MtkDirectTool.jar" "$assets_src/VolDirectTool.jar" "$assets_src/ColorfulLedTool.jar" "$work/assets/"
+cp -R "$web_dist/." "$work/assets/web/"
+find "$work/assets/web" -name '.*' -delete
+find "$work/assets/web" -name '*.map' -delete
 
 "$tools/aapt2" compile --dir res -o "$work/res.zip"
 "$tools/aapt2" link -I "$platform" --manifest AndroidManifest.xml -A "$work/assets" \

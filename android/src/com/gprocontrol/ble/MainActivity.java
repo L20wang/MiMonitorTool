@@ -42,6 +42,7 @@ public final class MainActivity extends Activity {
     private static final String TOKEN_KEY = "token";
     private static final String LAN_ENABLED_KEY = "lan_enabled";
     private static final String BLE_ENABLED_KEY = "ble_enabled";
+    private static final String WEBUI_ENABLED_KEY = "webui_enabled";
     private static final String TOKEN_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     private static final int RANDOM_TOKEN_LEN = 10;
     private static final int REQUEST_PERMISSIONS = 1001;
@@ -57,9 +58,15 @@ public final class MainActivity extends Activity {
     private TextView tokenValueView;
     private TextView lanAddrValueView;
     private TextView statusView;
+    private LinearLayout qrBox;
+    private android.widget.ImageView qrImageView;
+    private TextView qrCaptionView;
+    private String lastQrUrl = "";
     private Button grantButton;
     private Button lanToggleButton;
     private Button bleToggleButton;
+    private Button webToggleButton;
+    private Button refreshQrButton;
     private boolean promptedPermissions;
     private boolean initialFocusSet;
     private float density = 1f;
@@ -153,28 +160,77 @@ public final class MainActivity extends Activity {
             leftCol.setLayoutParams(lp);
         }
 
-        // Card 1: Pairing credentials
-        LinearLayout credCard = makeCard(dp(14));
-        TextView tokenLabel = makeSectionLabel("配对 Token（Windows 端连接凭据）");
-        credCard.addView(tokenLabel);
+        // Card 1: Pairing credentials + QR code side-by-side in landscape
+        LinearLayout credCard = makeCard(dp(12));
+        LinearLayout credRow = new LinearLayout(this);
+        credRow.setOrientation(landscape ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        credRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        LinearLayout credText = new LinearLayout(this);
+        credText.setOrientation(LinearLayout.VERTICAL);
+        if (landscape) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            lp.rightMargin = dp(14);
+            credText.setLayoutParams(lp);
+        } else {
+            credText.setLayoutParams(new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        }
+
+        TextView tokenLabel = makeSectionLabel("配对 Token（桌面端 / 手动登录）");
+        credText.addView(tokenLabel);
 
         tokenValueView = new TextView(this);
-        tokenValueView.setTextSize(28);
+        tokenValueView.setTextSize(26);
         tokenValueView.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-        tokenValueView.setLetterSpacing(0.12f);
+        tokenValueView.setLetterSpacing(0.1f);
         tokenValueView.setTextColor(Color.parseColor("#60A5FA"));
         tokenValueView.setPadding(0, dp(4), 0, dp(10));
-        credCard.addView(tokenValueView);
+        credText.addView(tokenValueView);
 
-        TextView lanLabel = makeSectionLabel("局域网直连地址");
-        credCard.addView(lanLabel);
+        TextView lanLabel = makeSectionLabel("局域网 / 手机网页地址");
+        credText.addView(lanLabel);
 
         lanAddrValueView = new TextView(this);
-        lanAddrValueView.setTextSize(17);
+        lanAddrValueView.setTextSize(15);
         lanAddrValueView.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
         lanAddrValueView.setTextColor(Color.parseColor("#E2E8F0"));
         lanAddrValueView.setPadding(0, dp(3), 0, 0);
-        credCard.addView(lanAddrValueView);
+        credText.addView(lanAddrValueView);
+        credRow.addView(credText);
+
+        qrBox = new LinearLayout(this);
+        qrBox.setOrientation(LinearLayout.VERTICAL);
+        qrBox.setGravity(Gravity.CENTER_HORIZONTAL);
+        if (!landscape) {
+            LinearLayout.LayoutParams qLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            qLp.topMargin = dp(12);
+            qrBox.setLayoutParams(qLp);
+        }
+
+        android.widget.FrameLayout qrFrame = new android.widget.FrameLayout(this);
+        qrFrame.setPadding(dp(4), dp(4), dp(4), dp(4));
+        GradientDrawable qrBg = new GradientDrawable();
+        qrBg.setCornerRadius(dp(10));
+        qrBg.setColor(Color.WHITE);
+        qrFrame.setBackground(qrBg);
+
+        qrImageView = new android.widget.ImageView(this);
+        qrImageView.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        qrImageView.setContentDescription("手机扫码免输 Token 登录二维码");
+        qrFrame.addView(qrImageView, new android.widget.FrameLayout.LayoutParams(dp(136), dp(136)));
+        qrBox.addView(qrFrame);
+
+        qrCaptionView = new TextView(this);
+        qrCaptionView.setTextSize(11);
+        qrCaptionView.setTextColor(Color.parseColor("#94A3B8"));
+        qrCaptionView.setGravity(Gravity.CENTER);
+        qrCaptionView.setPadding(0, dp(5), 0, 0);
+        qrBox.addView(qrCaptionView);
+        credRow.addView(qrBox);
+
+        credCard.addView(credRow);
         leftCol.addView(credCard);
 
         // Card 2: Live service status
@@ -184,7 +240,7 @@ public final class MainActivity extends Activity {
         statusCard.addView(statusTitle);
 
         statusView = new TextView(this);
-        statusView.setTextSize(14);
+        statusView.setTextSize(13);
         statusView.setLineSpacing(dp(4), 1.0f);
         statusView.setTextColor(Color.parseColor("#CBD5E1"));
         statusCard.addView(statusView);
@@ -211,7 +267,7 @@ public final class MainActivity extends Activity {
         grantButton = makeRemoteButton("授权蓝牙与通知权限", dp(10), true, v -> requestMissingPermissions());
         rightCol.addView(grantButton);
 
-        // 2-column row: LAN toggle | BLE toggle
+        // 2-column row: LAN desktop toggle | BLE toggle
         LinearLayout toggleRow = makeButtonRow(dp(10));
         lanToggleButton = makeGridButton("局域网控制", true, v -> {
             setLanEnabled(this, !isLanEnabled(this));
@@ -227,11 +283,31 @@ public final class MainActivity extends Activity {
         toggleRow.addView(bleToggleButton);
         rightCol.addView(toggleRow);
 
+        // 2-column row: Mobile WebUI toggle | Refresh QR code
+        LinearLayout webRow = makeButtonRow(dp(10));
+        webToggleButton = makeGridButton("手机网页控制", true, v -> {
+            boolean next = !isWebUiEnabled(this);
+            setWebUiEnabled(this, next);
+            if (!next) BleControlService.pairingCodes.invalidate();
+            BleControlService.requestCheck(this);
+            refreshUi();
+        });
+        refreshQrButton = makeGridButton("刷新扫码二维码", false, v -> {
+            BleControlService.pairingCodes.forceRefresh(android.os.SystemClock.elapsedRealtime());
+            lastQrUrl = "";
+            Toast.makeText(this, "已刷新一次性扫码配对码", Toast.LENGTH_SHORT).show();
+            refreshUi();
+        });
+        webRow.addView(webToggleButton);
+        webRow.addView(refreshQrButton);
+        rightCol.addView(webRow);
+
         // 2-column row: Reset token | Restart/Check service
         LinearLayout quickRow = makeButtonRow(dp(10));
         Button resetTokenBtn = makeGridButton("重新生成随机 Token", true, v -> {
             String next = resetToken(this);
-            Toast.makeText(this, "已生成新 Token：" + next, Toast.LENGTH_LONG).show();
+            lastQrUrl = "";
+            Toast.makeText(this, "已生成新 Token，已配对手机需重扫/重登：" + next, Toast.LENGTH_LONG).show();
             refreshUi();
         });
         Button checkBtn = makeGridButton("重新检测并启动服务", false, v -> {
@@ -462,9 +538,35 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private android.graphics.Bitmap renderQrBitmap(String text, int targetPx) {
+        boolean[][] matrix = QrCode.encode(text);
+        int n = matrix.length;
+        int border = 4;
+        int total = n + border * 2;
+        int scale = Math.max(1, targetPx / total);
+        int imgSize = total * scale;
+        int[] pixels = new int[imgSize * imgSize];
+        java.util.Arrays.fill(pixels, Color.WHITE);
+        for (int r = 0; r < n; r++) {
+            for (int c = 0; c < n; c++) {
+                if (!matrix[r][c]) continue;
+                int y0 = (r + border) * scale;
+                int x0 = (c + border) * scale;
+                for (int dy = 0; dy < scale; dy++) {
+                    int rowOff = (y0 + dy) * imgSize + x0;
+                    for (int dx = 0; dx < scale; dx++) {
+                        pixels[rowOff + dx] = Color.BLACK;
+                    }
+                }
+            }
+        }
+        return android.graphics.Bitmap.createBitmap(pixels, imgSize, imgSize, android.graphics.Bitmap.Config.ARGB_8888);
+    }
+
     private void refreshUi() {
         boolean btReady = BleControlService.hasBluetoothPermissions(this);
         boolean lanOn = isLanEnabled(this);
+        boolean webOn = isWebUiEnabled(this);
         boolean bleOn = isBleEnabled(this);
         boolean accEnabled = isAccessibilityEnabled();
         boolean batteryExempt = isBatteryOptimizationIgnored();
@@ -472,27 +574,58 @@ public final class MainActivity extends Activity {
         grantButton.setVisibility((!bleOn || btReady) ? View.GONE : View.VISIBLE);
         lanToggleButton.setText(lanOn ? "局域网控制\n● 已开启" : "局域网控制\n○ 已关闭");
         bleToggleButton.setText(bleOn ? "蓝牙控制\n● 已开启" : "蓝牙控制\n○ 已关闭");
+        webToggleButton.setText(webOn ? "手机网页控制\n● 已开启" : "手机网页控制\n○ 已关闭");
+        refreshQrButton.setEnabled(webOn);
+        refreshQrButton.setAlpha(webOn ? 1.0f : 0.45f);
 
         tokenValueView.setText(token(this));
         String ip = getLocalIpv4();
-        lanAddrValueView.setText((ip != null && !ip.isEmpty())
-                ? (ip + ":" + LanControlServer.TCP_PORT)
+        boolean hasIp = ip != null && !ip.isEmpty();
+        lanAddrValueView.setText(hasIp
+                ? ("http://" + ip + ":" + LanControlServer.TCP_PORT)
                 : "未获取到局域网 IP");
 
+        if (webOn && hasIp) {
+            long now = android.os.SystemClock.elapsedRealtime();
+            String code = BleControlService.pairingCodes.getOrCreate(now);
+            int remain = BleControlService.pairingCodes.remainingSeconds(now);
+            String pairUrl = "http://" + ip + ":" + LanControlServer.TCP_PORT + "/#pair=" + code;
+            if (!pairUrl.equals(lastQrUrl)) {
+                try {
+                    qrImageView.setImageBitmap(renderQrBitmap(pairUrl, dp(136)));
+                    lastQrUrl = pairUrl;
+                } catch (IllegalArgumentException ignored) {
+                    qrBox.setVisibility(View.GONE);
+                }
+            }
+            qrBox.setVisibility(View.VISIBLE);
+            qrCaptionView.setText(String.format(java.util.Locale.ROOT,
+                    "扫码免输 Token · %d:%02d", remain / 60, remain % 60));
+        } else {
+            qrBox.setVisibility(View.GONE);
+            lastQrUrl = "";
+        }
+
         // Header badge
-        boolean anyRunning = lanOn || (bleOn && btReady);
+        boolean anyRunning = lanOn || webOn || (bleOn && btReady);
         GradientDrawable badgeBg = new GradientDrawable();
         badgeBg.setCornerRadius(dp(99));
         badgeBg.setColor(Color.parseColor(anyRunning ? "#123524" : "#372125"));
         headerBadge.setBackground(badgeBg);
         headerBadge.setTextColor(Color.parseColor(anyRunning ? "#6EE7B7" : "#FCA5A5"));
-        if (lanOn && bleOn) headerBadge.setText("● 局域网 + 蓝牙运行中");
-        else if (lanOn) headerBadge.setText("● 仅局域网运行中");
-        else if (bleOn) headerBadge.setText("● 仅蓝牙运行中");
-        else headerBadge.setText("○ 服务已全部关闭");
+        if (!anyRunning) {
+            headerBadge.setText("○ 服务已全部关闭");
+        } else {
+            List<String> parts = new ArrayList<>();
+            if (lanOn) parts.add("局域网");
+            if (webOn) parts.add("网页");
+            if (bleOn && btReady) parts.add("蓝牙");
+            headerBadge.setText("● " + String.join(" + ", parts) + "运行中");
+        }
 
         StringBuilder sb = new StringBuilder();
-        sb.append("局域网服务：").append(BleControlService.lanStatus).append('\n');
+        sb.append("桌面局域网：").append(BleControlService.lanStatus).append('\n');
+        sb.append("手机网页端：").append(BleControlService.webUiStatus).append('\n');
         sb.append("蓝牙服务：").append(BleControlService.status).append('\n');
         sb.append("蓝牙权限：").append(btReady ? "已授权" : "未授权（仅影响蓝牙）").append('\n');
         sb.append("无障碍保活：").append(accEnabled ? "已开启" : "未开启（建议开启）").append('\n');
@@ -560,6 +693,7 @@ public final class MainActivity extends Activity {
     static synchronized String resetToken(Context context) {
         String generated = generateRandomToken();
         preferences(context).edit().putString(TOKEN_KEY, generated).commit();
+        BleControlService.pairingCodes.invalidate();
         BleControlService.requestCheck(context);
         return generated;
     }
@@ -578,6 +712,14 @@ public final class MainActivity extends Activity {
 
     static void setBleEnabled(Context context, boolean enabled) {
         preferences(context).edit().putBoolean(BLE_ENABLED_KEY, enabled).commit();
+    }
+
+    static boolean isWebUiEnabled(Context context) {
+        return preferences(context).getBoolean(WEBUI_ENABLED_KEY, true);
+    }
+
+    static void setWebUiEnabled(Context context, boolean enabled) {
+        preferences(context).edit().putBoolean(WEBUI_ENABLED_KEY, enabled).commit();
     }
 
     private static SharedPreferences preferences(Context context) {
@@ -600,6 +742,10 @@ public final class MainActivity extends Activity {
             if (intent.hasExtra("ble_enabled")) {
                 setBleEnabled(context, intent.getBooleanExtra("ble_enabled", true));
             }
+            if (intent.hasExtra("webui_enabled")) {
+                setWebUiEnabled(context, intent.getBooleanExtra("webui_enabled", true));
+            }
+            BleControlService.pairingCodes.invalidate();
             BleControlService.requestCheck(context);
             setResultCode(Activity.RESULT_OK);
         }

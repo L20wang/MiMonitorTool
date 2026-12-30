@@ -19,12 +19,13 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Local-area-network TCP control server + UDP discovery responder.
- * Shares the exact line-delimited AUTH/command/JSON-reply protocol and serial worker thread
- * with BleControlService so all hardware control paths remain single-threaded and consistent.
+ * Local-area-network server on TCP port 27892 + UDP discovery port 27893.
+ * Multiplexes the desktop raw line protocol and the mobile WebUI HTTP/1.1 protocol
+ * onto the single existing TCP port 27892 via strict first-line inspection.
  */
 final class LanControlServer {
     private static final String TAG = "GProControlLAN";
@@ -32,7 +33,10 @@ final class LanControlServer {
     static final int UDP_DISCOVERY_PORT = 27893;
     private static final String DISCOVERY_REQUEST = "GPRO_DISCOVER_V1";
     private static final int MAX_LINE_BYTES = 2048;
-    private static final int MAX_CLIENTS = 8;
+    private static final int MAX_DESKTOP_CLIENTS = 8;
+    private static final int MAX_HTTP_CLIENTS = 16;
+    private static final int MAX_TOTAL_SOCKETS = MAX_DESKTOP_CLIENTS + MAX_HTTP_CLIENTS + 4;
+    private static final int FIRST_LINE_TIMEOUT_MS = 5_000;
     private static final int CLIENT_SO_TIMEOUT_MS = 60_000;
     private static final int AUTH_MAX_FAILURES = 5;
     private static final long AUTH_COOLDOWN_MS = 15_000;
@@ -51,9 +55,14 @@ final class LanControlServer {
     private final String modelName;
     private final String versionName;
     private final Set<Socket> activeClients = ConcurrentHashMap.newKeySet();
+    private final AtomicInteger activeHttpClients = new AtomicInteger(0);
+    private final AtomicInteger activeTotalSockets = new AtomicInteger(0);
     private final ConcurrentHashMap<String, AuthRateState> authFailures = new ConcurrentHashMap<>();
 
     private volatile boolean running;
+    private volatile boolean lanDesktopEnabled;
+    private volatile boolean webUiEnabled;
+    private volatile WebHttpHandler httpHandler;
     private volatile ServerSocket serverSocket;
     private volatile DatagramSocket udpSocket;
     private volatile Thread acceptThread;
@@ -68,37 +77,82 @@ final class LanControlServer {
         this.versionName = versionName != null ? versionName : "1.0";
     }
 
-    private void setStatus(String s) {
-        status = s;
-        BleControlService.lanStatus = s;
+    void setHttpHandler(WebHttpHandler handler) {
+        this.httpHandler = handler;
+    }
+
+    synchronized void updateModes(boolean lanEnabled, boolean webEnabled) {
+        this.lanDesktopEnabled = lanEnabled;
+        this.webUiEnabled = webEnabled;
+        if (!lanEnabled) {
+            stopUdp();
+            disconnectAll();
+        } else if (running && (udpThread == null || !udpThread.isAlive())) {
+            startUdp();
+        }
+        refreshStatus();
+    }
+
+    private void refreshStatus() {
+        ServerSocket ss = serverSocket;
+        boolean listening = running && ss != null && !ss.isClosed();
+        if (!running) {
+            status = "已关闭";
+            BleControlService.lanStatus = "已关闭";
+            BleControlService.webUiStatus = "已关闭";
+            return;
+        }
+        if (listening) {
+            status = lanDesktopEnabled ? ("监听中 :" + TCP_PORT) : "已关闭";
+            BleControlService.lanStatus = status;
+            BleControlService.webUiStatus = webUiEnabled ? ("监听中 :" + TCP_PORT) : "已关闭";
+        } else {
+            BleControlService.lanStatus = lanDesktopEnabled ? status : "已关闭";
+            BleControlService.webUiStatus = webUiEnabled ? status : "已关闭";
+        }
     }
 
     synchronized void start() {
         if (running) return;
         running = true;
-        setStatus("正在启动");
+        status = "正在启动";
+        refreshStatus();
 
         acceptThread = new Thread(this::runTcpAcceptLoop, "GProLAN-Accept");
         acceptThread.setDaemon(true);
         acceptThread.start();
 
+        if (lanDesktopEnabled) {
+            startUdp();
+        }
+    }
+
+    private synchronized void startUdp() {
+        if (!running || !lanDesktopEnabled) return;
+        Thread ut = udpThread;
+        if (ut != null && ut.isAlive()) return;
         udpThread = new Thread(this::runUdpDiscoveryLoop, "GProLAN-Discovery");
         udpThread.setDaemon(true);
         udpThread.start();
     }
 
+    private synchronized void stopUdp() {
+        closeQuietly(udpSocket);
+        udpSocket = null;
+        udpThread = null;
+    }
+
     synchronized void stop() {
         if (!running) {
-            setStatus("已关闭");
+            refreshStatus();
             return;
         }
         running = false;
         closeQuietly(serverSocket);
         serverSocket = null;
-        closeQuietly(udpSocket);
-        udpSocket = null;
+        stopUdp();
         disconnectAll();
-        setStatus("已关闭");
+        refreshStatus();
     }
 
     void disconnectAll() {
@@ -110,8 +164,63 @@ final class LanControlServer {
 
     boolean isHealthy() {
         Thread at = acceptThread;
-        Thread ut = udpThread;
-        return running && at != null && at.isAlive() && ut != null && ut.isAlive();
+        if (!running || at == null || !at.isAlive()) return false;
+        if (lanDesktopEnabled) {
+            Thread ut = udpThread;
+            if (ut == null || !ut.isAlive()) return false;
+        }
+        return true;
+    }
+
+    boolean isAuthBlocked(String remoteIp) {
+        AuthRateState rate = authFailures.get(remoteIp);
+        if (rate == null) return false;
+        long now = SystemClock.elapsedRealtime();
+        synchronized (rate) {
+            return rate.blockedUntilMs > now;
+        }
+    }
+
+    void recordAuthResult(String remoteIp, boolean success) {
+        AuthRateState rate = authFailures.computeIfAbsent(remoteIp, k -> new AuthRateState());
+        synchronized (rate) {
+            if (success) {
+                rate.failures = 0;
+                rate.blockedUntilMs = 0;
+            } else {
+                rate.failures++;
+                if (rate.failures >= AUTH_MAX_FAILURES) {
+                    rate.blockedUntilMs = SystemClock.elapsedRealtime() + AUTH_COOLDOWN_MS;
+                    rate.failures = 0;
+                }
+            }
+        }
+    }
+
+    byte[] dispatchAuthenticated(byte[] line) {
+        AtomicReference<byte[]> result = new AtomicReference<>();
+        CountDownLatch latch = new CountDownLatch(1);
+        boolean posted = worker.post(() -> {
+            try {
+                result.set(executor.execute(new boolean[]{true}, line));
+            } catch (RuntimeException e) {
+                Log.w(TAG, "WebUI command execution error", e);
+                result.set("{\"ok\":false,\"cmd\":\"INTERNAL\",\"err\":\"unavailable\"}\n"
+                        .getBytes(StandardCharsets.UTF_8));
+            } finally {
+                latch.countDown();
+            }
+        });
+        if (!posted) return null;
+        try {
+            if (!latch.await(12, TimeUnit.SECONDS)) {
+                return null;
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return null;
+        }
+        return result.get();
     }
 
     private void runTcpAcceptLoop() {
@@ -121,8 +230,8 @@ final class LanControlServer {
             ss.setReuseAddress(true);
             ss.bind(new InetSocketAddress(TCP_PORT));
             serverSocket = ss;
-            setStatus("监听中 :" + TCP_PORT);
-            Log.i(TAG, "TCP server listening on port " + TCP_PORT);
+            refreshStatus();
+            Log.i(TAG, "Multiplexed TCP/HTTP server listening on port " + TCP_PORT);
 
             while (running) {
                 Socket client = ss.accept();
@@ -130,41 +239,77 @@ final class LanControlServer {
                     closeQuietly(client);
                     break;
                 }
-                if (activeClients.size() >= MAX_CLIENTS) {
-                    Log.w(TAG, "Too many LAN clients, rejecting " + client.getRemoteSocketAddress());
+                if (activeTotalSockets.incrementAndGet() > MAX_TOTAL_SOCKETS) {
+                    activeTotalSockets.decrementAndGet();
+                    Log.w(TAG, "Socket limit reached, rejecting " + client.getRemoteSocketAddress());
                     closeQuietly(client);
                     continue;
                 }
-                activeClients.add(client);
                 Thread t = new Thread(() -> handleClient(client), "GProLAN-Client");
                 t.setDaemon(true);
                 t.start();
             }
         } catch (IOException e) {
             if (running) {
-                setStatus("启动失败: " + e.getMessage());
+                status = "启动失败: " + e.getMessage();
+                refreshStatus();
                 Log.w(TAG, "TCP accept loop ended", e);
             }
         } finally {
             closeQuietly(ss);
             if (serverSocket == ss) serverSocket = null;
-            if (!running) status = "已关闭";
+            if (!running) refreshStatus();
         }
     }
 
     private void handleClient(Socket socket) {
-        String remoteIp = socket.getInetAddress() != null ? socket.getInetAddress().getHostAddress() : "unknown";
-        boolean[] authorized = new boolean[]{false};
+        boolean registeredDesktop = false;
         try {
             socket.setTcpNoDelay(true);
             socket.setKeepAlive(true);
-            socket.setSoTimeout(CLIENT_SO_TIMEOUT_MS);
+            socket.setSoTimeout(FIRST_LINE_TIMEOUT_MS);
             BufferedInputStream in = new BufferedInputStream(socket.getInputStream());
             OutputStream out = socket.getOutputStream();
+
+            byte[] firstLine = readFirstLine(in);
+            if (firstLine == null) {
+                return;
+            }
+
+            // Route HTTP/1.x requests to WebHttpHandler — NEVER fall through to raw TCP protocol.
+            if (WebHttpHandler.isHttpRequestLine(firstLine)) {
+                WebHttpHandler handler = httpHandler;
+                if (handler == null || activeHttpClients.incrementAndGet() > MAX_HTTP_CLIENTS) {
+                    if (handler != null) activeHttpClients.decrementAndGet();
+                    writeHttpBusy(out);
+                    return;
+                }
+                try {
+                    handler.handle(socket, firstLine, in, out);
+                } finally {
+                    activeHttpClients.decrementAndGet();
+                }
+                return;
+            }
+
+            // Desktop raw line protocol path
+            if (!lanDesktopEnabled || activeClients.size() >= MAX_DESKTOP_CLIENTS) {
+                return;
+            }
+            activeClients.add(socket);
+            registeredDesktop = true;
+            socket.setSoTimeout(CLIENT_SO_TIMEOUT_MS);
+
+            String remoteIp = socket.getInetAddress() != null ? socket.getInetAddress().getHostAddress() : "unknown";
+            boolean[] authorized = new boolean[]{false};
+
+            if (!processDesktopLine(remoteIp, authorized, firstLine, out)) {
+                return;
+            }
+
             ByteArrayOutputStream lineBuf = new ByteArrayOutputStream(256);
             int idleTimeouts = 0;
-
-            while (running && !socket.isClosed()) {
+            while (running && lanDesktopEnabled && !socket.isClosed()) {
                 int b;
                 try {
                     b = in.read();
@@ -182,14 +327,9 @@ final class LanControlServer {
                     if (lineBuf.size() == 0) continue;
                     byte[] line = lineBuf.toByteArray();
                     lineBuf.reset();
-
-                    boolean[] timedOut = new boolean[]{false};
-                    byte[] replyBytes = dispatchLine(remoteIp, authorized, line, timedOut);
-                    if (replyBytes != null) {
-                        out.write(replyBytes);
-                        out.flush();
+                    if (!processDesktopLine(remoteIp, authorized, line, out)) {
+                        break;
                     }
-                    if (timedOut[0]) break;
                     continue;
                 }
                 if (b < 32 || b == 127 || lineBuf.size() >= MAX_LINE_BYTES) {
@@ -204,9 +344,56 @@ final class LanControlServer {
             }
         } catch (IOException ignored) {
         } finally {
-            activeClients.remove(socket);
+            if (registeredDesktop) activeClients.remove(socket);
+            activeTotalSockets.decrementAndGet();
             closeQuietly(socket);
         }
+    }
+
+    private byte[] readFirstLine(BufferedInputStream in) throws IOException {
+        ByteArrayOutputStream buf = new ByteArrayOutputStream(128);
+        int skippedEmpty = 0;
+        while (running) {
+            int b = in.read();
+            if (b < 0) return null;
+            if (b == '\r') continue;
+            if (b == '\n') {
+                if (buf.size() == 0) {
+                    if (++skippedEmpty > 4) return null;
+                    continue;
+                }
+                return buf.toByteArray();
+            }
+            if (b < 32 || b == 127 || buf.size() >= MAX_LINE_BYTES) {
+                return null;
+            }
+            buf.write(b);
+        }
+        return null;
+    }
+
+    private boolean processDesktopLine(String remoteIp, boolean[] authorized, byte[] line, OutputStream out)
+            throws IOException {
+        boolean[] timedOut = new boolean[]{false};
+        byte[] replyBytes = dispatchLine(remoteIp, authorized, line, timedOut);
+        if (replyBytes != null) {
+            out.write(replyBytes);
+            out.flush();
+        }
+        return !timedOut[0];
+    }
+
+    private static void writeHttpBusy(OutputStream out) {
+        try {
+            byte[] body = "{\"ok\":false,\"err\":\"server_busy\"}".getBytes(StandardCharsets.UTF_8);
+            String hdr = "HTTP/1.1 503 Service Unavailable\r\n"
+                    + "Content-Type: application/json; charset=utf-8\r\n"
+                    + "Content-Length: " + body.length + "\r\n"
+                    + "Connection: close\r\n\r\n";
+            out.write(hdr.getBytes(StandardCharsets.ISO_8859_1));
+            out.write(body);
+            out.flush();
+        } catch (IOException ignored) {}
     }
 
     private byte[] dispatchLine(String remoteIp, boolean[] authorized, byte[] line, boolean[] timedOut) {
@@ -214,15 +401,9 @@ final class LanControlServer {
                 && line[0] == 'A' && line[1] == 'U' && line[2] == 'T' && line[3] == 'H'
                 && (line.length == 4 || line[4] == ' ');
 
-        if (isAuth) {
-            AuthRateState rate = authFailures.computeIfAbsent(remoteIp, k -> new AuthRateState());
-            long now = SystemClock.elapsedRealtime();
-            synchronized (rate) {
-                if (rate.blockedUntilMs > now) {
-                    return "{\"ok\":false,\"cmd\":\"AUTH\",\"err\":\"rate_limited\"}\n"
-                            .getBytes(StandardCharsets.UTF_8);
-                }
-            }
+        if (isAuth && isAuthBlocked(remoteIp)) {
+            return "{\"ok\":false,\"cmd\":\"AUTH\",\"err\":\"rate_limited\"}\n"
+                    .getBytes(StandardCharsets.UTF_8);
         }
 
         AtomicReference<byte[]> result = new AtomicReference<>();
@@ -254,19 +435,7 @@ final class LanControlServer {
         }
 
         if (isAuth) {
-            AuthRateState rate = authFailures.computeIfAbsent(remoteIp, k -> new AuthRateState());
-            synchronized (rate) {
-                if (authorized[0]) {
-                    rate.failures = 0;
-                    rate.blockedUntilMs = 0;
-                } else {
-                    rate.failures++;
-                    if (rate.failures >= AUTH_MAX_FAILURES) {
-                        rate.blockedUntilMs = SystemClock.elapsedRealtime() + AUTH_COOLDOWN_MS;
-                        rate.failures = 0;
-                    }
-                }
-            }
+            recordAuthResult(remoteIp, authorized[0]);
         }
         return result.get();
     }
@@ -285,7 +454,7 @@ final class LanControlServer {
             byte[] responsePayload = ("GPRO_MONITOR_V1|" + TCP_PORT + "|" + modelName + "|" + versionName)
                     .getBytes(StandardCharsets.UTF_8);
 
-            while (running) {
+            while (running && lanDesktopEnabled && udpSocket == ds) {
                 DatagramPacket pkt = new DatagramPacket(buf, buf.length);
                 ds.receive(pkt);
                 String msg = new String(pkt.getData(), pkt.getOffset(), pkt.getLength(), StandardCharsets.UTF_8).trim();
@@ -300,7 +469,7 @@ final class LanControlServer {
                 }
             }
         } catch (IOException e) {
-            if (running) {
+            if (running && lanDesktopEnabled && udpSocket == ds) {
                 Log.w(TAG, "UDP discovery loop ended", e);
             }
         } finally {

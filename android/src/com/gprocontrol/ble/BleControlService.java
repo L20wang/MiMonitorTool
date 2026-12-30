@@ -63,12 +63,15 @@ public final class BleControlService extends Service {
 
     static volatile String status = "未运行";
     static volatile String lanStatus = "未运行";
+    static volatile String webUiStatus = "未运行";
+    static final PairingCodeManager pairingCodes = new PairingCodeManager();
     private volatile boolean destroyed;
     private boolean foreground;
     private HandlerThread thread;
     private Handler worker;
     private BluetoothManager bluetooth;
     private MonitorController monitor;
+    private WebPresetStore presetStore;
     private volatile LanControlServer lanServer;
     private boolean jarsReady;
     private long jarsAttemptAt;
@@ -119,10 +122,13 @@ public final class BleControlService extends Service {
 
     static void requestCheck(Context context) {
         boolean lanOn = MainActivity.isLanEnabled(context);
+        boolean webOn = MainActivity.isWebUiEnabled(context);
         boolean bleOn = MainActivity.isBleEnabled(context);
-        if (!lanOn && (!bleOn || !hasBluetoothPermissions(context))) {
+        if (!lanOn && !webOn && (!bleOn || !hasBluetoothPermissions(context))) {
             status = bleOn ? "缺少蓝牙权限" : "已关闭";
             lanStatus = "已关闭";
+            webUiStatus = "已关闭";
+            pairingCodes.invalidate();
             try {
                 context.stopService(new Intent(context, BleControlService.class));
             } catch (RuntimeException ignored) {}
@@ -140,6 +146,7 @@ public final class BleControlService extends Service {
         super.onCreate();
         bluetooth = getSystemService(BluetoothManager.class);
         monitor = new MonitorController(this);
+        presetStore = new WebPresetStore(createDeviceProtectedStorageContext().getFilesDir());
         thread = new HandlerThread("GProControl BLE");
         thread.start();
         worker = new Handler(thread.getLooper());
@@ -155,11 +162,14 @@ public final class BleControlService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         boolean lanOn = MainActivity.isLanEnabled(this);
+        boolean webOn = MainActivity.isWebUiEnabled(this);
         boolean bleOn = MainActivity.isBleEnabled(this);
         boolean btPerm = hasBluetoothPermissions(this);
-        if (!lanOn && (!bleOn || !btPerm)) {
+        if (!lanOn && !webOn && (!bleOn || !btPerm)) {
             status = bleOn ? "缺少蓝牙权限" : "已关闭";
             lanStatus = "已关闭";
+            webUiStatus = "已关闭";
+            pairingCodes.invalidate();
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -269,33 +279,102 @@ public final class BleControlService extends Service {
         }
     }
 
+    private byte[] readWebAsset(String relativePath) {
+        if (relativePath == null || relativePath.isEmpty()) return null;
+        try (java.io.InputStream in = getAssets().open("web/" + relativePath)) {
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = in.read(buf)) >= 0) {
+                out.write(buf, 0, n);
+            }
+            return out.toByteArray();
+        } catch (java.io.IOException ignored) {
+            return null;
+        }
+    }
+
     private void checkHealth(boolean probeAdvertising) {
         if (destroyed) return;
         prepareMonitor();
         byte[] updated = MainActivity.token(this).getBytes(StandardCharsets.UTF_8);
         if (!Arrays.equals(token, updated)) {
             token = updated;
+            pairingCodes.invalidate();
             if (!sessions.isEmpty()) closeGatt();
             if (lanServer != null) lanServer.disconnectAll();
         }
 
-        // 1. Manage LAN TCP/UDP server independently
+        // 1. Manage multiplexed LAN TCP / Mobile WebUI HTTP server on port 27892
         boolean lanEnabled = MainActivity.isLanEnabled(this);
-        if (lanEnabled) {
-            if (lanServer == null || !lanServer.isHealthy()) {
-                if (lanServer != null) {
-                    lanServer.stop();
+        boolean webEnabled = MainActivity.isWebUiEnabled(this);
+        if (!webEnabled) {
+            pairingCodes.invalidate();
+        }
+        if (lanEnabled || webEnabled) {
+            LanControlServer srv = lanServer;
+            if (srv == null || !srv.isHealthy()) {
+                if (srv != null) {
+                    srv.stop();
                 }
-                lanServer = new LanControlServer(worker, this::executeLine, deviceModelName(), appVersionName());
-                lanServer.start();
+                final LanControlServer newSrv = new LanControlServer(
+                        worker, this::executeLine, deviceModelName(), appVersionName());
+                newSrv.setHttpHandler(new WebHttpHandler(
+                        this::readWebAsset,
+                        () -> MainActivity.token(BleControlService.this),
+                        code -> pairingCodes.consume(code, SystemClock.elapsedRealtime()),
+                        newSrv::dispatchAuthenticated,
+                        new WebHttpHandler.AuthRateLimiter() {
+                            @Override
+                            public boolean isBlocked(String remoteIp) {
+                                return newSrv.isAuthBlocked(remoteIp);
+                            }
+
+                            @Override
+                            public void recordResult(String remoteIp, boolean success) {
+                                newSrv.recordAuthResult(remoteIp, success);
+                            }
+                        },
+                        new WebHttpHandler.DeviceMetaProvider() {
+                            @Override
+                            public boolean webUiEnabled() {
+                                return MainActivity.isWebUiEnabled(BleControlService.this);
+                            }
+
+                            @Override
+                            public String modelName() {
+                                return deviceModelName();
+                            }
+
+                            @Override
+                            public String versionName() {
+                                return appVersionName();
+                            }
+                        },
+                        new WebHttpHandler.PresetStorage() {
+                            @Override
+                            public String loadJson() {
+                                return presetStore != null ? presetStore.loadJson() : WebPresetStore.DEFAULT_PRESETS_JSON;
+                            }
+
+                            @Override
+                            public boolean saveJson(String json) {
+                                return presetStore != null && presetStore.saveJson(json);
+                            }
+                        }));
+                newSrv.updateModes(lanEnabled, webEnabled);
+                newSrv.start();
+                lanServer = newSrv;
+            } else {
+                srv.updateModes(lanEnabled, webEnabled);
             }
-            lanStatus = lanServer.status;
         } else {
             if (lanServer != null) {
                 lanServer.stop();
                 lanServer = null;
             }
             lanStatus = "已关闭";
+            webUiStatus = "已关闭";
         }
 
         // 2. Manage BLE GATT + Advertising independently
