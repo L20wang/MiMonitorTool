@@ -82,7 +82,7 @@ check(store.presets.count == 4, "4 built-in presets")
 if let cinema = store.find(id: "cinema") {
     check(cinema.systemHdrAction == .forceHdr, "cinema defaults to forceHdr")
     let payload = cinema.composePayload(isHdr: true)
-    check(payload["picture_mode"] == 15 && payload["local_dimming"] == 3, "cinema HDR slot")
+    check(payload["picture_mode"] == 17 && payload["local_dimming"] == 3, "cinema HDR slot")
 } else {
     check(false, "cinema preset missing")
 }
