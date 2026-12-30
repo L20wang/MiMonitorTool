@@ -74,6 +74,14 @@ namespace GPro
             m_hasSent = false;
         }
 
+        void SetMinInterval(std::chrono::milliseconds minInterval)
+        {
+            if (minInterval.count() < 1) minInterval = std::chrono::milliseconds(1);
+            m_minInterval = minInterval;
+        }
+
+        std::chrono::milliseconds MinInterval() const { return m_minInterval; }
+
         Decision Submit(int backlight, Clock::time_point now)
         {
             int clamped = MapSystemBrightnessToBacklight(backlight);

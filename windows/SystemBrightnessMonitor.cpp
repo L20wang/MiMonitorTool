@@ -7,7 +7,6 @@
 
 #include <algorithm>
 #include <chrono>
-#include <future>
 
 namespace
 {
@@ -124,7 +123,7 @@ namespace
     {
         if (!services) return std::nullopt;
         BstrGuard wql(L"WQL");
-        BstrGuard query(L"SELECT CurrentBrightness FROM WmiMonitorBrightness");
+        BstrGuard query(L"SELECT CurrentBrightness FROM WmiMonitorBrightness WHERE Active = TRUE");
         ComPtr<IEnumWbemClassObject> enumerator;
         HRESULT hr = services->ExecQuery(
             wql.get(), query.get(),
@@ -135,11 +134,21 @@ namespace
         ComPtr<IWbemClassObject> obj;
         ULONG returned = 0;
         hr = enumerator->Next(1000, 1, obj.Put(), &returned);
-        if (FAILED(hr) || returned == 0 || !obj) return std::nullopt;
+        if (hr != WBEM_S_NO_ERROR || returned == 0 || !obj) return std::nullopt;
 
         auto val = ReadIntProperty(obj.Get(), L"CurrentBrightness");
         if (!val) return std::nullopt;
         return std::clamp(*val, 0, 100);
+    }
+
+    void SleepInterruptible(std::atomic<bool> const& stop, int totalMs)
+    {
+        constexpr int kSliceMs = 100;
+        for (int elapsed = 0; elapsed < totalMs && !stop.load(); elapsed += kSliceMs)
+        {
+            int step = std::min(kSliceMs, totalMs - elapsed);
+            std::this_thread::sleep_for(std::chrono::milliseconds(step));
+        }
     }
 }
 
@@ -156,115 +165,155 @@ bool SystemBrightnessMonitor::IsAvailable()
     return QueryCurrentBrightness().has_value();
 }
 
-bool SystemBrightnessMonitor::Start(std::function<void(int)> onBrightnessChanged, std::optional<int>* outInitialBrightness)
+void SystemBrightnessMonitor::ProbeAvailabilityAsync(std::function<void(bool)> onResult)
+{
+    if (!onResult) return;
+    try
+    {
+        std::thread([cb = std::move(onResult)]() mutable {
+            bool available = IsAvailable();
+            try { cb(available); }
+            catch (...) {}
+        }).detach();
+    }
+    catch (...)
+    {
+        try { onResult(false); }
+        catch (...) {}
+    }
+}
+
+bool SystemBrightnessMonitor::Start(std::function<void(int, bool)> onBrightness)
 {
     if (Running()) return true;
     Stop();
     m_stop = false;
-    m_onChanged = std::move(onBrightnessChanged);
-
-    std::promise<std::optional<int>> ready;
-    auto future = ready.get_future();
+    m_onBrightness = std::move(onBrightness);
 
     try
     {
-        m_thread = std::thread([this, ready = std::move(ready)]() mutable {
+        m_running = true;
+        m_thread = std::thread([this]() {
             struct RunningGuard
             {
                 std::atomic<bool>& flag;
                 ~RunningGuard() { flag = false; }
-            };
+            } runningGuard{ m_running };
+
             ComInitGuard com(COINIT_MULTITHREADED);
-            ComPtr<IWbemServices> services;
-            if (!ConnectWmiRoot(services))
+            constexpr int kInitialBackoffMs = 500;
+            constexpr int kMaxBackoffMs = 5000;
+            int backoffMs = kInitialBackoffMs;
+
+            while (!m_stop.load())
             {
-                ready.set_value(std::nullopt);
-                return;
-            }
-
-            auto initial = QueryBrightnessFromServices(services.Get());
-            if (!initial.has_value())
-            {
-                ready.set_value(std::nullopt);
-                return;
-            }
-
-            BstrGuard wql(L"WQL");
-            BstrGuard eventQuery(L"SELECT Brightness FROM WmiMonitorBrightnessEvent");
-            ComPtr<IEnumWbemClassObject> eventEnum;
-            HRESULT eventHr = services->ExecNotificationQuery(
-                wql.get(), eventQuery.get(),
-                WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY,
-                nullptr, eventEnum.Put());
-
-            m_running = true;
-            RunningGuard runningGuard{ m_running };
-            ready.set_value(initial);
-
-            if (SUCCEEDED(eventHr) && eventEnum)
-            {
-                while (!m_stop.load())
+                ComPtr<IWbemServices> services;
+                if (!ConnectWmiRoot(services))
                 {
-                    ComPtr<IWbemClassObject> obj;
-                    ULONG returned = 0;
-                    HRESULT hr = eventEnum->Next(250, 1, obj.Put(), &returned);
-                    if (m_stop.load()) break;
-                    if (SUCCEEDED(hr) && returned == 1 && obj)
+                    SleepInterruptible(m_stop, backoffMs);
+                    backoffMs = std::min(kMaxBackoffMs, backoffMs * 2);
+                    continue;
+                }
+
+                auto initial = QueryBrightnessFromServices(services.Get());
+                if (!initial.has_value())
+                {
+                    SleepInterruptible(m_stop, backoffMs);
+                    backoffMs = std::min(kMaxBackoffMs, backoffMs * 2);
+                    continue;
+                }
+
+                backoffMs = kInitialBackoffMs;
+                if (m_onBrightness)
+                {
+                    try { m_onBrightness(*initial, true); }
+                    catch (...) {}
+                }
+
+                BstrGuard wql(L"WQL");
+                BstrGuard eventQuery(L"SELECT Brightness FROM WmiMonitorBrightnessEvent WHERE Active = TRUE");
+                ComPtr<IEnumWbemClassObject> eventEnum;
+                HRESULT eventHr = services->ExecNotificationQuery(
+                    wql.get(), eventQuery.get(),
+                    WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY,
+                    nullptr, eventEnum.Put());
+
+                if (SUCCEEDED(eventHr) && eventEnum)
+                {
+                    while (!m_stop.load())
                     {
-                        if (auto val = ReadIntProperty(obj.Get(), L"Brightness"))
+                        ComPtr<IWbemClassObject> obj;
+                        ULONG returned = 0;
+                        HRESULT hr = eventEnum->Next(250, 1, obj.Put(), &returned);
+                        if (m_stop.load()) break;
+
+                        if (hr == WBEM_S_NO_ERROR && returned == 1 && obj)
                         {
-                            int clamped = std::clamp(*val, 0, 100);
-                            if (m_onChanged)
+                            if (auto val = ReadIntProperty(obj.Get(), L"Brightness"))
                             {
-                                try { m_onChanged(clamped); }
+                                int clamped = std::clamp(*val, 0, 100);
+                                if (m_onBrightness)
+                                {
+                                    try { m_onBrightness(clamped, false); }
+                                    catch (...) {}
+                                }
+                            }
+                        }
+                        else if (hr == WBEM_S_TIMEDOUT)
+                        {
+                            continue;
+                        }
+                        else
+                        {
+                            // FAILED(hr), WBEM_S_FALSE, or unexpected end-of-stream:
+                            // subscription invalidated (e.g. sleep/resume, lid close, GPU reset, WMI restart).
+                            // Break to outer loop to reconnect with backoff instead of spinning or exiting.
+                            break;
+                        }
+                    }
+                }
+                else
+                {
+                    // Fallback polling if WmiMonitorBrightnessEvent subscription is unavailable on this driver.
+                    int lastPolled = *initial;
+                    while (!m_stop.load())
+                    {
+                        SleepInterruptible(m_stop, 250);
+                        if (m_stop.load()) break;
+                        auto current = QueryBrightnessFromServices(services.Get());
+                        if (!current.has_value())
+                        {
+                            // Panel inactive or WMI disconnected; reconnect via outer backoff loop.
+                            break;
+                        }
+                        if (*current != lastPolled)
+                        {
+                            lastPolled = *current;
+                            if (m_onBrightness)
+                            {
+                                try { m_onBrightness(*current, false); }
                                 catch (...) {}
                             }
                         }
                     }
-                    else if (hr != WBEM_S_TIMEDOUT && FAILED(hr))
-                    {
-                        break;
-                    }
                 }
-                return;
-            }
 
-            // Fallback polling if WmiMonitorBrightnessEvent subscription is unavailable on this driver.
-            int lastPolled = *initial;
-            while (!m_stop.load())
-            {
-                std::this_thread::sleep_for(std::chrono::milliseconds(250));
-                if (m_stop.load()) break;
-                if (auto current = QueryBrightnessFromServices(services.Get()))
+                if (!m_stop.load())
                 {
-                    if (*current != lastPolled)
-                    {
-                        lastPolled = *current;
-                        if (m_onChanged)
-                        {
-                            try { m_onChanged(*current); }
-                            catch (...) {}
-                        }
-                    }
+                    SleepInterruptible(m_stop, backoffMs);
+                    backoffMs = std::min(kMaxBackoffMs, backoffMs * 2);
                 }
             }
         });
     }
     catch (...)
     {
-        m_onChanged = {};
+        m_running = false;
+        m_onBrightness = {};
         return false;
     }
 
-    auto initial = future.get();
-    if (initial.has_value())
-    {
-        if (outInitialBrightness) *outInitialBrightness = initial;
-        return true;
-    }
-    if (m_thread.joinable()) m_thread.join();
-    m_onChanged = {};
-    return false;
+    return true;
 }
 
 void SystemBrightnessMonitor::Stop()
@@ -272,5 +321,6 @@ void SystemBrightnessMonitor::Stop()
     m_stop = true;
     if (m_thread.joinable())
         m_thread.join();
-    m_onChanged = {};
+    m_running = false;
+    m_onBrightness = {};
 }

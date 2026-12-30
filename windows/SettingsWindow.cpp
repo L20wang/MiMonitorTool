@@ -296,6 +296,7 @@ SettingsWindow::SettingsWindow()
 
 SettingsWindow::~SettingsWindow()
 {
+    if (m_alive) m_alive->store(false);
     if (m_hwnd)
     {
         RemoveWindowSubclass(m_hwnd, &SettingsWindow::FrameSubclassProc, 1);
@@ -1973,15 +1974,51 @@ void SettingsWindow::SyncSystemSwitches()
     m_volumeKeyModeCombo.SelectedIndex(Config::VolumeKeyCaptureMode());
     if (m_syncSystemBrightnessSwitch)
     {
-        bool available = SystemBrightnessMonitor::IsAvailable();
         bool enabled = Config::SyncSystemBrightness();
         m_syncSystemBrightnessSwitch.IsOn(enabled);
-        m_syncSystemBrightnessSwitch.IsEnabled(available || enabled);
-        if (m_systemBrightnessHintText)
+        auto applyAvailability = [this](bool available) {
+            bool currentEnabled = Config::SyncSystemBrightness();
+            if (m_syncSystemBrightnessSwitch)
+                m_syncSystemBrightnessSwitch.IsEnabled(available || currentEnabled);
+            if (m_systemBrightnessHintText)
+            {
+                m_systemBrightnessHintText.Text(available
+                    ? L"已检测到系统原生亮度接口（WMI）：拖动 Windows 快捷设置亮度滑块或按笔记本亮度快捷键时，将同步调节显示器背光（需保持笔记本内置屏开启/扩展，仅第二屏幕或合盖时系统滑块会被 Windows 置灰）。"
+                    : L"当前设备未检测到 Windows 系统原生亮度接口（通常仅笔记本/一体机内置屏支持）。");
+            }
+        };
+        if (m_cachedSystemBrightnessAvailable.has_value())
         {
-            m_systemBrightnessHintText.Text(available
-                ? L"已检测到系统原生亮度接口（WMI）：拖动 Windows 快捷设置亮度滑块或按笔记本亮度快捷键时，将同步调节显示器背光。"
-                : L"当前设备未检测到 Windows 系统原生亮度接口（通常仅笔记本/一体机内置屏支持）。");
+            applyAvailability(*m_cachedSystemBrightnessAvailable);
+        }
+        else
+        {
+            m_syncSystemBrightnessSwitch.IsEnabled(enabled);
+            if (m_systemBrightnessHintText)
+                m_systemBrightnessHintText.Text(L"正在检测 Windows 系统原生亮度接口…");
+        }
+
+        uint64_t gen = ++m_brightnessProbeGen;
+        auto dq = m_window ? m_window.DispatcherQueue() : nullptr;
+        auto alive = m_alive;
+        if (dq)
+        {
+            SystemBrightnessMonitor::ProbeAvailabilityAsync([this, alive, dq, gen](bool available) {
+                dq.TryEnqueue([this, alive, gen, available] {
+                    if (!alive->load() || gen != m_brightnessProbeGen.load()) return;
+                    m_cachedSystemBrightnessAvailable = available;
+                    bool currentEnabled = Config::SyncSystemBrightness();
+                    if (m_syncSystemBrightnessSwitch)
+                        m_syncSystemBrightnessSwitch.IsEnabled(available || currentEnabled);
+                    if (m_systemBrightnessHintText)
+                    {
+                        m_systemBrightnessHintText.Text(available
+                            ? L"已检测到系统原生亮度接口（WMI）：拖动 Windows 快捷设置亮度滑块或按笔记本亮度快捷键时，将同步调节显示器背光（需保持笔记本内置屏开启/扩展，仅第二屏幕或合盖时系统滑块会被 Windows 置灰）。"
+                            : L"当前设备未检测到 Windows 系统原生亮度接口（通常仅笔记本/一体机内置屏支持）。");
+                    }
+                    if (IsVisible()) ResizeToContent();
+                });
+            });
         }
     }
     m_startupSwitch.IsOn(Startup::IsEnabled().value_or(false));

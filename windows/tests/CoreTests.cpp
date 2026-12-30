@@ -745,6 +745,14 @@ static int TestSystemBrightnessPolicy()
     // Next update after interval sends immediately again
     auto d4 = throttle.Submit(80, t0 + std::chrono::milliseconds(200));
     CHECK(d4.sendNow.has_value() && *d4.sendNow == 80);
+
+    // Pure ADB mode uses a longer throttle interval (e.g. 450ms)
+    throttle.SetMinInterval(std::chrono::milliseconds(450));
+    CHECK(throttle.MinInterval().count() == 450);
+    auto d5 = throttle.Submit(90, t0 + std::chrono::milliseconds(300));
+    CHECK(!d5.sendNow.has_value() && d5.scheduleDelay.has_value() && d5.scheduleDelay->count() == 350);
+    auto flushedAdb = throttle.Flush(t0 + std::chrono::milliseconds(650));
+    CHECK(flushedAdb.has_value() && *flushedAdb == 90);
     return 0;
 }
 

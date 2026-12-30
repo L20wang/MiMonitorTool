@@ -2,7 +2,10 @@
 
 #include <windows.h>
 
+#include <atomic>
 #include <functional>
+#include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -219,4 +222,7 @@ private:
     winrt::Microsoft::UI::Xaml::Controls::Button m_downloadUpdateBtn{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::TextBlock m_updateStatusText{ nullptr };
     bool m_syncingSystem{ false };
+    std::shared_ptr<std::atomic<bool>> m_alive{ std::make_shared<std::atomic<bool>>(true) };
+    std::atomic<uint64_t> m_brightnessProbeGen{ 0 };
+    std::optional<bool> m_cachedSystemBrightnessAvailable;
 };

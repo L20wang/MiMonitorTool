@@ -406,27 +406,32 @@ namespace
             if (systemBrightnessMonitor.Running()) return;
             systemBrightnessTracker.Reset();
             systemBrightnessThrottle.Reset();
-            std::optional<int> initial;
             bool started = systemBrightnessMonitor.Start(
-                [this, queue = callbacks](int brightness) {
-                    queue->Post([this, brightness] { HandleSystemBrightness(brightness); });
-                },
-                &initial);
+                [this, queue = callbacks](int brightness, bool isInitial) {
+                    queue->Post([this, brightness, isInitial] { HandleSystemBrightness(brightness, isInitial); });
+                });
             if (!started)
             {
-                Log::Line(L"System brightness sync enabled, but Windows WMI brightness interface is unavailable");
+                Log::Line(L"System brightness sync listener could not start");
                 return;
             }
-            if (initial.has_value())
-                systemBrightnessTracker.SeedBaseline(*initial);
             Log::Line(L"System brightness sync listener started");
         }
 
-        void HandleSystemBrightness(int brightness)
+        void HandleSystemBrightness(int brightness, bool isInitial)
         {
             if (!Config::SyncSystemBrightness()) return;
+            if (isInitial)
+            {
+                systemBrightnessTracker.SeedBaseline(brightness);
+                return;
+            }
             auto mapped = systemBrightnessTracker.OnSystemBrightnessObserved(brightness);
             if (!mapped || !state->Online()) return;
+            auto minInterval = state->IsCompanion()
+                ? std::chrono::milliseconds(80)
+                : std::chrono::milliseconds(450);
+            systemBrightnessThrottle.SetMinInterval(minInterval);
             auto decision = systemBrightnessThrottle.Submit(*mapped, GPro::SystemBrightnessThrottle::Clock::now());
             if (decision.sendNow)
             {
