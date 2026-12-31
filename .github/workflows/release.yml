@@ -19,6 +19,11 @@ on:
           - auto
           - 'true'
           - 'false'
+      skip_macos:
+        description: 'Skip macOS build for this release (publish Windows + Android only)'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -35,12 +40,14 @@ jobs:
       tag: ${{ steps.meta.outputs.tag }}
       version: ${{ steps.meta.outputs.version }}
       is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
+      skip_macos: ${{ steps.meta.outputs.skip_macos }}
     steps:
       - name: Resolve and validate release metadata
         id: meta
         env:
           INPUT_TAG: ${{ github.event.inputs.tag }}
           INPUT_PRERELEASE: ${{ github.event.inputs.prerelease }}
+          INPUT_SKIP_MACOS: ${{ github.event.inputs.skip_macos }}
           REF_NAME: ${{ github.ref_name }}
         run: |
           TAG="${INPUT_TAG:-$REF_NAME}"
@@ -57,9 +64,14 @@ jobs:
           elif [[ "$TAG" == *-* ]]; then
             IS_PRE="true"
           fi
+          SKIP_MACOS="false"
+          if [[ "$IS_PRE" == "true" || "$INPUT_SKIP_MACOS" == "true" ]]; then
+            SKIP_MACOS="true"
+          fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "is_prerelease=$IS_PRE" >> "$GITHUB_OUTPUT"
+          echo "skip_macos=$SKIP_MACOS" >> "$GITHUB_OUTPUT"
 
   build-windows:
     needs: [prepare, build-android]
@@ -206,7 +218,7 @@ jobs:
 
   build-macos:
     needs: [prepare, build-android]
-    if: needs.prepare.outputs.is_prerelease != 'true'
+    if: needs.prepare.outputs.skip_macos != 'true'
     runs-on: macos-26
     timeout-minutes: 20
     steps:
@@ -321,7 +333,7 @@ jobs:
       needs.build-windows.result == 'success' &&
       needs.build-android.result == 'success' &&
       (needs.build-macos.result == 'success' ||
-       (needs.prepare.outputs.is_prerelease == 'true' && needs.build-macos.result == 'skipped'))
+       (needs.prepare.outputs.skip_macos == 'true' && needs.build-macos.result == 'skipped'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -351,6 +363,7 @@ jobs:
           TAG: ${{ needs.prepare.outputs.tag }}
           VERSION: ${{ needs.prepare.outputs.version }}
           IS_PRERELEASE: ${{ needs.prepare.outputs.is_prerelease }}
+          SKIP_MACOS: ${{ needs.prepare.outputs.skip_macos }}
           EVENT_NAME: ${{ github.event_name }}
           REF_NAME: ${{ github.ref_name }}
         run: |
@@ -370,7 +383,7 @@ jobs:
           | \`${MACOS_ZIP}\` | macOS 13+ (Apple Silicon) | 便携压缩包（同样内置伴侣 APK），解压后拖入「应用程序」 |
           MROW
           )
-          elif [[ "$IS_PRERELEASE" != "true" ]]; then
+          elif [[ "$SKIP_MACOS" != "true" ]]; then
             echo "::error::Expected macOS artifacts for stable release ${TAG}"
             exit 1
           fi
@@ -379,6 +392,9 @@ jobs:
           if [[ "$IS_PRERELEASE" == "true" ]]; then
             TITLE="${TAG} (Beta)"
             BADGE_NOTE="- 当前为 **Beta 预发布版本**，仅包含 Windows 与 Android 伴侣端（macOS 客户端将在正式版发布时编译提供），欢迎实机测试与反馈。"
+          elif [[ "$SKIP_MACOS" == "true" ]]; then
+            TITLE="${TAG}"
+            BADGE_NOTE="- 正式发布版本（本版本暂缓发布 macOS 客户端，仅包含 Windows 与 Android 伴侣端），由 GitHub Actions 自动构建并校验。"
           else
             TITLE="${TAG}"
             BADGE_NOTE="- 正式发布版本，由 GitHub Actions 自动构建并校验。"
