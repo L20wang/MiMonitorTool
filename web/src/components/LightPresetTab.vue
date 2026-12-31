@@ -345,12 +345,12 @@ function togglePresetOption(preset: PresetGroup, key: keyof PresetOptions): void
           </button>
         </div>
         <div class="grid grid-cols-3 gap-x-2 gap-y-2 text-[13px] text-[#A8A8AE]">
-          <label class="flex items-center gap-1.5"><input v-model="newPresetOptions.picture" type="checkbox" class="accent-[#4CC2FF]" />画面</label>
-          <label class="flex items-center gap-1.5"><input v-model="newPresetOptions.displaySync" type="checkbox" class="accent-[#4CC2FF]" />320Hz/同步</label>
-          <label class="flex items-center gap-1.5"><input v-model="newPresetOptions.gameTools" type="checkbox" class="accent-[#4CC2FF]" />游戏</label>
-          <label class="flex items-center gap-1.5"><input v-model="newPresetOptions.screenLight" type="checkbox" class="accent-[#4CC2FF]" />灯效</label>
-          <label class="flex items-center gap-1.5"><input v-model="newPresetOptions.audio" type="checkbox" class="accent-[#4CC2FF]" />音频</label>
-          <label class="flex items-center gap-1.5"><input v-model="newPresetOptions.inputSource" type="checkbox" class="accent-[#4CC2FF]" />信号源</label>
+          <label class="flex items-center gap-1.5 whitespace-nowrap"><input v-model="newPresetOptions.picture" type="checkbox" class="accent-[#4CC2FF]" />画面</label>
+          <label class="flex items-center gap-1.5 whitespace-nowrap"><input v-model="newPresetOptions.displaySync" type="checkbox" class="accent-[#4CC2FF]" />同步</label>
+          <label class="flex items-center gap-1.5 whitespace-nowrap"><input v-model="newPresetOptions.gameTools" type="checkbox" class="accent-[#4CC2FF]" />游戏</label>
+          <label class="flex items-center gap-1.5 whitespace-nowrap"><input v-model="newPresetOptions.screenLight" type="checkbox" class="accent-[#4CC2FF]" />灯效</label>
+          <label class="flex items-center gap-1.5 whitespace-nowrap"><input v-model="newPresetOptions.audio" type="checkbox" class="accent-[#4CC2FF]" />音频</label>
+          <label class="flex items-center gap-1.5 whitespace-nowrap"><input v-model="newPresetOptions.inputSource" type="checkbox" class="accent-[#4CC2FF]" />信号源</label>
         </div>
       </div>
 
