@@ -1067,6 +1067,28 @@ static int TestSystemBrightnessPolicy()
     return 0;
 }
 
+static int TestPresetFailedDecode()
+{
+    auto partial = Ble::Decode(R"({"applied":1,"failed":["sync:unavailable","gamut:not_applied"],"ok":true,"cmd":"PRESET"})");
+    CHECK(partial.has_value());
+    CHECK(partial->ok && partial->error == Ble::Error::None);
+    CHECK(partial->appliedCount.has_value() && *partial->appliedCount == 1);
+    CHECK(partial->failed.size() == 2);
+    CHECK(partial->failed[0] == "sync:unavailable");
+    CHECK(partial->failed[1] == "gamut:not_applied");
+
+    auto emptyFailed = Ble::Decode(R"({"applied":3,"failed":[],"ok":true,"cmd":"PRESET"})");
+    CHECK(emptyFailed.has_value() && emptyFailed->ok && emptyFailed->failed.empty());
+
+    auto noFailed = Ble::Decode(R"({"applied":3,"ok":true,"cmd":"PRESET"})");
+    CHECK(noFailed.has_value() && noFailed->ok && noFailed->failed.empty());
+
+    auto allFailed = Ble::Decode(R"({"applied":0,"failed":["picture_mode:unavailable"],"ok":false,"err":"not_applied","cmd":"PRESET"})");
+    CHECK(allFailed.has_value() && !allFailed->ok && allFailed->error == Ble::Error::NotApplied);
+    CHECK(allFailed->failed.size() == 1 && allFailed->failed[0] == "picture_mode:unavailable");
+    return 0;
+}
+
 int main()
 {
     if (TestMonitorMappings() != 0) return 1;
@@ -1077,6 +1099,7 @@ int main()
     if (TestUpdateCore() != 0) return 1;
     if (TestPresetUpgradeAndShare() != 0) return 1;
     if (TestSystemBrightnessPolicy() != 0) return 1;
+    if (TestPresetFailedDecode() != 0) return 1;
     std::cout << "ALL CORE TESTS PASSED (" << g_passed << " assertions)\n";
     return 0;
 }

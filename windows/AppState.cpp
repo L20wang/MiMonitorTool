@@ -385,7 +385,12 @@ void AppState::RefreshFull()
         if (m_online) RefreshBluetooth(true);
         return;
     }
-    if (m_polling.exchange(true)) return;
+    if (m_polling.exchange(true))
+    {
+        m_pendingFullRefresh = true;
+        return;
+    }
+    m_pendingFullRefresh = false;
     bool needDeploy = !m_jarReady;
     auto volumeRevision = m_volumeRevision;
     auto paramRevision = m_paramWriteRevision;
@@ -484,6 +489,10 @@ void AppState::PollOnce(GPro::MonitorState polled, bool needDeploy, bool full, u
         }
         self->m_polling = false;
         self->Notify();
+        if (std::exchange(self->m_pendingFullRefresh, false) && !self->IsCompanion())
+        {
+            self->RefreshFull();
+        }
     });
 }
 
@@ -1200,49 +1209,94 @@ void AppState::CyclePreset()
 
 void AppState::RestoreBaseline()
 {
+    auto gen = ++m_presetApplyGeneration;
     auto const& base = m_presets.Baseline();
-    m_presets.SetActivePresetId("");
     if (!base)
     {
+        m_presets.SetActivePresetId("");
         PersistPresets();
+        return;
+    }
+    if (!m_online)
+    {
+        ShowActionHud(L"还原失败", L"显示器当前离线，已保留还原快照");
         return;
     }
     bool isHdr = m_monitor.EffectiveHdr();
     auto payload = GPro::ComposePresetPayload(*base, isHdr, m_effectiveModel);
-    m_presets.ClearBaseline();
-    PersistPresets();
-    ApplyPresetPayload(payload, "已还原无预设状态", isHdr, true);
+    if (payload.empty())
+    {
+        m_presets.SetActivePresetId("");
+        m_presets.ClearBaseline();
+        PersistPresets();
+        return;
+    }
+    auto connection = m_connection.load();
+    ApplyPresetPayload(payload, "已还原无预设状态", isHdr, true, [this, gen, connection] {
+        if (gen != m_presetApplyGeneration.load() || connection != m_connection.load()) return;
+        m_presets.SetActivePresetId("");
+        m_presets.ClearBaseline();
+        PersistPresets();
+    });
 }
 
 void AppState::ApplyPresetPayload(
     std::map<std::string, int> const& payload,
     std::string const& presetName,
     bool isHdr,
-    bool showHud)
+    bool showHud,
+    std::function<void()> onSuccess)
 {
-    if (showHud)
-    {
-        std::wstring title = L"预设组 · " + Config::Utf8ToWide(presetName);
-        std::wstring sub = isHdr ? L"HDR 槽位 · 共 " + std::to_wstring(payload.size()) + L" 项参数"
-                                 : L"SDR 槽位 · 共 " + std::to_wstring(payload.size()) + L" 项参数";
-        ShowActionHud(title, sub);
-    }
     if (!m_online || payload.empty()) return;
 
-    Log::Line(L"Applying preset: " + Config::Utf8ToWide(presetName) + (isHdr ? L" [HDR]" : L" [SDR]"));
+    std::wstring const nameW = Config::Utf8ToWide(presetName);
+    std::wstring const slotW = isHdr ? L"HDR 槽位" : L"SDR 槽位";
+    if (showHud)
+    {
+        std::wstring title = L"预设组 · " + nameW;
+        std::wstring sub = slotW + L" · 共 " + std::to_wstring(payload.size()) + L" 项参数";
+        ShowActionHud(title, sub);
+    }
+
+    Log::Line(L"Applying preset: " + nameW + (isHdr ? L" [HDR]" : L" [SDR]"));
 
     if (IsCompanion())
     {
         auto json = GPro::SerializePayloadJson(payload);
         auto line = Ble::PresetLine(json);
         if (!line) return;
-        SendBluetoothRaw(Ble::Command::Preset, std::move(*line), [this](auto reply) {
-            if (reply && reply->ok)
-            {
-                ApplyBluetoothState(*reply);
-                RefreshBluetooth(true);
-            }
-        });
+        auto connection = m_connection.load();
+        SendBluetoothRaw(Ble::Command::Preset, std::move(*line),
+            [this, nameW, slotW, showHud, connection, onSuccess = std::move(onSuccess)](auto reply) {
+                if (connection != m_connection.load()) return;
+                if (!reply)
+                {
+                    if (showHud) ShowActionHud(L"预设应用失败 · " + nameW, L"未收到显示器响应");
+                    return;
+                }
+                if (reply->ok)
+                {
+                    ApplyBluetoothState(*reply);
+                    RefreshBluetooth(true);
+                    if (!reply->failed.empty())
+                    {
+                        if (showHud)
+                        {
+                            ShowActionHud(
+                                L"预设部分生效 · " + nameW,
+                                slotW + L" · " + std::to_wstring(reply->failed.size()) + L" 项未生效");
+                        }
+                    }
+                    else if (onSuccess)
+                    {
+                        onSuccess();
+                    }
+                }
+                else if (showHud)
+                {
+                    ShowActionHud(L"预设应用失败 · " + nameW, L"显示器未应用该预设");
+                }
+            });
     }
     else
     {
@@ -1250,11 +1304,30 @@ void AppState::ApplyPresetPayload(
         auto snapState = m_monitor;
         bool hasBackRgb = m_capabilities.hasBackRgbLight;
         auto connection = m_connection.load();
-        std::thread([self, payload, snapState, hasBackRgb, connection] {
+        std::thread([self, payload, snapState, hasBackRgb, connection, nameW, slotW, showHud, onSuccess = std::move(onSuccess)]() mutable {
             if (connection != self->m_connection) return;
-            Device::ApplyPresetAdb(payload, snapState, hasBackRgb);
+            auto summary = Device::ApplyPresetAdb(payload, snapState, hasBackRgb);
             std::this_thread::sleep_for(std::chrono::milliseconds(300));
-            self->Post([self] { self->RefreshFull(); });
+            self->Post([self, connection, summary, nameW, slotW, showHud, onSuccess = std::move(onSuccess)] {
+                if (connection != self->m_connection) return;
+                if (summary.failed > 0)
+                {
+                    if (showHud)
+                    {
+                        if (summary.applied == 0)
+                            self->ShowActionHud(L"预设应用失败 · " + nameW, L"纯 ADB 未生效");
+                        else
+                            self->ShowActionHud(
+                                L"预设部分生效 · " + nameW,
+                                slotW + L" · " + std::to_wstring(summary.failed) + L" 项未生效");
+                    }
+                }
+                else if (onSuccess)
+                {
+                    onSuccess();
+                }
+                self->RefreshFull();
+            });
         }).detach();
     }
 }
@@ -1555,15 +1628,26 @@ void AppState::SendBluetoothRaw(Ble::Command command, std::string line, Ble::Cli
 
 void AppState::RefreshBluetooth(bool full, Ble::Error retainedError, Ble::Command command)
 {
-    if (m_bleStateInFlight) return;
+    if (m_bleStateInFlight)
+    {
+        if (full) m_pendingBleFullRefresh = true;
+        return;
+    }
+    if (full) m_pendingBleFullRefresh = false;
     m_bleStateInFlight = true;
     auto cmd = full ? Ble::Command::FullState : Ble::Command::State;
     SendBluetooth(cmd, 0, [this, retainedError, command](auto reply) {
         m_bleStateInFlight = false;
-        if (!reply || !reply->ok) return;
-        ApplyBluetoothState(*reply);
-        m_bleError = retainedError;
-        m_bleCommand = command;
+        if (reply && reply->ok)
+        {
+            ApplyBluetoothState(*reply);
+            m_bleError = retainedError;
+            m_bleCommand = command;
+        }
+        if (std::exchange(m_pendingBleFullRefresh, false) && m_online && IsCompanion())
+        {
+            RefreshBluetooth(true);
+        }
     });
 }
 

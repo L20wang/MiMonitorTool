@@ -365,6 +365,14 @@ struct Lan::Client::Impl
             CompleteCommand(std::move(item.completion), std::nullopt, gen);
     }
 
+    void ShutdownActiveSocketLocked()
+    {
+        if (activeSocket != INVALID_SOCKET)
+        {
+            shutdown(activeSocket, SD_BOTH);
+        }
+    }
+
     void CloseActiveSocketLocked()
     {
         if (activeSocket != INVALID_SOCKET)
@@ -414,7 +422,7 @@ struct Lan::Client::Impl
             std::lock_guard lock(mutex);
             stopping.store(true);
             ++generation;
-            CloseActiveSocketLocked();
+            ShutdownActiveSocketLocked();
             queue.clear();
         }
         cv.notify_all();

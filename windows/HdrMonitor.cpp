@@ -180,51 +180,6 @@ std::wstring HdrMonitor::ResolveMonitorDisplayName(std::wstring const& configure
     return L"小米显示器";
 }
 
-std::optional<bool> HdrMonitor::QueryWindowsHdrEnabled(std::wstring const& targetDeviceName)
-{
-    Microsoft::WRL::ComPtr<IDXGIFactory1> factory;
-    if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))) || !factory)
-        return std::nullopt;
-
-    bool anyOutput = false;
-    bool anyHdr = false;
-
-    for (UINT aIdx = 0;; ++aIdx)
-    {
-        Microsoft::WRL::ComPtr<IDXGIAdapter1> adapter;
-        if (factory->EnumAdapters1(aIdx, &adapter) == DXGI_ERROR_NOT_FOUND) break;
-        if (!adapter) break;
-
-        for (UINT oIdx = 0;; ++oIdx)
-        {
-            Microsoft::WRL::ComPtr<IDXGIOutput> output;
-            if (adapter->EnumOutputs(oIdx, &output) == DXGI_ERROR_NOT_FOUND) break;
-            if (!output) break;
-
-            Microsoft::WRL::ComPtr<IDXGIOutput6> output6;
-            if (FAILED(output.As(&output6)) || !output6) continue;
-
-            DXGI_OUTPUT_DESC1 desc{};
-            if (FAILED(output6->GetDesc1(&desc)) || !desc.AttachedToDesktop) continue;
-
-            bool isHdr = (desc.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020);
-            if (!targetDeviceName.empty())
-            {
-                if (targetDeviceName == desc.DeviceName)
-                    return isHdr;
-            }
-            else
-            {
-                anyOutput = true;
-                if (isHdr) anyHdr = true;
-            }
-        }
-    }
-
-    if (!targetDeviceName.empty()) return std::nullopt;
-    return anyOutput ? std::optional<bool>(anyHdr) : std::nullopt;
-}
-
 namespace
 {
     // Windows 11 24H2+ (Build 26100+) separated HDR/WCG DisplayConfig API.
@@ -281,6 +236,70 @@ namespace
 
     static_assert(sizeof(GProDisplayConfigGetAdvancedColorInfo2) == 36, "Unexpected DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2 size");
     static_assert(sizeof(GProDisplayConfigSetHdrState) == 24, "Unexpected DISPLAYCONFIG_SET_HDR_STATE size");
+
+    std::optional<bool> QueryPathHdrActive(DISPLAYCONFIG_PATH_INFO const& path)
+    {
+        GProDisplayConfigGetAdvancedColorInfo2 getInfo2{};
+        getInfo2.header.type = kGetAdvancedColorInfo2;
+        getInfo2.header.size = sizeof(getInfo2);
+        getInfo2.header.adapterId = path.targetInfo.adapterId;
+        getInfo2.header.id = path.targetInfo.id;
+        if (DisplayConfigGetDeviceInfo(&getInfo2.header) == ERROR_SUCCESS)
+            return (getInfo2.activeColorMode == GProAdvancedColorModeHdr);
+
+        DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO getInfo{};
+        getInfo.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO;
+        getInfo.header.size = sizeof(getInfo);
+        getInfo.header.adapterId = path.targetInfo.adapterId;
+        getInfo.header.id = path.targetInfo.id;
+        if (DisplayConfigGetDeviceInfo(&getInfo.header) == ERROR_SUCCESS)
+            return (getInfo.advancedColorEnabled && !getInfo.wideColorEnforced);
+
+        return std::nullopt;
+    }
+}
+
+std::optional<bool> HdrMonitor::QueryWindowsHdrEnabled(std::wstring const& targetDeviceName)
+{
+    UINT32 pathCount = 0;
+    UINT32 modeCount = 0;
+    if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &pathCount, &modeCount) != ERROR_SUCCESS || pathCount == 0)
+        return std::nullopt;
+
+    std::vector<DISPLAYCONFIG_PATH_INFO> paths(pathCount);
+    std::vector<DISPLAYCONFIG_MODE_INFO> modes(modeCount);
+    if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &pathCount, paths.data(), &modeCount, modes.data(), nullptr) != ERROR_SUCCESS)
+        return std::nullopt;
+
+    bool anyOutput = false;
+    bool anyHdr = false;
+
+    for (UINT32 i = 0; i < pathCount; ++i)
+    {
+        auto const& path = paths[i];
+        if (!targetDeviceName.empty())
+        {
+            DISPLAYCONFIG_SOURCE_DEVICE_NAME sourceName{};
+            sourceName.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+            sourceName.header.size = sizeof(sourceName);
+            sourceName.header.adapterId = path.sourceInfo.adapterId;
+            sourceName.header.id = path.sourceInfo.id;
+            if (DisplayConfigGetDeviceInfo(&sourceName.header) != ERROR_SUCCESS)
+                continue;
+            if (targetDeviceName != sourceName.viewGdiDeviceName)
+                continue;
+            return QueryPathHdrActive(path);
+        }
+
+        if (auto isHdr = QueryPathHdrActive(path))
+        {
+            anyOutput = true;
+            if (*isHdr) anyHdr = true;
+        }
+    }
+
+    if (!targetDeviceName.empty()) return std::nullopt;
+    return anyOutput ? std::optional<bool>(anyHdr) : std::nullopt;
 }
 
 HdrMonitor::HdrToggleResult HdrMonitor::SetWindowsHdrEnabled(bool enable, std::wstring const& targetDeviceName)

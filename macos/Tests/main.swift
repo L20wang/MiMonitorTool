@@ -561,4 +561,19 @@ do {
     check(false, "preset v2 test threw: \(error)")
 }
 
+// MARK: - Protocol err & failed array decoding
+do {
+    let partial = CompanionProtocol.Response.decode(#"{"applied":1,"failed":["sync:unavailable"],"ok":true,"cmd":"PRESET"}"#)
+    check(partial != nil && partial!.ok && partial!.error == nil && partial!.failed == ["sync:unavailable"], "macOS decodes partial preset failed array")
+
+    let fullOk = CompanionProtocol.Response.decode(#"{"applied":3,"ok":true,"cmd":"PRESET"}"#)
+    check(fullOk != nil && fullOk!.ok && fullOk!.failed.isEmpty, "macOS decodes preset response without failed array")
+
+    let errResp = CompanionProtocol.Response.decode(#"{"ok":false,"cmd":"PRESET","err":"not_applied","failed":["picture_mode:unavailable"]}"#)
+    check(errResp != nil && !errResp!.ok && errResp!.error == "not_applied" && errResp!.failed == ["picture_mode:unavailable"], "macOS decodes err key and failed array")
+
+    let legacyErr = CompanionProtocol.Response.decode(#"{"ok":false,"cmd":"AUTH","error":"unauthorized"}"#)
+    check(legacyErr != nil && !legacyErr!.ok && legacyErr!.error == "unauthorized", "macOS keeps legacy error key compatibility")
+}
+
 print("ALL MACOS CORE TESTS PASSED (\(passed) assertions)")

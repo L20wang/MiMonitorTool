@@ -240,6 +240,7 @@ final class AppState: ObservableObject {
                     DispatchQueue.main.async {
                         guard let self else { return }
                         self.adbRefreshInFlight = false
+                        guard self.mode == .adb else { return }
                         if !self.adbMissing { self.adbMissing = true }
                         if self.online { self.online = false }
                     }
@@ -249,6 +250,7 @@ final class AppState: ObservableObject {
                     DispatchQueue.main.async {
                         guard let self else { return }
                         self.adbRefreshInFlight = false
+                        guard self.mode == .adb else { return }
                         if self.adbMissing { self.adbMissing = false }
                         if self.online { self.online = false }
                     }
@@ -259,14 +261,22 @@ final class AppState: ObservableObject {
                 DispatchQueue.main.async {
                     guard let self else { return }
                     self.adbRefreshInFlight = false
+                    guard self.mode == .adb else { return }
                     if self.adbMissing { self.adbMissing = false }
                     if needDeploy && deployedOk { self.jarsDeployed = true }
                     if let queried {
                         if !self.online { self.online = true }
-                        var next = queried.state
-                        next.hostHdr = self.monitor.hostHdr
-                        if self.volumeDebounceWork != nil { next.volume = self.monitor.volume }
-                        if self.backlightDebounceWork != nil { next.backlight = self.monitor.backlight }
+                        var next = self.monitor
+                        if queried.state.source != baseState.source { next.source = queried.state.source }
+                        if queried.state.pictureMode != baseState.pictureMode { next.pictureMode = queried.state.pictureMode }
+                        if queried.state.localDimming != baseState.localDimming { next.localDimming = queried.state.localDimming }
+                        if queried.state.osMajor != baseState.osMajor { next.osMajor = queried.state.osMajor }
+                        if self.volumeDebounceWork == nil && queried.state.volume != baseState.volume {
+                            next.volume = queried.state.volume
+                        }
+                        if self.backlightDebounceWork == nil && queried.state.backlight != baseState.backlight {
+                            next.backlight = queried.state.backlight
+                        }
                         if self.monitor != next { self.monitor = next }
                         if !queried.marketName.isEmpty && queried.marketName != self.androidMarketName {
                             self.androidMarketName = queried.marketName
@@ -361,6 +371,7 @@ final class AppState: ObservableObject {
 
         guard let hdr = snap.hdrEnabled else {
             lastHostHdr = nil
+            if monitor.hostHdr { monitor.hostHdr = false }
             return
         }
         let changed = (lastHostHdr != nil && lastHostHdr != hdr)
@@ -471,6 +482,9 @@ final class AppState: ObservableObject {
     }
 
     func setParam(_ key: String, value: Int) {
+        if mode == .adb && !Device.adbSupportedParamKeys.contains(key) {
+            return
+        }
         switch key {
         case "picture_mode": monitor.pictureMode = value
         case "local_dimming": monitor.localDimming = value
@@ -594,18 +608,79 @@ final class AppState: ObservableObject {
 
     private func applyPresetPayload(_ payload: [String: Int], presetName: String, isHdr: Bool, showHud: Bool) {
         guard !payload.isEmpty else { return }
+        let slotLabel = isHdr ? "HDR" : "SDR"
         if mode == .adb {
+            let orderedKeys = [
+                "source", "picture_mode",
+                "backlight", "black_level", "contrast", "saturation", "hue", "sharpness",
+                "local_dimming", "hdr_tone_mapping", "black_stretch",
+                "crosshair", "fps_counter", "fps_counter_legacy",
+                "back_light_mode", "sound_output", "volume",
+            ]
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-                for (k, v) in payload { _ = Device.setParamAdb(k, value: v) }
-                DispatchQueue.main.async { self?.refresh(full: true) }
+                var handledKeys = Set<String>()
+                var applied = 0
+                var failed = 0
+                for key in orderedKeys {
+                    guard let val = payload[key] else { continue }
+                    handledKeys.insert(key)
+                    if key == "source" {
+                        if Device.switchSourceAdb(val) { applied += 1 } else { failed += 1 }
+                    } else if key == "back_light_mode" {
+                        let color = payload["back_light_color"] ?? 0
+                        handledKeys.insert("back_light_color")
+                        if Device.setBackLightAdb(mode: val, color: color) { applied += 1 } else { failed += 1 }
+                    } else {
+                        if Device.setParamAdb(key, value: val) { applied += 1 } else { failed += 1 }
+                        if key == "picture_mode" {
+                            Thread.sleep(forTimeInterval: 0.12)
+                        }
+                    }
+                }
+                let skipped = payload.keys.filter { !handledKeys.contains($0) }.count
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    if showHud {
+                        if failed == 0 && skipped == 0 {
+                            self.hud.show(title: "已应用预设：\(presetName)", subtitle: slotLabel)
+                        } else if applied == 0 {
+                            self.hud.show(title: "预设未生效：\(presetName)", subtitle: "纯 ADB 不支持或执行失败")
+                        } else {
+                            var notes: [String] = [slotLabel]
+                            if skipped > 0 { notes.append("跳过 \(skipped) 项（需伴侣模式）") }
+                            if failed > 0 { notes.append("\(failed) 项失败") }
+                            self.hud.show(title: "预设部分应用：\(presetName)", subtitle: notes.joined(separator: " · "))
+                        }
+                    }
+                    self.refresh(full: true)
+                }
             }
         } else if let json = PresetStore.encodePayloadJson(payload) {
-            sendCompanion(.preset(json)) { [weak self] _ in
-                self?.refresh(full: true)
+            sendCompanion(.preset(json)) { [weak self] reply in
+                guard let self else { return }
+                guard let reply else {
+                    if showHud {
+                        self.hud.show(title: "预设应用失败：\(presetName)", subtitle: "未收到显示器响应")
+                    }
+                    return
+                }
+                if reply.ok {
+                    if showHud {
+                        if reply.failed.isEmpty {
+                            self.hud.show(title: "已应用预设：\(presetName)", subtitle: slotLabel)
+                        } else {
+                            self.hud.show(
+                                title: "预设部分生效：\(presetName)",
+                                subtitle: "\(slotLabel) · \(reply.failed.count) 项未生效"
+                            )
+                        }
+                    }
+                    self.refresh(full: true)
+                } else if showHud {
+                    let reason = reply.error ?? "not_applied"
+                    self.hud.show(title: "预设应用失败：\(presetName)", subtitle: reason)
+                }
             }
-        }
-        if showHud {
-            hud.show(title: "已应用预设：\(presetName)", subtitle: isHdr ? "HDR" : "SDR")
         }
     }
 
@@ -720,7 +795,8 @@ final class AppState: ObservableObject {
                         Config.lanAddress = lanEp
                     }
                     Config.connectionMode = .lan
-                    self.installStatus = "安装成功！随机 Token 已同步，正在局域网连接..."
+                    self.settingsOpenNonce += 1
+                    self.installStatus = "伴侣 App 已配置，正在尝试局域网连接..."
                     self.reconnect()
                 case .failure(let err):
                     self.installStatus = err.localizedDescription

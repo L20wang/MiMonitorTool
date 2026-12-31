@@ -26,14 +26,17 @@ namespace
         connect(sock, reinterpret_cast<sockaddr*>(&addr), sizeof(addr));
 
         fd_set writeSet;
+        fd_set exceptSet;
         FD_ZERO(&writeSet);
+        FD_ZERO(&exceptSet);
         FD_SET(sock, &writeSet);
+        FD_SET(sock, &exceptSet);
         timeval tv{};
         tv.tv_sec = timeoutMs / 1000;
         tv.tv_usec = (timeoutMs % 1000) * 1000;
 
         bool open = false;
-        if (select(0, nullptr, &writeSet, nullptr, &tv) > 0)
+        if (select(0, nullptr, &writeSet, &exceptSet, &tv) > 0 && FD_ISSET(sock, &writeSet))
         {
             int err = 0;
             int len = sizeof(err);

@@ -244,7 +244,7 @@ final class LanClient {
             bcast.sin_port = CompanionProtocol.lanUdpPort.bigEndian
             bcast.sin_addr.s_addr = INADDR_BROADCAST
 
-            let probe = Array("GPRO_DISCOVER".utf8)
+            let probe = Array("GPRO_DISCOVER_V1".utf8)
             for _ in 0..<2 {
                 withUnsafePointer(to: &bcast) { ptr in
                     ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
@@ -267,11 +267,16 @@ final class LanClient {
                 if n <= 0 { continue }
                 guard let text = String(bytes: buf[0..<n], encoding: .utf8) else { continue }
                 let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                // Format: GPRO_HERE <port> <model...>
-                let tokens = trimmed.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: true)
-                guard tokens.count >= 2, tokens[0] == "GPRO_HERE" else { continue }
-                let portVal = Int(tokens[1]) ?? Int(CompanionProtocol.lanTcpPort)
-                let model = tokens.count >= 3 ? String(tokens[2]) : "Redmi 显示器"
+                // Format: GPRO_MONITOR_V1|<port>|<model>|<version>
+                let parts = trimmed.split(separator: "|", omittingEmptySubsequences: false)
+                guard parts.count >= 2,
+                      parts[0] == "GPRO_MONITOR_V1",
+                      let portVal = Int(parts[1]),
+                      (1...65535).contains(portVal) else { continue }
+                let rawModel = parts.count >= 3
+                    ? String(parts[2]).trimmingCharacters(in: .whitespacesAndNewlines)
+                    : ""
+                let model = rawModel.isEmpty ? "Redmi 显示器" : rawModel
                 var ipBuf = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
                 var addr = from.sin_addr
                 if inet_ntop(AF_INET, &addr, &ipBuf, socklen_t(INET_ADDRSTRLEN)) != nil {

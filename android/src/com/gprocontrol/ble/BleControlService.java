@@ -211,12 +211,12 @@ public final class BleControlService extends Service {
     public void onDestroy() {
         destroyed = true;
         unregisterReceiver(wakeReceiver);
-        LanControlServer serverToStop = lanServer;
-        lanServer = null;
-        if (serverToStop != null) {
-            serverToStop.stop();
-        }
         worker.post(() -> {
+            LanControlServer serverToStop = lanServer;
+            lanServer = null;
+            if (serverToStop != null) {
+                serverToStop.stop();
+            }
             closeGatt();
             worker.removeCallbacksAndMessages(null);
             if (foreground) {
@@ -272,6 +272,7 @@ public final class BleControlService extends Service {
     private void checkHealth(boolean probeAdvertising) {
         if (destroyed) return;
         prepareMonitor();
+        if (destroyed) return;
         byte[] updated = MainActivity.token(this).getBytes(StandardCharsets.UTF_8);
         if (!Arrays.equals(token, updated)) {
             token = updated;

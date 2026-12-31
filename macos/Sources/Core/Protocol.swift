@@ -160,6 +160,7 @@ enum CompanionProtocol {
         var deviceCode: String?
         var marketName: String?
         var modelId: String?
+        var failed: [String] = []
 
         static func decode(_ line: String) -> Response? {
             guard let data = line.data(using: .utf8),
@@ -169,7 +170,11 @@ enum CompanionProtocol {
                   let cmd = CommandName(rawValue: cmdRaw) else {
                 return nil
             }
-            var r = Response(ok: ok, cmd: cmd, error: obj["error"] as? String)
+            let errMsg = (obj["err"] as? String) ?? (obj["error"] as? String)
+            var r = Response(ok: ok, cmd: cmd, error: errMsg)
+            if let failedList = obj["failed"] as? [String] {
+                r.failed = failedList
+            }
             func intVal(_ k: String) -> Int? { (obj[k] as? NSNumber)?.intValue }
             func boolVal(_ k: String) -> Bool? { obj[k] as? Bool }
             func strVal(_ k: String) -> String? { obj[k] as? String }

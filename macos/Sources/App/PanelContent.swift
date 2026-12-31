@@ -246,10 +246,10 @@ struct PanelContent: View {
                         state.setParam("picture_mode", value: state.monitor.effectiveHdr ? 18 : 14)
                     }
                     optionButton(title: "游戏", selected: MonitorMappings.isGamePictureMode(state.monitor.pictureMode)) {
-                        state.setParam("picture_mode", value: state.monitor.effectiveHdr ? 13 : 10)
+                        state.setParam("picture_mode", value: state.monitor.effectiveHdr ? 16 : 10)
                     }
-                    optionButton(title: "电影", selected: state.monitor.pictureMode == 12 || state.monitor.pictureMode == 15) {
-                        state.setParam("picture_mode", value: state.monitor.effectiveHdr ? 15 : 12)
+                    optionButton(title: "电影", selected: state.monitor.pictureMode == 9 || state.monitor.pictureMode == 17) {
+                        state.setParam("picture_mode", value: state.monitor.effectiveHdr ? 17 : 9)
                     }
                 }
             }
@@ -275,6 +275,7 @@ struct PanelContent: View {
                     }
                 }
             }
+            .disabled(state.mode == .adb)
 
             VStack(alignment: .leading, spacing: 6) {
                 Text("灰阶响应时间").font(.system(size: 12, weight: .semibold))
@@ -286,6 +287,7 @@ struct PanelContent: View {
                     }
                 }
             }
+            .disabled(state.mode == .adb)
 
             if state.monitor.effectiveHdr {
                 VStack(alignment: .leading, spacing: 6) {
@@ -305,23 +307,27 @@ struct PanelContent: View {
                 selection: Binding(get: { state.monitor.gamut }, set: { state.setParam("gamut", value: $0) }),
                 options: [(0, "自动"), (3, "sRGB"), (6, "DCI-P3"), (4, "AdobeRGB"), (5, "BT2020"), (7, "BT709")]
             )
+            .disabled(state.mode == .adb)
 
             pickerRow(
                 title: "运动补偿 (MEMC)",
                 selection: Binding(get: { state.monitor.memc }, set: { state.setParam("memc", value: $0) }),
                 options: [(0, "关"), (1, "低"), (2, "中"), (3, "高")]
             )
+            .disabled(state.mode == .adb)
 
             switchRow(title: "自动光感", isOn: Binding(
                 get: { state.monitor.lightSensor == 1 },
                 set: { state.setParam("light_sensor", value: $0 ? 1 : 0) }
             ))
+            .disabled(state.mode == .adb)
 
             if state.capabilities.hasDynamicDefinition {
                 switchRow(title: "动态清晰度", isOn: Binding(
                     get: { state.monitor.dynamicDefinition == 1 },
                     set: { state.setParam("dynamic_definition", value: $0 ? 1 : 0) }
                 ))
+                .disabled(state.mode == .adb)
             }
 
             sliderRow(
@@ -357,6 +363,12 @@ struct PanelContent: View {
             .controlSize(.small)
             .frame(maxWidth: .infinity)
             .disabled(!state.online || state.mode == .adb)
+
+            if state.mode == .adb {
+                Text("纯 ADB 模式下，灰显项需切换局域网或蓝牙伴侣模式控制")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 
@@ -368,11 +380,13 @@ struct PanelContent: View {
                 get: { state.monitor.mode320 == 1 },
                 set: { state.setParam("mode_320", value: $0 ? 1 : 0) }
             ))
+            .disabled(state.mode == .adb)
 
             switchRow(title: "FreeSync Premium Pro", isOn: Binding(
                 get: { state.monitor.freesync == 1 },
                 set: { state.setParam("freesync", value: $0 ? 1 : 0) }
             ))
+            .disabled(state.mode == .adb)
 
             Divider()
 
@@ -386,17 +400,20 @@ struct PanelContent: View {
                 get: { state.monitor.dynamicCrosshair == 1 },
                 set: { state.setParam("dynamic_crosshair", value: $0 ? 1 : 0) }
             ))
+            .disabled(state.mode == .adb)
 
             pickerRow(
                 title: "狙击镜",
                 selection: Binding(get: { state.monitor.sniperScope }, set: { state.setParam("sniper_scope", value: $0) }),
                 options: [(0, "关"), (1, "1.1x"), (3, "1.3x"), (5, "1.5x"), (7, "1.7x"), (10, "2.0x")]
             )
+            .disabled(state.mode == .adb)
 
             switchRow(title: "狙击夜视", isOn: Binding(
                 get: { state.monitor.sniperNight == 1 },
                 set: { state.setParam("sniper_night", value: $0 ? 1 : 0) }
             ))
+            .disabled(state.mode == .adb)
 
             Divider()
 
@@ -417,8 +434,9 @@ struct PanelContent: View {
                 pickerRow(
                     title: "游戏定时器",
                     selection: Binding(get: { state.monitor.gameTimer }, set: { state.setParam("game_timer", value: $0) }),
-                    options: [(0, "关"), (1, "1 分钟"), (5, "5 分钟"), (30, "30 分钟"), (60, "60 分钟")]
+                    options: [(0, "关"), (60, "1 分钟"), (300, "5 分钟"), (1800, "30 分钟"), (3600, "60 分钟")]
                 )
+                .disabled(state.mode == .adb)
             }
 
             if state.capabilities.hasBlackStretch {
@@ -434,6 +452,13 @@ struct PanelContent: View {
                     get: { state.monitor.stopwatch == 1 },
                     set: { state.setParam("stopwatch", value: $0 ? 1 : 0) }
                 ))
+                .disabled(state.mode == .adb)
+            }
+
+            if state.mode == .adb {
+                Text("纯 ADB 模式下，灰显项需切换局域网或蓝牙伴侣模式控制")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
             }
         }
     }
@@ -574,7 +599,13 @@ struct PanelContent: View {
                             }
                         }
                     }
+                    if state.mode == .adb {
+                        Text("屏幕炫彩灯仅支持局域网或蓝牙伴侣模式控制")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.secondary)
+                    }
                 }
+                .disabled(state.mode == .adb)
             }
 
             VStack(alignment: .leading, spacing: 6) {

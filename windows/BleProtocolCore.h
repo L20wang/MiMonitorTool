@@ -58,6 +58,7 @@ namespace Ble
         std::optional<int> soundOutput;
         std::optional<int> osMajor;
         std::optional<int> appliedCount;
+        std::vector<std::string> failed;
         std::optional<std::string> productModel, deviceCode, marketName, modelId;
     };
 

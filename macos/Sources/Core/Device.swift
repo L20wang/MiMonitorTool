@@ -86,6 +86,13 @@ enum Device {
         Adb.shell("input keyevent \(keycode)") != nil
     }
 
+    static let adbSupportedParamKeys: Set<String> = [
+        "backlight", "volume", "picture_mode", "local_dimming",
+        "black_level", "contrast", "saturation", "hue", "sharpness",
+        "crosshair", "fps_counter", "fps_counter_legacy", "black_stretch",
+        "hdr_tone_mapping", "sound_output",
+    ]
+
     static func setParamAdb(_ key: String, value: Int) -> Bool {
         switch key {
         case "backlight": return setBacklightAdb(value)
@@ -254,17 +261,23 @@ enum Device {
         }
 
         onProgress("正在写入随机安全 Token 并启动服务...")
-        _ = Adb.shellOn(
+        let tokenHex = token.utf8.map { String(format: "%02x", $0) }.joined()
+        let broadcastOut = Adb.shellOn(
             adbAddress,
-            "am start-foreground-service -n \(pkg)/\(pkg).BleControlService " +
-            "-a \(pkg).ACTION_CONFIGURE --es token \(shellQuote(token)) --ez lan_enabled true --ez ble_enabled true"
+            "am broadcast --include-stopped-packages " +
+            "-n '\(pkg)/.MainActivity$TokenReceiver' " +
+            "-a \(pkg).ACTION_SET_TOKEN --es token_hex \(tokenHex) " +
+            "--ez lan_enabled true --ez ble_enabled true"
         )
+        guard let broadcastOut, broadcastOut.contains("result=-1") else {
+            return fail("伴侣 App 已安装，但写入连接密钥未确认，请在显示器打开伴侣 App 后手动同步密钥")
+        }
         _ = Adb.shellOn(adbAddress, "am start -n \(pkg)/\(pkg).MainActivity")
         if Config.connectionMode != .adb {
             Adb.killBundledServer()
         }
 
-        onProgress("安装完成，正在自动连接...")
+        onProgress("密钥已配置，正在尝试自动连接...")
         return .success(())
     }
 }

@@ -1320,12 +1320,8 @@ final class MonitorController {
         }
         if (payload.has("muted")) {
             boolean wantMuted = payload.getInt("muted") == 1;
-            if (cur.has("muted") && cur.optBoolean("muted", !wantMuted) == wantMuted) {
-                applied++;
-            } else {
-                String err = setMuted(wantMuted);
-                if (err == null) applied++; else failed.put("muted:" + err);
-            }
+            String err = setMuted(wantMuted);
+            if (err == null) applied++; else failed.put("muted:" + err);
         }
 
         replyBody.put("applied", applied);

@@ -102,17 +102,19 @@ namespace
 
     void WalkStack(EXCEPTION_POINTERS* info, HANDLE process, HANDLE thread)
     {
+        if (info == nullptr || info->ContextRecord == nullptr) return;
+        CONTEXT ctx = *info->ContextRecord;
         STACKFRAME64 frame{};
-        frame.AddrPC.Offset = info->ContextRecord->Rip;
+        frame.AddrPC.Offset = ctx.Rip;
         frame.AddrPC.Mode = AddrModeFlat;
-        frame.AddrFrame.Offset = info->ContextRecord->Rbp;
+        frame.AddrFrame.Offset = ctx.Rbp;
         frame.AddrFrame.Mode = AddrModeFlat;
-        frame.AddrStack.Offset = info->ContextRecord->Rsp;
+        frame.AddrStack.Offset = ctx.Rsp;
         frame.AddrStack.Mode = AddrModeFlat;
 
         for (int index = 0; index < 48; ++index)
         {
-            if (StackWalk64(IMAGE_FILE_MACHINE_AMD64, process, thread, &frame, info->ContextRecord, nullptr,
+            if (StackWalk64(IMAGE_FILE_MACHINE_AMD64, process, thread, &frame, &ctx, nullptr,
                     SymFunctionTableAccess64, SymGetModuleBase64, nullptr) == FALSE)
             {
                 return;
@@ -182,8 +184,8 @@ namespace
         {
             return EXCEPTION_CONTINUE_SEARCH;
         }
-        DumpException(info, L"--- unhandled exception ---");
         WriteMinidump(info);
+        DumpException(info, L"--- unhandled exception ---");
         AppendRaw(L"--- end of exception ---");
 
         // 交给系统按默认方式结束进程（保留 WER 记录）。

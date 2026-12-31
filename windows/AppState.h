@@ -117,7 +117,12 @@ private:
     void CancelBluetoothVolume();
     void ApplyVolume(int target, std::chrono::milliseconds debounce = {});
     void EnqueueVolume(int target, std::chrono::milliseconds debounce);
-    void ApplyPresetPayload(std::map<std::string, int> const& payload, std::string const& presetName, bool isHdr, bool showHud);
+    void ApplyPresetPayload(
+        std::map<std::string, int> const& payload,
+        std::string const& presetName,
+        bool isHdr,
+        bool showHud,
+        std::function<void()> onSuccess = {});
     bool UpdateResolvedModel();
 
     Dispatch m_dispatch;
@@ -171,6 +176,7 @@ private:
     std::chrono::steady_clock::time_point m_backlightHoldUntil{};
 
     std::atomic<bool> m_polling{ false };
+    bool m_pendingFullRefresh{ false };
     std::atomic<uint64_t> m_connection{ 0 };
     std::atomic<uint64_t> m_presetApplyGeneration{ 0 };
     bool m_bluetooth{ false };
@@ -181,7 +187,7 @@ private:
     std::shared_ptr<Ble::Client> m_ble;
     std::shared_ptr<Lan::Client> m_lanClient;
     std::optional<int> m_confirmedBleVolume, m_pendingBleVolume;
-    bool m_confirmedBleMuted{}, m_bleVolumeInFlight{}, m_bleStateInFlight{}, m_bleBacklightInFlight{};
+    bool m_confirmedBleMuted{}, m_bleVolumeInFlight{}, m_bleStateInFlight{}, m_bleBacklightInFlight{}, m_pendingBleFullRefresh{};
     unsigned m_bleMutePending{};
     uint64_t m_bleAudioRevision{}, m_bleBacklightRevision{};
     Ble::Client::Clock::time_point m_bleVolumeDue = Ble::Client::Clock::time_point::max();

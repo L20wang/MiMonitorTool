@@ -10,12 +10,15 @@ fi
 export LC_ALL=C
 serial="$1"
 [[ "$serial" == *:* ]] || serial="$serial:5555"
-token="${2-GProControlBLE}"
-if [[ ${#token} -lt 1 || ${#token} -gt 113 || "$token" =~ [[:cntrl:]] ]]; then
-    echo "Token must be 1-113 bytes without control characters." >&2
-    exit 2
+token="${2-}"
+token_hex=""
+if [[ -n "$token" ]]; then
+    if [[ ${#token} -lt 1 || ${#token} -gt 113 || "$token" =~ [[:cntrl:]] ]]; then
+        echo "Token must be 1-113 bytes without control characters." >&2
+        exit 2
+    fi
+    token_hex="$(printf '%s' "$token" | od -An -v -tx1 | tr -d '[:space:]')"
 fi
-token_hex="$(printf '%s' "$token" | od -An -v -tx1 | tr -d '[:space:]')"
 
 apk="$PWD/build/GProControlBLE.apk"
 if [[ ! -f "$apk" ]]; then
@@ -54,11 +57,17 @@ case ":$enabled:" in
 esac
 "${device[@]}" shell settings put secure accessibility_enabled 1
 
-result="$( "${device[@]}" shell "am broadcast --include-stopped-packages \
-    -n '$package/.MainActivity\$TokenReceiver' -a $package.ACTION_SET_TOKEN --es token_hex $token_hex" )"
-if [[ "$result" != *"result=-1"* ]]; then
-    echo "Failed to configure BLE Token on APK." >&2
-    exit 1
+if [[ -n "$token_hex" ]]; then
+    result="$( "${device[@]}" shell "am broadcast --include-stopped-packages \
+        -n '$package/.MainActivity\$TokenReceiver' -a $package.ACTION_SET_TOKEN --es token_hex $token_hex" )"
+    if [[ "$result" != *"result=-1"* ]]; then
+        echo "Failed to configure BLE Token on APK." >&2
+        exit 1
+    fi
 fi
 "${device[@]}" shell am start -W -n "$package/.MainActivity"
-echo "GProControl BLE installed and started. Token: $token"
+if [[ -n "$token" ]]; then
+    echo "GProControl BLE installed and started. Token updated."
+else
+    echo "GProControl BLE installed and started. Keeping device token (view on monitor screen)."
+fi

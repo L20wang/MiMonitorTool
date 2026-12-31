@@ -832,7 +832,7 @@ Device::PresetApplySummary Device::ApplyPresetAdb(
     }
     if (auto it = payload.find("muted"); it != payload.end())
     {
-        if (sourceChanged || (it->second == 1) != working.muted)
+        if ((it->second == 1) != working.muted)
             record(SetParamAdb("muted", it->second, working));
     }
     return summary;

@@ -99,6 +99,35 @@ namespace
         return std::string(raw->substr(1, raw->size() - 2));
     }
 
+    std::vector<std::string> ParseJsonStringArray(std::string_view json, std::string_view key)
+    {
+        std::vector<std::string> out;
+        auto raw = FindJsonRawValue(json, key);
+        if (!raw || raw->size() < 2 || raw->front() != '[' || raw->back() != ']') return out;
+        size_t i = 1;
+        size_t const end = raw->size() - 1;
+        while (i < end)
+        {
+            while (i < end && ((*raw)[i] == ',' || std::isspace(static_cast<unsigned char>((*raw)[i])))) ++i;
+            if (i >= end || (*raw)[i] != '"') break;
+            ++i;
+            std::string item;
+            while (i < end)
+            {
+                char ch = (*raw)[i++];
+                if (ch == '\\' && i < end)
+                {
+                    item.push_back((*raw)[i++]);
+                    continue;
+                }
+                if (ch == '"') break;
+                item.push_back(ch);
+            }
+            if (!item.empty()) out.push_back(std::move(item));
+        }
+        return out;
+    }
+
     std::optional<bool> ParseJsonBool(std::string_view json, std::string_view key)
     {
         auto raw = FindJsonRawValue(json, key);
@@ -325,6 +354,7 @@ std::optional<Ble::Response> Ble::Decode(std::string_view json)
     reply.soundOutput = ParseJsonInt(json, "soundOutput", 0, 16);
     reply.osMajor = ParseJsonInt(json, "osMajor", 0, 255);
     reply.appliedCount = ParseJsonInt(json, "applied", 0, 100);
+    reply.failed = ParseJsonStringArray(json, "failed");
     reply.productModel = ParseJsonString(json, "productModel");
     reply.deviceCode = ParseJsonString(json, "deviceCode");
     reply.marketName = ParseJsonString(json, "marketName");
