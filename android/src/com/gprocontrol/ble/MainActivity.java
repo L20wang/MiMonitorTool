@@ -378,6 +378,7 @@ public final class MainActivity extends Activity {
     private LinearLayout makeButtonRow(int bottomMargin) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setBaselineAligned(false);
         row.setClipChildren(false);
         row.setClipToPadding(false);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
@@ -454,7 +455,7 @@ public final class MainActivity extends Activity {
         styleRemoteButton(button, false);
         button.setOnClickListener(listener);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+                0, LinearLayout.LayoutParams.MATCH_PARENT, 1f);
         if (isLeft) params.rightMargin = dp(10);
         button.setLayoutParams(params);
         return button;

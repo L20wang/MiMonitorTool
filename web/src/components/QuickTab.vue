@@ -42,7 +42,11 @@ const visibleSources = computed(() =>
         </button>
       </div>
 
-      <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5">
+      <p v-if="presets.length === 0" class="text-[13px] text-[#7A7A82] py-3 text-center">
+        暂无预设，点击右上角「管理」可快照新建或导入分享码。
+      </p>
+
+      <div v-else class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5">
         <button
           v-for="preset in presets"
           :key="preset.id"

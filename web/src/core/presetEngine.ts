@@ -818,19 +818,18 @@ export function normalizePresetDocument(raw: unknown, fallbackModel: MonitorMode
     return { version: 2, activePresetId: '', presets: defaultPresets(fallbackModel) }
   }
   const obj = raw as Record<string, unknown>
-  const list = Array.isArray(obj.presets) ? obj.presets : []
+  if (!Array.isArray(obj.presets)) {
+    return { version: 2, activePresetId: '', presets: defaultPresets(fallbackModel) }
+  }
   const seen = new Set<string>()
   const presets: PresetGroup[] = []
-  for (const item of list) {
+  for (const item of obj.presets) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) continue
     const p = normalizePresetObject(item as Record<string, unknown>)
     if (!p.id) p.id = generateUniqueId(presets, 'preset')
     if (seen.has(p.id)) continue
     seen.add(p.id)
     presets.push(p)
-  }
-  if (presets.length === 0) {
-    return { version: 2, activePresetId: '', presets: defaultPresets(fallbackModel) }
   }
   const activeId = typeof obj.activePresetId === 'string' && seen.has(obj.activePresetId) ? obj.activePresetId : ''
   return { version: 2, activePresetId: activeId, presets }

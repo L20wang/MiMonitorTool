@@ -244,7 +244,10 @@ function togglePresetOption(preset: PresetGroup, key: keyof PresetOptions): void
       </div>
 
       <!-- Preset List -->
-      <div class="space-y-2.5">
+      <p v-if="presets.length === 0" class="text-[13px] text-[#7A7A82] py-4 text-center">
+        暂无预设，可在上方快照新建，或通过分享码 / JSON 导入。
+      </p>
+      <div v-else class="space-y-2.5">
         <div
           v-for="preset in presets"
           :key="preset.id"
@@ -286,12 +289,11 @@ function togglePresetOption(preset: PresetGroup, key: keyof PresetOptions): void
                 {{ expandedOptionsId === preset.id ? '收起' : '分组' }}
               </button>
               <button
-                v-if="!['office', 'fps', 'cinema', 'night'].includes(preset.id)"
                 type="button"
-                class="h-9 px-2.5 rounded-lg bg-[#FF99A4]/12 border border-[#FF99A4]/35 text-[#FFD6DB] text-[13px] cursor-pointer transition"
+                class="h-9 px-2.5 rounded-lg bg-[#FF99A4]/12 border border-[#FF99A4]/35 text-[#FFD6DB] hover:bg-[#FF99A4]/20 text-[13px] cursor-pointer transition"
                 @click="deletePreset(preset.id)"
               >
-                删
+                删除
               </button>
             </div>
           </div>
