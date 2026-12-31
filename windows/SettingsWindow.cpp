@@ -11,7 +11,9 @@
 #include <microsoft.ui.xaml.window.h>
 #include <shobjidl.h>
 #include <sstream>
+#include <winrt/Windows.ApplicationModel.DataTransfer.h>
 
+#include "Adb.h"
 #include "Config.h"
 #include "Log.h"
 #include "Startup.h"
@@ -219,6 +221,122 @@ namespace
         return path;
     }
 
+    std::vector<std::wstring> PickOpenApkPaths(HWND owner)
+    {
+        std::vector<std::wstring> paths;
+        com_ptr<IFileOpenDialog> dialog;
+        if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
+                __uuidof(IFileOpenDialog), dialog.put_void())))
+            return paths;
+
+        COMDLG_FILTERSPEC filters[] = {
+            { L"Android 安装包 (*.apk)", L"*.apk" },
+            { L"所有文件 (*.*)", L"*.*" },
+        };
+        dialog->SetFileTypes(2, filters);
+        DWORD options = 0;
+        if (SUCCEEDED(dialog->GetOptions(&options)))
+            dialog->SetOptions(options | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST | FOS_ALLOWMULTISELECT);
+
+        if (FAILED(dialog->Show(owner))) return paths;
+        com_ptr<IShellItemArray> items;
+        if (FAILED(dialog->GetResults(items.put())) || !items) return paths;
+        DWORD count = 0;
+        if (FAILED(items->GetCount(&count))) return paths;
+        for (DWORD i = 0; i < count; ++i)
+        {
+            com_ptr<IShellItem> item;
+            if (FAILED(items->GetItemAt(i, item.put())) || !item) continue;
+            PWSTR rawPath = nullptr;
+            if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &rawPath)) && rawPath)
+            {
+                paths.emplace_back(rawPath);
+                CoTaskMemFree(rawPath);
+            }
+        }
+        return paths;
+    }
+
+    bool HasApkExtension(std::wstring const& path)
+    {
+        auto ext = std::filesystem::path(path).extension().wstring();
+        for (auto& ch : ext) ch = static_cast<wchar_t>(towlower(ch));
+        return ext == L".apk";
+    }
+
+    std::optional<bool> ParseWmSizeIs4k(std::wstring_view output)
+    {
+        auto parseWxH = [](std::wstring_view line) -> std::optional<std::pair<int, int>> {
+            auto colon = line.rfind(L':');
+            if (colon == std::wstring_view::npos) return std::nullopt;
+            auto val = line.substr(colon + 1);
+            while (!val.empty() && iswspace(val.front())) val.remove_prefix(1);
+            while (!val.empty() && iswspace(val.back())) val.remove_suffix(1);
+            auto xPos = val.find(L'x');
+            if (xPos == std::wstring_view::npos) xPos = val.find(L'X');
+            if (xPos == std::wstring_view::npos) return std::nullopt;
+            try
+            {
+                int w = std::stoi(std::wstring(val.substr(0, xPos)));
+                int h = std::stoi(std::wstring(val.substr(xPos + 1)));
+                if (w > 0 && h > 0) return std::make_pair(w, h);
+            }
+            catch (...) {}
+            return std::nullopt;
+        };
+
+        std::optional<std::pair<int, int>> physical;
+        std::optional<std::pair<int, int>> overrideSz;
+        size_t start = 0;
+        while (start < output.size())
+        {
+            size_t end = output.find(L'\n', start);
+            if (end == std::wstring_view::npos) end = output.size();
+            auto line = output.substr(start, end - start);
+            if (!line.empty() && line.back() == L'\r') line.remove_suffix(1);
+            if (line.find(L"Override size") != std::wstring_view::npos)
+                overrideSz = parseWxH(line);
+            else if (line.find(L"Physical size") != std::wstring_view::npos)
+                physical = parseWxH(line);
+            start = end + 1;
+        }
+        auto chosen = overrideSz ? overrideSz : physical;
+        if (!chosen) return std::nullopt;
+        return chosen->first > 1920 || chosen->second > 1080;
+    }
+
+    std::wstring FormatAdbInstallError(std::wstring const& output)
+    {
+        if (output.find(L"INSTALL_FAILED_NO_MATCHING_ABIS") != std::wstring::npos)
+            return L"架构不匹配（请安装 armv7a / arm64-v8a 版本）";
+        if (output.find(L"INSTALL_FAILED_INSUFFICIENT_STORAGE") != std::wstring::npos)
+            return L"显示器存储空间不足";
+        if (output.find(L"INSTALL_FAILED_UPDATE_INCOMPATIBLE") != std::wstring::npos)
+            return L"签名冲突，请先卸载显示器上已安装的旧版本";
+        if (output.find(L"INSTALL_FAILED_OLDER_SDK") != std::wstring::npos ||
+            output.find(L"INSTALL_FAILED_NEWER_SDK") != std::wstring::npos)
+            return L"Android 系统版本不兼容";
+        if (output.find(L"INSTALL_PARSE_FAILED") != std::wstring::npos)
+            return L"APK 文件解析失败或已损坏";
+        if (output.find(L"unauthorized") != std::wstring::npos)
+            return L"ADB 未授权，请在显示器遥控器上选择「始终允许」";
+        if (output.find(L"offline") != std::wstring::npos)
+            return L"设备离线，请检查显示器网络 ADB 状态";
+
+        auto failPos = output.find(L"Failure");
+        if (failPos != std::wstring::npos)
+        {
+            auto endPos = output.find_first_of(L"\r\n", failPos);
+            auto line = output.substr(failPos, endPos == std::wstring::npos ? std::wstring::npos : endPos - failPos);
+            if (!line.empty()) return line;
+        }
+        if (output.empty()) return L"ADB 无响应或安装超时";
+        auto endPos = output.find_first_of(L"\r\n");
+        auto firstLine = output.substr(0, endPos);
+        if (firstLine.size() > 96) firstLine.resize(96);
+        return firstLine;
+    }
+
     std::wstring FormatImportMessageW(GPro::PresetImportResult const& res)
     {
         std::wstring msg = L"已导入 " + std::to_wstring(res.importedIds.size()) + L" 条预设";
@@ -337,8 +455,8 @@ void SettingsWindow::BuildUi()
     Grid tabBar;
     tabBar.Margin(Thickness{ 24, 14, 24, 0 });
     tabBar.ColumnSpacing(8);
-    wchar_t const* titles[] = { L"连接设置", L"预设组管理", L"联动与系统" };
-    for (int i = 0; i < 3; ++i)
+    wchar_t const* titles[] = { L"连接设置", L"预设组管理", L"联动与系统", L"TV 专区" };
+    for (int i = 0; i < 4; ++i)
     {
         AddCol(tabBar, GridUnitType::Star, 1);
         ToggleButton btn;
@@ -360,6 +478,7 @@ void SettingsWindow::BuildUi()
     m_tabPanels.push_back(BuildConnectionTab());
     m_tabPanels.push_back(BuildPresetsTab());
     m_tabPanels.push_back(BuildSystemTab());
+    m_tabPanels.push_back(BuildTvTab());
     for (auto const& p : m_tabPanels) pages.Children().Append(p);
     scroll.Content(pages);
     Grid::SetRow(scroll, 1);
@@ -1431,16 +1550,668 @@ StackPanel SettingsWindow::BuildSystemTab()
     return tab;
 }
 
+StackPanel SettingsWindow::BuildTvTab()
+{
+    StackPanel tab;
+    tab.Spacing(10);
+    auto resources = Application::Current().Resources();
+    auto secondaryBrush = resources.Lookup(box_value(L"TextFillColorSecondaryBrush")).as<Brush>();
+    auto cardBg = resources.Lookup(box_value(L"CardBackgroundFillColorDefaultBrush")).as<Brush>();
+    auto cardSecondaryBg = resources.Lookup(box_value(L"CardBackgroundFillColorSecondaryBrush")).as<Brush>();
+    auto cardBorder = resources.Lookup(box_value(L"CardStrokeColorDefaultBrush")).as<Brush>();
+    auto accentBtnStyle = resources.Lookup(box_value(L"AccentButtonStyle")).as<Style>();
+
+    // 1. Shared ADB Target Strip (compact single row + in-place status underneath)
+    Border adbCard;
+    adbCard.Background(cardBg);
+    adbCard.BorderBrush(cardBorder);
+    adbCard.BorderThickness(Thickness{ 1, 1, 1, 1 });
+    adbCard.CornerRadius(CornerRadius{ 8, 8, 8, 8 });
+    adbCard.Padding(Thickness{ 12, 9, 12, 9 });
+
+    StackPanel adbBox;
+    adbBox.Spacing(6);
+
+    Grid adbRow;
+    adbRow.ColumnSpacing(8);
+    AddCol(adbRow, GridUnitType::Auto, 0);
+    AddCol(adbRow, GridUnitType::Star, 1);
+    AddCol(adbRow, GridUnitType::Auto, 0);
+
+    TextBlock adbLbl;
+    adbLbl.Text(L"TV ADB 目标");
+    adbLbl.FontSize(12);
+    adbLbl.Foreground(secondaryBrush);
+    adbLbl.VerticalAlignment(VerticalAlignment::Center);
+    adbRow.Children().Append(adbLbl);
+
+    m_tvAdbAddressField = TextBox();
+    m_tvAdbAddressField.PlaceholderText(L"显示器 IP（如 192.168.1.100:5555）");
+    m_tvAdbAddressField.MaxLength(64);
+    m_tvAdbAddressField.HorizontalAlignment(HorizontalAlignment::Stretch);
+    Grid::SetColumn(m_tvAdbAddressField, 1);
+    adbRow.Children().Append(m_tvAdbAddressField);
+
+    m_tvProbeBtn = Button();
+    m_tvProbeBtn.Content(box_value(L"检测"));
+    m_tvProbeBtn.Click([this](auto const&, auto const&) { ProbeTvAdbAnd4kState(); });
+    Grid::SetColumn(m_tvProbeBtn, 2);
+    adbRow.Children().Append(m_tvProbeBtn);
+    adbBox.Children().Append(adbRow);
+
+    m_tvAdbStatusText = TextBlock();
+    m_tvAdbStatusText.FontSize(12);
+    m_tvAdbStatusText.TextWrapping(TextWrapping::Wrap);
+    m_tvAdbStatusText.Foreground(secondaryBrush);
+    m_tvAdbStatusText.Visibility(Visibility::Collapsed);
+    adbBox.Children().Append(m_tvAdbStatusText);
+
+    adbCard.Child(adbBox);
+    tab.Children().Append(adbCard);
+
+    // 2. Maintenance Card: 4K UI + Install Third-Party APK
+    Border maintCard;
+    maintCard.Background(cardBg);
+    maintCard.BorderBrush(cardBorder);
+    maintCard.BorderThickness(Thickness{ 1, 1, 1, 1 });
+    maintCard.CornerRadius(CornerRadius{ 8, 8, 8, 8 });
+    maintCard.Padding(Thickness{ 12, 10, 12, 10 });
+
+    StackPanel maintBody;
+    maintBody.Spacing(10);
+
+    Grid maintHeader;
+    AddCol(maintHeader, GridUnitType::Star, 1);
+    AddCol(maintHeader, GridUnitType::Auto, 0);
+
+    TextBlock maintTitle;
+    maintTitle.Text(L"系统与维护（ADB 一次性操作）");
+    maintTitle.FontSize(13);
+    maintTitle.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
+    maintHeader.Children().Append(maintTitle);
+
+    TextBlock maintTag;
+    maintTag.Text(L"仅影响内置 TV 系统");
+    maintTag.FontSize(12);
+    maintTag.Foreground(secondaryBrush);
+    maintTag.VerticalAlignment(VerticalAlignment::Center);
+    Grid::SetColumn(maintTag, 1);
+    maintHeader.Children().Append(maintTag);
+    maintBody.Children().Append(maintHeader);
+
+    // Section A: 4K UI Mode
+    StackPanel ui4kBox;
+    ui4kBox.Spacing(6);
+
+    Grid ui4kRow;
+    ui4kRow.ColumnSpacing(10);
+    AddCol(ui4kRow, GridUnitType::Star, 1);
+    AddCol(ui4kRow, GridUnitType::Auto, 0);
+
+    StackPanel ui4kLeft;
+    ui4kLeft.Spacing(2);
+
+    StackPanel ui4kTitleRow;
+    ui4kTitleRow.Orientation(Orientation::Horizontal);
+    ui4kTitleRow.Spacing(8);
+
+    TextBlock ui4kTitle;
+    ui4kTitle.Text(L"4K UI 模式");
+    ui4kTitle.FontSize(12.5);
+    ui4kTitle.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
+    ui4kTitle.VerticalAlignment(VerticalAlignment::Center);
+    ui4kTitleRow.Children().Append(ui4kTitle);
+
+    Border ui4kBadge;
+    ui4kBadge.Background(cardSecondaryBg);
+    ui4kBadge.CornerRadius(CornerRadius{ 4, 4, 4, 4 });
+    ui4kBadge.Padding(Thickness{ 6, 1, 6, 2 });
+    m_tv4kStateText = TextBlock();
+    m_tv4kStateText.Text(L"当前：未检测");
+    m_tv4kStateText.FontSize(11.5);
+    m_tv4kStateText.Foreground(secondaryBrush);
+    ui4kBadge.Child(m_tv4kStateText);
+    ui4kTitleRow.Children().Append(ui4kBadge);
+    ui4kLeft.Children().Append(ui4kTitleRow);
+
+    TextBlock ui4kDesc;
+    ui4kDesc.Text(L"3840×2160 / DPI 640，让 TV 桌面与字幕更锐利（需重启显示器）");
+    ui4kDesc.FontSize(12);
+    ui4kDesc.TextWrapping(TextWrapping::Wrap);
+    ui4kDesc.Foreground(secondaryBrush);
+    ui4kLeft.Children().Append(ui4kDesc);
+    ui4kRow.Children().Append(ui4kLeft);
+
+    StackPanel ui4kBtns;
+    ui4kBtns.Orientation(Orientation::Horizontal);
+    ui4kBtns.Spacing(6);
+    ui4kBtns.VerticalAlignment(VerticalAlignment::Center);
+
+    m_tvEnable4kBtn = Button();
+    m_tvEnable4kBtn.Content(box_value(L"开启 4K"));
+    m_tvEnable4kBtn.Style(accentBtnStyle);
+    m_tvEnable4kBtn.Click([this](auto const&, auto const&) { ShowTv4kConfirm(true); });
+    ui4kBtns.Children().Append(m_tvEnable4kBtn);
+
+    m_tvReset1080Btn = Button();
+    m_tvReset1080Btn.Content(box_value(L"恢复默认"));
+    m_tvReset1080Btn.Click([this](auto const&, auto const&) { ShowTv4kConfirm(false); });
+    ui4kBtns.Children().Append(m_tvReset1080Btn);
+
+    Grid::SetColumn(ui4kBtns, 1);
+    ui4kRow.Children().Append(ui4kBtns);
+    ui4kBox.Children().Append(ui4kRow);
+
+    // Inline confirmation bar right under 4K UI buttons (collapsed by default)
+    m_tv4kConfirmBar = Border();
+    m_tv4kConfirmBar.Background(cardSecondaryBg);
+    m_tv4kConfirmBar.BorderBrush(cardBorder);
+    m_tv4kConfirmBar.BorderThickness(Thickness{ 1, 1, 1, 1 });
+    m_tv4kConfirmBar.CornerRadius(CornerRadius{ 6, 6, 6, 6 });
+    m_tv4kConfirmBar.Padding(Thickness{ 10, 6, 10, 6 });
+    m_tv4kConfirmBar.Visibility(Visibility::Collapsed);
+
+    Grid confirmRow;
+    confirmRow.ColumnSpacing(8);
+    AddCol(confirmRow, GridUnitType::Star, 1);
+    AddCol(confirmRow, GridUnitType::Auto, 0);
+
+    m_tv4kConfirmText = TextBlock();
+    m_tv4kConfirmText.FontSize(12);
+    m_tv4kConfirmText.TextWrapping(TextWrapping::Wrap);
+    m_tv4kConfirmText.VerticalAlignment(VerticalAlignment::Center);
+    confirmRow.Children().Append(m_tv4kConfirmText);
+
+    StackPanel confirmBtns;
+    confirmBtns.Orientation(Orientation::Horizontal);
+    confirmBtns.Spacing(6);
+    confirmBtns.VerticalAlignment(VerticalAlignment::Center);
+
+    m_tv4kConfirmOkBtn = Button();
+    m_tv4kConfirmOkBtn.Content(box_value(L"确认重启"));
+    m_tv4kConfirmOkBtn.Style(accentBtnStyle);
+    m_tv4kConfirmOkBtn.Click([this](auto const&, auto const&) {
+        bool target = m_tvPendingEnable4k;
+        HideTv4kConfirm();
+        ExecuteTv4kToggle(target);
+    });
+    confirmBtns.Children().Append(m_tv4kConfirmOkBtn);
+
+    m_tv4kConfirmCancelBtn = Button();
+    m_tv4kConfirmCancelBtn.Content(box_value(L"取消"));
+    m_tv4kConfirmCancelBtn.Click([this](auto const&, auto const&) { HideTv4kConfirm(); });
+    confirmBtns.Children().Append(m_tv4kConfirmCancelBtn);
+
+    Grid::SetColumn(confirmBtns, 1);
+    confirmRow.Children().Append(confirmBtns);
+    m_tv4kConfirmBar.Child(confirmRow);
+    ui4kBox.Children().Append(m_tv4kConfirmBar);
+
+    m_tv4kStatusText = TextBlock();
+    m_tv4kStatusText.FontSize(12);
+    m_tv4kStatusText.TextWrapping(TextWrapping::Wrap);
+    m_tv4kStatusText.Foreground(secondaryBrush);
+    m_tv4kStatusText.Visibility(Visibility::Collapsed);
+    ui4kBox.Children().Append(m_tv4kStatusText);
+
+    maintBody.Children().Append(ui4kBox);
+
+    Border divider;
+    divider.Height(1);
+    divider.Background(cardBorder);
+    maintBody.Children().Append(divider);
+
+    // Section B: Install Third-Party APK (click + drag-and-drop)
+    m_tvApkDropZone = Border();
+    m_tvApkDropZone.AllowDrop(true);
+    m_tvApkDropZone.CornerRadius(CornerRadius{ 6, 6, 6, 6 });
+    m_tvApkDropZone.Padding(Thickness{ 6, 4, 6, 4 });
+    m_tvApkDropZone.Margin(Thickness{ -6, -4, -6, -4 });
+    m_tvApkDropZone.BorderThickness(Thickness{ 1, 1, 1, 1 });
+    m_tvApkDropZone.BorderBrush(Ui::Brush(Ui::Rgba(0, 0, 0, 0)));
+    m_tvApkDropZone.Background(Ui::Brush(Ui::Rgba(0, 0, 0, 0)));
+
+    auto setDropHighlight = [this](bool active) {
+        if (!m_tvApkDropZone) return;
+        if (active)
+        {
+            auto pal = Ui::Palette(m_root && m_root.ActualTheme() == ElementTheme::Dark);
+            m_tvApkDropZone.BorderBrush(Ui::Brush(pal.Accent));
+            m_tvApkDropZone.Background(Ui::Brush(pal.AccentFill));
+            if (m_tvApkHintText) m_tvApkHintText.Text(L"松开鼠标，立即通过 ADB 安装拖入的 APK");
+        }
+        else
+        {
+            m_tvApkDropZone.BorderBrush(Ui::Brush(Ui::Rgba(0, 0, 0, 0)));
+            m_tvApkDropZone.Background(Ui::Brush(Ui::Rgba(0, 0, 0, 0)));
+            if (m_tvApkHintText) m_tvApkHintText.Text(L"点击选择，或直接将 .apk 文件拖入此处安装（支持多选）");
+        }
+    };
+
+    m_tvApkDropZone.DragOver([this, setDropHighlight](auto const&, DragEventArgs const& e) {
+        using namespace winrt::Windows::ApplicationModel::DataTransfer;
+        if (m_tvBusy)
+        {
+            e.AcceptedOperation(DataPackageOperation::None);
+            return;
+        }
+        if (e.DataView().Contains(StandardDataFormats::StorageItems()))
+        {
+            e.AcceptedOperation(DataPackageOperation::Copy);
+            e.DragUIOverride().Caption(L"安装 APK 到显示器");
+            e.DragUIOverride().IsCaptionVisible(true);
+            setDropHighlight(true);
+        }
+    });
+    m_tvApkDropZone.DragLeave([setDropHighlight](auto const&, DragEventArgs const&) {
+        setDropHighlight(false);
+    });
+    m_tvApkDropZone.Drop([this, setDropHighlight](auto const&, DragEventArgs const& e) {
+        using namespace winrt::Windows::ApplicationModel::DataTransfer;
+        using namespace winrt::Windows::Foundation;
+        using namespace winrt::Windows::Foundation::Collections;
+        using namespace winrt::Windows::Storage;
+        setDropHighlight(false);
+        if (m_tvBusy)
+        {
+            SetTvInlineStatus(m_tvApkStatusText, L"当前有正在执行的 TV 操作，请稍候完成后再拖入。", 2);
+            return;
+        }
+        if (!e.DataView().Contains(StandardDataFormats::StorageItems())) return;
+
+        auto deferral = e.GetDeferral();
+        auto op = e.DataView().GetStorageItemsAsync();
+        auto dq = m_root.DispatcherQueue();
+        auto alive = m_alive;
+        op.Completed([this, alive, dq, deferral](
+            IAsyncOperation<IVectorView<IStorageItem>> const& asyncOp,
+            AsyncStatus status) {
+            std::vector<std::wstring> paths;
+            if (status == AsyncStatus::Completed)
+            {
+                try
+                {
+                    auto items = asyncOp.GetResults();
+                    for (uint32_t i = 0; i < items.Size(); ++i)
+                    {
+                        auto p = std::wstring(items.GetAt(i).Path());
+                        if (!p.empty()) paths.push_back(std::move(p));
+                    }
+                }
+                catch (...) {}
+            }
+            dq.TryEnqueue([this, alive, deferral, paths = std::move(paths)]() mutable {
+                deferral.Complete();
+                if (!*alive) return;
+                if (paths.empty())
+                {
+                    SetTvInlineStatus(m_tvApkStatusText, L"未读取到有效的本地文件路径。", 2);
+                    return;
+                }
+                InstallTvApks(paths);
+            });
+        });
+    });
+
+    StackPanel apkBox;
+    apkBox.Spacing(6);
+
+    Grid apkRow;
+    apkRow.ColumnSpacing(10);
+    AddCol(apkRow, GridUnitType::Star, 1);
+    AddCol(apkRow, GridUnitType::Auto, 0);
+
+    StackPanel apkLeft;
+    apkLeft.Spacing(2);
+
+    TextBlock apkTitle;
+    apkTitle.Text(L"安装第三方 TV 应用（APK）");
+    apkTitle.FontSize(12.5);
+    apkTitle.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
+    apkLeft.Children().Append(apkTitle);
+
+    m_tvApkHintText = TextBlock();
+    m_tvApkHintText.Text(L"点击选择，或直接将 .apk 文件拖入此处安装（支持多选）");
+    m_tvApkHintText.FontSize(12);
+    m_tvApkHintText.TextWrapping(TextWrapping::Wrap);
+    m_tvApkHintText.Foreground(secondaryBrush);
+    apkLeft.Children().Append(m_tvApkHintText);
+    apkRow.Children().Append(apkLeft);
+
+    m_tvInstallApkBtn = Button();
+    m_tvInstallApkBtn.Content(box_value(L"选择 APK 安装…"));
+    m_tvInstallApkBtn.VerticalAlignment(VerticalAlignment::Center);
+    m_tvInstallApkBtn.Click([this](auto const&, auto const&) { PickAndInstallTvApks(); });
+    Grid::SetColumn(m_tvInstallApkBtn, 1);
+    apkRow.Children().Append(m_tvInstallApkBtn);
+    apkBox.Children().Append(apkRow);
+
+    m_tvApkStatusText = TextBlock();
+    m_tvApkStatusText.FontSize(12);
+    m_tvApkStatusText.TextWrapping(TextWrapping::Wrap);
+    m_tvApkStatusText.Foreground(secondaryBrush);
+    m_tvApkStatusText.Visibility(Visibility::Collapsed);
+    apkBox.Children().Append(m_tvApkStatusText);
+
+    m_tvApkDropZone.Child(apkBox);
+    maintBody.Children().Append(m_tvApkDropZone);
+
+    maintCard.Child(maintBody);
+    tab.Children().Append(maintCard);
+
+    return tab;
+}
+
+void SettingsWindow::PrefillTvAdbAddress()
+{
+    if (!m_tvAdbAddressField) return;
+    if (!std::wstring(m_tvAdbAddressField.Text()).empty()) return;
+
+    auto adbAddr = Config::DeviceAddress();
+    if (adbAddr && !adbAddr->empty())
+    {
+        m_tvAdbAddressField.Text(*adbAddr);
+        return;
+    }
+    auto lanAddr = Config::LanAddress();
+    if (lanAddr && !lanAddr->empty())
+    {
+        std::wstring ipOnly = *lanAddr;
+        auto colon = ipOnly.find(L':');
+        if (colon != std::wstring::npos) ipOnly = ipOnly.substr(0, colon);
+        if (auto norm = Config::Normalize(ipOnly))
+            m_tvAdbAddressField.Text(*norm);
+    }
+}
+
+std::optional<std::wstring> SettingsWindow::ResolveTvAdbAddress()
+{
+    if (!m_tvAdbAddressField) return std::nullopt;
+    auto norm = Config::Normalize(std::wstring(m_tvAdbAddressField.Text()));
+    if (norm) m_tvAdbAddressField.Text(*norm);
+    return norm;
+}
+
+void SettingsWindow::SetTvBusy(bool busy)
+{
+    m_tvBusy = busy;
+    if (m_tvProbeBtn) m_tvProbeBtn.IsEnabled(!busy);
+    if (m_tvEnable4kBtn) m_tvEnable4kBtn.IsEnabled(!busy);
+    if (m_tvReset1080Btn) m_tvReset1080Btn.IsEnabled(!busy);
+    if (m_tvInstallApkBtn) m_tvInstallApkBtn.IsEnabled(!busy);
+    if (m_tv4kConfirmOkBtn) m_tv4kConfirmOkBtn.IsEnabled(!busy);
+}
+
+void SettingsWindow::SetTvInlineStatus(TextBlock const& target, std::wstring const& text, int severity)
+{
+    if (!target) return;
+    if (text.empty())
+    {
+        target.Text(L"");
+        target.Visibility(Visibility::Collapsed);
+    }
+    else
+    {
+        auto pal = Ui::Palette(m_root && m_root.ActualTheme() == ElementTheme::Dark);
+        if (severity == 1)
+            target.Foreground(Ui::Brush(pal.Online));
+        else if (severity == 2)
+            target.Foreground(Ui::Brush(pal.Offline));
+        else
+            target.Foreground(Application::Current().Resources().Lookup(box_value(L"TextFillColorSecondaryBrush")).as<Brush>());
+        target.Text(hstring(text));
+        target.Visibility(Visibility::Visible);
+    }
+    if (m_appWindow && m_appWindow.IsVisible()) ResizeToContent();
+}
+
+void SettingsWindow::ProbeTvAdbAnd4kState()
+{
+    if (m_tvBusy) return;
+    auto addr = ResolveTvAdbAddress();
+    if (!addr)
+    {
+        SetTvInlineStatus(m_tvAdbStatusText, L"请输入有效的显示器 IPv4 地址（端口默认 5555）。", 2);
+        return;
+    }
+
+    SetTvBusy(true);
+    SetTvInlineStatus(m_tvAdbStatusText, L"正在连接 " + *addr + L" 并读取状态…", 0);
+    auto dq = m_root.DispatcherQueue();
+    auto alive = m_alive;
+    std::wstring target = *addr;
+    std::thread([this, alive, dq, target]() {
+        bool connected = Adb::ConnectTo(target);
+        std::optional<bool> is4k;
+        if (connected)
+        {
+            if (auto out = Adb::ShellOn(target, L"wm size", 5000))
+                is4k = ParseWmSizeIs4k(*out);
+        }
+        dq.TryEnqueue([this, alive, target, connected, is4k]() {
+            if (!*alive) return;
+            SetTvBusy(false);
+            if (!connected)
+            {
+                SetTvInlineStatus(m_tvAdbStatusText, L"无法连接 " + target + L"，请确认显示器已开启「网络 ADB 调试」。", 2);
+                return;
+            }
+            SetTvInlineStatus(m_tvAdbStatusText, L"ADB 在线（" + target + L"）", 1);
+            if (m_tv4kStateText)
+            {
+                if (is4k.has_value())
+                    m_tv4kStateText.Text(*is4k ? L"当前：4K UI" : L"当前：1080p 默认");
+                else
+                    m_tv4kStateText.Text(L"当前：未知");
+            }
+        });
+    }).detach();
+}
+
+void SettingsWindow::ShowTv4kConfirm(bool enable)
+{
+    if (m_tvBusy) return;
+    if (!ResolveTvAdbAddress())
+    {
+        SetTvInlineStatus(m_tv4kStatusText, L"请先在上方填入有效的显示器 ADB 地址。", 2);
+        return;
+    }
+    m_tvPendingEnable4k = enable;
+    SetTvInlineStatus(m_tv4kStatusText, L"", 0);
+    if (m_tv4kConfirmText)
+    {
+        m_tv4kConfirmText.Text(enable
+            ? L"将设为 3840×2160 / DPI 640 并重启显示器，是否继续？"
+            : L"将恢复默认 1080p UI 并重启显示器，是否继续？");
+    }
+    if (m_tv4kConfirmBar) m_tv4kConfirmBar.Visibility(Visibility::Visible);
+    if (m_appWindow && m_appWindow.IsVisible()) ResizeToContent();
+}
+
+void SettingsWindow::HideTv4kConfirm()
+{
+    if (m_tv4kConfirmBar && m_tv4kConfirmBar.Visibility() == Visibility::Visible)
+    {
+        m_tv4kConfirmBar.Visibility(Visibility::Collapsed);
+        if (m_appWindow && m_appWindow.IsVisible()) ResizeToContent();
+    }
+}
+
+void SettingsWindow::ExecuteTv4kToggle(bool enable)
+{
+    if (m_tvBusy) return;
+    auto addr = ResolveTvAdbAddress();
+    if (!addr)
+    {
+        SetTvInlineStatus(m_tv4kStatusText, L"请输入有效的显示器 ADB 地址。", 2);
+        return;
+    }
+
+    SetTvBusy(true);
+    SetTvInlineStatus(m_tv4kStatusText, enable ? L"正在写入 4K UI 参数并重启显示器…" : L"正在恢复默认 1080p UI 并重启显示器…", 0);
+    auto dq = m_root.DispatcherQueue();
+    auto alive = m_alive;
+    std::wstring target = *addr;
+    std::thread([this, alive, dq, target, enable]() {
+        bool ok = false;
+        std::wstring err;
+        if (!Adb::ConnectTo(target))
+        {
+            err = L"无法连接 ADB（" + target + L"），请确认显示器已开启「网络 ADB 调试」。";
+        }
+        else
+        {
+            auto r1 = Adb::ShellOn(target, enable ? L"wm size 3840x2160" : L"wm size reset", 5000);
+            auto r2 = r1 ? Adb::ShellOn(target, enable ? L"wm density 640" : L"wm density reset", 5000) : std::nullopt;
+            if (!r1 || !r2)
+            {
+                err = L"写入分辨率或 DPI 失败，请检查 ADB 授权状态。";
+            }
+            else
+            {
+                // reboot may drop the ADB socket before returning exit code 0
+                (void)Adb::ShellOn(target, L"reboot", 5000);
+                ok = true;
+            }
+        }
+        dq.TryEnqueue([this, alive, enable, ok, err]() {
+            if (!*alive) return;
+            SetTvBusy(false);
+            if (!ok)
+            {
+                SetTvInlineStatus(m_tv4kStatusText, err, 2);
+                return;
+            }
+            if (m_tv4kStateText)
+                m_tv4kStateText.Text(enable ? L"当前：4K UI（重启后生效）" : L"当前：1080p 默认（重启后生效）");
+            SetTvInlineStatus(
+                m_tv4kStatusText,
+                enable ? L"已下发 4K UI (3840×2160 / DPI 640)，显示器正在重启…"
+                       : L"已恢复默认 1080p UI，显示器正在重启…",
+                1);
+        });
+    }).detach();
+}
+
+void SettingsWindow::PickAndInstallTvApks()
+{
+    if (m_tvBusy) return;
+    auto paths = PickOpenApkPaths(m_hwnd);
+    if (paths.empty()) return;
+    InstallTvApks(paths);
+}
+
+void SettingsWindow::InstallTvApks(std::vector<std::wstring> const& paths)
+{
+    if (m_tvBusy) return;
+    auto addr = ResolveTvAdbAddress();
+    if (!addr)
+    {
+        SetTvInlineStatus(m_tvApkStatusText, L"请先在上方填入有效的显示器 ADB 地址。", 2);
+        return;
+    }
+
+    std::vector<std::wstring> apks;
+    int skipped = 0;
+    for (auto const& p : paths)
+    {
+        if (HasApkExtension(p) && std::filesystem::is_regular_file(p))
+            apks.push_back(p);
+        else
+            ++skipped;
+    }
+    if (apks.empty())
+    {
+        SetTvInlineStatus(m_tvApkStatusText, L"仅支持本地 .apk 安装包文件。", 2);
+        return;
+    }
+
+    SetTvBusy(true);
+    std::wstring firstFile = std::filesystem::path(apks.front()).filename().wstring();
+    SetTvInlineStatus(m_tvApkStatusText, L"正在连接 ADB 并准备安装 " + firstFile + L"…", 0);
+    auto dq = m_root.DispatcherQueue();
+    auto alive = m_alive;
+    std::wstring target = *addr;
+
+    std::thread([this, alive, dq, target, apks = std::move(apks), skipped]() {
+        if (!Adb::ConnectTo(target))
+        {
+            dq.TryEnqueue([this, alive, target]() {
+                if (!*alive) return;
+                SetTvBusy(false);
+                SetTvInlineStatus(m_tvApkStatusText, L"无法连接 ADB（" + target + L"），请确认显示器已开启「网络 ADB 调试」。", 2);
+            });
+            return;
+        }
+
+        size_t total = apks.size();
+        size_t succeeded = 0;
+        std::wstring lastError;
+        std::wstring lastFailedName;
+
+        for (size_t i = 0; i < total; ++i)
+        {
+            std::wstring name = std::filesystem::path(apks[i]).filename().wstring();
+            dq.TryEnqueue([this, alive, i, total, name]() {
+                if (!*alive) return;
+                std::wstring progress = total > 1
+                    ? (L"正在推送安装 (" + std::to_wstring(i + 1) + L"/" + std::to_wstring(total) + L")：" + name + L"…")
+                    : (L"正在推送安装：" + name + L"（大包可能需要 30–120 秒）…");
+                SetTvInlineStatus(m_tvApkStatusText, progress, 0);
+            });
+
+            auto res = Adb::InstallApkDetailedOn(target, apks[i], 180000);
+            bool ok = res && res->exitCode == 0 && res->output.find(L"Failure") == std::wstring::npos;
+            if (ok)
+            {
+                ++succeeded;
+            }
+            else
+            {
+                lastFailedName = name;
+                lastError = res ? FormatAdbInstallError(res->output) : L"未找到内置 ADB 工具";
+            }
+        }
+
+        dq.TryEnqueue([this, alive, total, succeeded, skipped, lastFailedName, lastError, apks]() {
+            if (!*alive) return;
+            SetTvBusy(false);
+            if (succeeded == total)
+            {
+                std::wstring msg = total == 1
+                    ? (L"安装成功：" + std::filesystem::path(apks.front()).filename().wstring())
+                    : (L"已全部安装成功（共 " + std::to_wstring(succeeded) + L" 个 APK）");
+                if (skipped > 0) msg += L"，已跳过 " + std::to_wstring(skipped) + L" 个非 APK 文件";
+                SetTvInlineStatus(m_tvApkStatusText, msg, 1);
+            }
+            else if (succeeded == 0)
+            {
+                SetTvInlineStatus(m_tvApkStatusText, L"安装失败（" + lastFailedName + L"）：" + lastError, 2);
+            }
+            else
+            {
+                SetTvInlineStatus(
+                    m_tvApkStatusText,
+                    L"成功 " + std::to_wstring(succeeded) + L"/" + std::to_wstring(total) +
+                    L"，失败（" + lastFailedName + L"）：" + lastError,
+                    2);
+            }
+        });
+    }).detach();
+}
+
 void SettingsWindow::SelectTab(int index)
 {
-    m_activeTab = std::clamp(index, 0, 2);
-    for (int i = 0; i < 3; ++i)
+    int maxTab = static_cast<int>(m_tabPanels.size()) - 1;
+    m_activeTab = std::clamp(index, 0, maxTab);
+    for (int i = 0; i <= maxTab; ++i)
     {
         bool act = (i == m_activeTab);
         m_tabButtons[i].IsChecked(act);
         m_tabPanels[i].Visibility(act ? Visibility::Visible : Visibility::Collapsed);
     }
     if (m_activeTab == 2) RefreshDisplaysList();
+    if (m_activeTab == 3) PrefillTvAdbAddress();
     ResizeToContent();
 }
 
@@ -2335,6 +3106,8 @@ void SettingsWindow::Show(int initialTab)
             m_presetActionInfo.Visibility(Visibility::Collapsed);
         }
         if (m_shareImportCard) m_shareImportCard.Visibility(Visibility::Collapsed);
+        if (m_tv4kConfirmBar) m_tv4kConfirmBar.Visibility(Visibility::Collapsed);
+        PrefillTvAdbAddress();
         SelectTab(initialTab);
         ResizeToContent();
         CenterOnScreen();

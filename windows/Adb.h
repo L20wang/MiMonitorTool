@@ -32,6 +32,10 @@ namespace Adb
     std::optional<std::wstring> ShellOn(std::wstring const& address, std::wstring const& command, int timeoutMs = 5000);
     bool PushTo(std::wstring const& address, std::wstring const& localPath, std::wstring const& remotePath);
     bool InstallApkOn(std::wstring const& address, std::wstring const& localApkPath);
+    std::optional<ProcResult> InstallApkDetailedOn(
+        std::wstring const& address,
+        std::wstring const& localApkPath,
+        int timeoutMs = 180000);
     std::optional<std::wstring> TvServiceRunChainedOn(
         std::wstring const& address,
         std::vector<std::vector<std::wstring>> const& commands,

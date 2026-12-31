@@ -52,12 +52,23 @@ private:
     winrt::Microsoft::UI::Xaml::Controls::StackPanel BuildConnectionTab();
     winrt::Microsoft::UI::Xaml::Controls::StackPanel BuildPresetsTab();
     winrt::Microsoft::UI::Xaml::Controls::StackPanel BuildSystemTab();
+    winrt::Microsoft::UI::Xaml::Controls::StackPanel BuildTvTab();
     void SelectTab(int index);
     void ApplyTheme();
     void ClearError();
     void ChangeMode();
     void SaveConnection(bool close = true);
     void SyncSystemSwitches();
+    void PrefillTvAdbAddress();
+    std::optional<std::wstring> ResolveTvAdbAddress();
+    void SetTvBusy(bool busy);
+    void SetTvInlineStatus(winrt::Microsoft::UI::Xaml::Controls::TextBlock const& target, std::wstring const& text, int severity = 0);
+    void ProbeTvAdbAnd4kState();
+    void ShowTv4kConfirm(bool enable);
+    void HideTv4kConfirm();
+    void ExecuteTv4kToggle(bool enable);
+    void PickAndInstallTvApks();
+    void InstallTvApks(std::vector<std::wstring> const& paths);
     void RebuildPresetList();
     void LoadPresetIntoEditor(std::string const& id);
     void SaveEditorToPreset();
@@ -239,4 +250,23 @@ private:
     std::shared_ptr<std::atomic<bool>> m_alive{ std::make_shared<std::atomic<bool>>(true) };
     std::atomic<uint64_t> m_brightnessProbeGen{ 0 };
     std::optional<bool> m_cachedSystemBrightnessAvailable;
+
+    // TV Zone Tab
+    winrt::Microsoft::UI::Xaml::Controls::TextBox m_tvAdbAddressField{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::Button m_tvProbeBtn{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::TextBlock m_tvAdbStatusText{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::TextBlock m_tv4kStateText{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::Button m_tvEnable4kBtn{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::Button m_tvReset1080Btn{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::Border m_tv4kConfirmBar{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::TextBlock m_tv4kConfirmText{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::Button m_tv4kConfirmOkBtn{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::Button m_tv4kConfirmCancelBtn{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::TextBlock m_tv4kStatusText{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::Border m_tvApkDropZone{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::TextBlock m_tvApkHintText{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::Button m_tvInstallApkBtn{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::TextBlock m_tvApkStatusText{ nullptr };
+    bool m_tvBusy{ false };
+    bool m_tvPendingEnable4k{ false };
 };

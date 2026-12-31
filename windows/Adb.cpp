@@ -324,8 +324,16 @@ bool Adb::PushTo(std::wstring const& address, std::wstring const& localPath, std
 
 bool Adb::InstallApkOn(std::wstring const& address, std::wstring const& localApkPath)
 {
-    auto result = ExecOn(address, { L"install", L"-r", L"-d", localApkPath }, 30000);
+    auto result = InstallApkDetailedOn(address, localApkPath, 30000);
     return result && result->exitCode == 0;
+}
+
+std::optional<ProcResult> Adb::InstallApkDetailedOn(
+    std::wstring const& address,
+    std::wstring const& localApkPath,
+    int timeoutMs)
+{
+    return ExecOn(address, { L"install", L"-r", L"-d", localApkPath }, timeoutMs);
 }
 
 std::optional<std::wstring> Adb::TvServiceRunChainedOn(
