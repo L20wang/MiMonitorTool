@@ -557,6 +557,29 @@ do {
     for p in defAuto {
         check(p.sdr["dynamic_definition"] == nil && p.hdr["dynamic_definition"] == nil && p.shared["black_stretch"] == nil && p.shared["fps_counter"] == nil && p.shared["fps_counter_legacy"] == nil && p.shared["light_mode"] == nil && p.shared["back_light_mode"] == nil, "Auto default \(p.id) omits model-specific keys")
     }
+
+    // 7n. PresetStore CRUD helpers (overwriteSlot, clone, move, update)
+    let crudStore = PresetStore()
+    crudStore.loadDefaults(for: .redmiGPro32U_2026)
+    var live = MonitorState()
+    live.pictureMode = 10
+    live.backlight = 77
+    live.hostHdr = false
+    check(crudStore.overwriteSlot(id: "office", from: live, model: .redmiGPro32U_2026), "overwriteSlot succeeds")
+    check(crudStore.find(id: "office")?.sdr["backlight"] == 77, "overwriteSlot updates SDR backlight")
+    if let cloned = crudStore.clone(id: "office") {
+        check(cloned.id != "office" && cloned.name.hasPrefix("日常办公"), "clone creates distinct preset")
+        check(crudStore.presets.count == 5, "clone appends after source")
+        check(crudStore.move(id: cloned.id, offset: -1), "move up succeeds")
+        check(crudStore.presets[0].id == cloned.id, "move up places cloned at index 0")
+        var edited = cloned
+        edited.name = "测试改名"
+        edited.showInQuickPanel = false
+        check(crudStore.update(edited), "update succeeds")
+        check(crudStore.find(id: cloned.id)?.name == "测试改名" && crudStore.find(id: cloned.id)?.showInQuickPanel == false, "update persists fields")
+    } else {
+        check(false, "clone returned nil")
+    }
 } catch {
     check(false, "preset v2 test threw: \(error)")
 }
