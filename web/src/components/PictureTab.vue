@@ -28,15 +28,15 @@ const currentModeKind = computed(() => primaryPictureMode(monitor.pictureMode))
   <div class="max-w-2xl mx-auto">
     <section class="rounded-2xl bg-[#2B2B2E] border border-white/[0.08] p-4 space-y-4">
       <div class="flex items-center justify-between gap-2">
-        <h2 class="text-[14px] font-semibold text-[#F2F2F2]">画质调节</h2>
-        <span class="text-[11px] px-2 py-0.5 rounded-full bg-[#353539] text-[#A8A8AE] tabular-nums">
+        <h2 class="text-base font-semibold text-[#F2F2F2]">画质调节</h2>
+        <span class="text-xs px-2.5 py-0.5 rounded-full bg-[#353539] text-[#A8A8AE] tabular-nums">
           {{ isHdr ? 'HDR 槽位' : 'SDR 槽位' }} · #{{ monitor.pictureMode }}
         </span>
       </div>
 
       <!-- Picture Mode -->
       <div class="space-y-1.5">
-        <span class="text-xs text-[#A8A8AE]">画面模式</span>
+        <span class="text-[13px] text-[#A8A8AE]">画面模式</span>
         <div class="grid grid-cols-3 gap-2">
           <button
             v-for="m in ([['standard', '标准'], ['game', '游戏'], ['movie', '电影']] as const)"
@@ -44,7 +44,7 @@ const currentModeKind = computed(() => primaryPictureMode(monitor.pictureMode))
             type="button"
             :disabled="!online"
             :class="[
-              'min-h-[42px] rounded-xl text-[13px] font-medium border transition cursor-pointer disabled:opacity-50',
+              'min-h-[44px] rounded-xl text-[15px] font-medium border transition cursor-pointer disabled:opacity-50',
               currentModeKind === m[0]
                 ? 'bg-[#4CC2FF] border-[#4CC2FF] text-[#0B1924] font-semibold'
                 : 'bg-[#353539] border-white/[0.07] text-[#F2F2F2] hover:bg-[#3E3E43]',
@@ -58,7 +58,7 @@ const currentModeKind = computed(() => primaryPictureMode(monitor.pictureMode))
 
       <!-- Local Dimming -->
       <div class="space-y-1.5">
-        <span class="text-xs text-[#A8A8AE]">精密控光</span>
+        <span class="text-[13px] text-[#A8A8AE]">精密控光</span>
         <div class="grid grid-cols-4 gap-2">
           <button
             v-for="item in LOCAL_DIMMING_ITEMS"
@@ -66,7 +66,7 @@ const currentModeKind = computed(() => primaryPictureMode(monitor.pictureMode))
             type="button"
             :disabled="!online"
             :class="[
-              'min-h-[40px] rounded-xl text-[13px] border transition cursor-pointer disabled:opacity-50',
+              'min-h-[44px] rounded-xl text-[15px] border transition cursor-pointer disabled:opacity-50',
               monitor.localDimming === item.value
                 ? 'bg-[#4CC2FF] border-[#4CC2FF] text-[#0B1924] font-semibold'
                 : 'bg-[#353539] border-white/[0.07] text-[#F2F2F2] hover:bg-[#3E3E43]',
@@ -80,7 +80,7 @@ const currentModeKind = computed(() => primaryPictureMode(monitor.pictureMode))
 
       <!-- Color Temp -->
       <div class="space-y-2">
-        <span class="text-xs text-[#A8A8AE]">色温</span>
+        <span class="text-[13px] text-[#A8A8AE]">色温</span>
         <div class="grid grid-cols-5 gap-1.5">
           <button
             v-for="item in COLOR_TEMP_ITEMS"
@@ -88,7 +88,7 @@ const currentModeKind = computed(() => primaryPictureMode(monitor.pictureMode))
             type="button"
             :disabled="!online"
             :class="[
-              'min-h-[40px] rounded-xl text-xs sm:text-[13px] border transition cursor-pointer disabled:opacity-50',
+              'min-h-[44px] rounded-xl text-[13px] sm:text-sm whitespace-nowrap border transition cursor-pointer disabled:opacity-50',
               monitor.colorTemp === item.value
                 ? 'bg-[#4CC2FF] border-[#4CC2FF] text-[#0B1924] font-semibold'
                 : 'bg-[#353539] border-white/[0.07] text-[#F2F2F2] hover:bg-[#3E3E43]',
@@ -99,17 +99,17 @@ const currentModeKind = computed(() => primaryPictureMode(monitor.pictureMode))
           </button>
         </div>
 
-        <div v-if="monitor.colorTemp === 3" class="rounded-xl bg-[#232326] border border-white/[0.08] p-3 space-y-2.5">
-          <div class="space-y-1">
-            <div class="flex justify-between text-xs"><span class="text-[#FF99A4]">红增益 (R)</span><span class="tabular-nums text-[#F2F2F2] font-medium">{{ monitor.redGain }}</span></div>
+        <div v-if="monitor.colorTemp === 3" class="rounded-xl bg-[#232326] border border-white/[0.08] p-3.5 space-y-3">
+          <div class="space-y-1.5">
+            <div class="flex justify-between text-[13px]"><span class="text-[#FF99A4]">红增益 (R)</span><span class="tabular-nums text-[#F2F2F2] font-medium">{{ monitor.redGain }}</span></div>
             <input type="range" min="524" max="1524" :value="monitor.redGain" class="gpro-slider" @input="setColorGains(Number(($event.target as HTMLInputElement).value), monitor.greenGain, monitor.blueGain)" />
           </div>
-          <div class="space-y-1">
-            <div class="flex justify-between text-xs"><span class="text-[#6CCB5F]">绿增益 (G)</span><span class="tabular-nums text-[#F2F2F2] font-medium">{{ monitor.greenGain }}</span></div>
+          <div class="space-y-1.5">
+            <div class="flex justify-between text-[13px]"><span class="text-[#6CCB5F]">绿增益 (G)</span><span class="tabular-nums text-[#F2F2F2] font-medium">{{ monitor.greenGain }}</span></div>
             <input type="range" min="524" max="1524" :value="monitor.greenGain" class="gpro-slider" @input="setColorGains(monitor.redGain, Number(($event.target as HTMLInputElement).value), monitor.blueGain)" />
           </div>
-          <div class="space-y-1">
-            <div class="flex justify-between text-xs"><span class="text-[#4CC2FF]">蓝增益 (B)</span><span class="tabular-nums text-[#F2F2F2] font-medium">{{ monitor.blueGain }}</span></div>
+          <div class="space-y-1.5">
+            <div class="flex justify-between text-[13px]"><span class="text-[#4CC2FF]">蓝增益 (B)</span><span class="tabular-nums text-[#F2F2F2] font-medium">{{ monitor.blueGain }}</span></div>
             <input type="range" min="524" max="1524" :value="monitor.blueGain" class="gpro-slider" @input="setColorGains(monitor.redGain, monitor.greenGain, Number(($event.target as HTMLInputElement).value))" />
           </div>
         </div>
@@ -117,7 +117,7 @@ const currentModeKind = computed(() => primaryPictureMode(monitor.pictureMode))
 
       <!-- Response Time -->
       <div class="space-y-1.5">
-        <span class="text-xs text-[#A8A8AE]">灰阶响应时间</span>
+        <span class="text-[13px] text-[#A8A8AE]">灰阶响应时间</span>
         <div class="grid grid-cols-3 gap-2">
           <button
             v-for="item in RESPONSE_TIME_ITEMS"
@@ -125,7 +125,7 @@ const currentModeKind = computed(() => primaryPictureMode(monitor.pictureMode))
             type="button"
             :disabled="!online"
             :class="[
-              'min-h-[40px] rounded-xl text-[13px] border transition cursor-pointer disabled:opacity-50',
+              'min-h-[44px] rounded-xl text-[15px] border transition cursor-pointer disabled:opacity-50',
               monitor.responseTime === item.value
                 ? 'bg-[#4CC2FF] border-[#4CC2FF] text-[#0B1924] font-semibold'
                 : 'bg-[#353539] border-white/[0.07] text-[#F2F2F2] hover:bg-[#3E3E43]',
@@ -139,7 +139,7 @@ const currentModeKind = computed(() => primaryPictureMode(monitor.pictureMode))
 
       <!-- HDR Tone Mapping -->
       <div v-if="isHdr" class="space-y-1.5">
-        <span class="text-xs text-amber-300">HDR 色调映射</span>
+        <span class="text-[13px] text-amber-300">HDR 色调映射</span>
         <div class="grid grid-cols-4 gap-2">
           <button
             v-for="item in HDR_TONE_ITEMS"
@@ -147,7 +147,7 @@ const currentModeKind = computed(() => primaryPictureMode(monitor.pictureMode))
             type="button"
             :disabled="!online"
             :class="[
-              'min-h-[40px] rounded-xl text-[13px] border transition cursor-pointer disabled:opacity-50',
+              'min-h-[44px] rounded-xl text-[15px] border transition cursor-pointer disabled:opacity-50',
               monitor.hdrToneMapping === item.value
                 ? 'bg-amber-400 border-amber-400 text-[#1C1C1E] font-semibold'
                 : 'bg-[#353539] border-white/[0.07] text-[#F2F2F2] hover:bg-[#3E3E43]',
@@ -162,22 +162,22 @@ const currentModeKind = computed(() => primaryPictureMode(monitor.pictureMode))
       <!-- Gamut & MEMC selects -->
       <div class="grid grid-cols-2 gap-3">
         <label class="space-y-1.5 block">
-          <span class="text-xs text-[#A8A8AE]">色域</span>
+          <span class="text-[13px] text-[#A8A8AE]">色域</span>
           <select
             :value="monitor.gamut"
             :disabled="!online"
-            class="w-full h-10 px-3 rounded-xl bg-[#353539] border border-white/[0.08] text-[#F2F2F2] text-[13px] focus:border-[#4CC2FF]"
+            class="w-full h-11 px-3 rounded-xl bg-[#353539] border border-white/[0.08] text-[#F2F2F2] text-[15px] focus:border-[#4CC2FF]"
             @change="setParam('gamut', Number(($event.target as HTMLSelectElement).value))"
           >
             <option v-for="item in GAMUT_ITEMS" :key="item.value" :value="item.value">{{ item.label }}</option>
           </select>
         </label>
         <label class="space-y-1.5 block">
-          <span class="text-xs text-[#A8A8AE]">运动补偿 (MEMC)</span>
+          <span class="text-[13px] text-[#A8A8AE]">运动补偿 (MEMC)</span>
           <select
             :value="monitor.memc"
             :disabled="!online"
-            class="w-full h-10 px-3 rounded-xl bg-[#353539] border border-white/[0.08] text-[#F2F2F2] text-[13px] focus:border-[#4CC2FF]"
+            class="w-full h-11 px-3 rounded-xl bg-[#353539] border border-white/[0.08] text-[#F2F2F2] text-[15px] focus:border-[#4CC2FF]"
             @change="setParam('memc', Number(($event.target as HTMLSelectElement).value))"
           >
             <option v-for="item in MEMC_ITEMS" :key="item.value" :value="item.value">{{ item.label }}</option>
@@ -187,8 +187,8 @@ const currentModeKind = computed(() => primaryPictureMode(monitor.pictureMode))
 
       <!-- Switches -->
       <div class="divide-y divide-white/[0.08] rounded-xl bg-[#232326] border border-white/[0.06] px-3.5">
-        <div class="flex items-center justify-between py-2.5">
-          <span class="text-[13px] text-[#F2F2F2]">自动光感</span>
+        <div class="flex items-center justify-between py-3">
+          <span class="text-[15px] text-[#F2F2F2]">自动光感</span>
           <button
             type="button"
             :disabled="!online"
@@ -201,8 +201,8 @@ const currentModeKind = computed(() => primaryPictureMode(monitor.pictureMode))
             <span :class="['block w-6 h-6 rounded-full transition-transform', monitor.lightSensor ? 'translate-x-5 bg-[#0B1924]' : 'translate-x-0 bg-[#F2F2F2]']" />
           </button>
         </div>
-        <div v-if="capabilities.hasDynamicDefinition" class="flex items-center justify-between py-2.5">
-          <span class="text-[13px] text-[#F2F2F2]">动态清晰度</span>
+        <div v-if="capabilities.hasDynamicDefinition" class="flex items-center justify-between py-3">
+          <span class="text-[15px] text-[#F2F2F2]">动态清晰度</span>
           <button
             type="button"
             :disabled="!online"
@@ -221,11 +221,11 @@ const currentModeKind = computed(() => primaryPictureMode(monitor.pictureMode))
       <div class="space-y-3">
         <button
           type="button"
-          class="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl bg-[#353539] border border-white/[0.08] hover:bg-[#3E3E43] text-[13px] text-[#F2F2F2] cursor-pointer transition"
+          class="w-full flex items-center justify-between gap-3 px-3.5 py-3 rounded-xl bg-[#353539] border border-white/[0.08] hover:bg-[#3E3E43] text-[14px] text-[#F2F2F2] cursor-pointer transition"
           @click="showFineTune = !showFineTune"
         >
           <span class="text-left leading-snug">画面微调（黑电平 / 对比度 / 饱和度 / 色调 / 锐度）</span>
-          <span class="shrink-0 whitespace-nowrap text-xs text-[#4CC2FF] font-medium">{{ showFineTune ? '收起' : '展开' }}</span>
+          <span class="shrink-0 whitespace-nowrap text-[13px] text-[#4CC2FF] font-medium">{{ showFineTune ? '收起' : '展开' }}</span>
         </button>
 
         <div v-if="showFineTune" class="rounded-xl bg-[#232326] border border-white/[0.08] p-3.5 space-y-3.5">
@@ -240,7 +240,7 @@ const currentModeKind = computed(() => primaryPictureMode(monitor.pictureMode))
             :key="s[0]"
             class="space-y-1.5"
           >
-            <div class="flex justify-between text-xs">
+            <div class="flex justify-between text-[13px]">
               <span class="text-[#A8A8AE]">{{ s[1] }}</span>
               <span class="tabular-nums text-[#4CC2FF] font-medium">{{ s[2] }}</span>
             </div>
@@ -259,7 +259,7 @@ const currentModeKind = computed(() => primaryPictureMode(monitor.pictureMode))
       <button
         type="button"
         :disabled="!online"
-        class="w-full h-10 rounded-xl bg-[#353539] border border-white/[0.08] hover:bg-[#3E3E43] text-xs font-medium text-[#A8A8AE] hover:text-[#F2F2F2] cursor-pointer disabled:opacity-50 transition"
+        class="w-full h-11 rounded-xl bg-[#353539] border border-white/[0.08] hover:bg-[#3E3E43] text-[14px] font-medium text-[#A8A8AE] hover:text-[#F2F2F2] cursor-pointer disabled:opacity-50 transition"
         @click="resetPictureMode"
       >
         恢复当前画面模式默认

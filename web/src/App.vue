@@ -53,8 +53,8 @@ onMounted(() => {
       <div class="flex items-center gap-3 mb-6">
         <img src="/icon.svg" alt="GProControl" class="w-9 h-9 rounded-xl" />
         <div class="min-w-0">
-          <div class="font-semibold text-sm text-[#F2F2F2] truncate">GProControl</div>
-          <div class="text-[11px] text-[#A8A8AE] truncate">{{ effectiveModelLabel }}</div>
+          <div class="font-semibold text-[15px] text-[#F2F2F2] truncate">GProControl</div>
+          <div class="text-xs text-[#A8A8AE] truncate">{{ effectiveModelLabel }}</div>
         </div>
       </div>
 
@@ -64,7 +64,7 @@ onMounted(() => {
           :key="t.key"
           type="button"
           :class="[
-            'w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-[13px] font-medium transition cursor-pointer',
+            'w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-[15px] font-medium transition cursor-pointer',
             !remoteOpen && activeTab === t.key
               ? 'bg-[#4CC2FF]/15 text-[#4CC2FF] border border-[#4CC2FF]/35'
               : 'text-[#A8A8AE] hover:text-[#F2F2F2] hover:bg-white/[0.05] border border-transparent',
@@ -81,7 +81,7 @@ onMounted(() => {
           <button
             type="button"
             :class="[
-              'w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-[13px] font-medium transition cursor-pointer',
+              'w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-[15px] font-medium transition cursor-pointer',
               remoteOpen
                 ? 'bg-[#4CC2FF]/15 text-[#4CC2FF] border border-[#4CC2FF]/35'
                 : 'text-[#A8A8AE] hover:text-[#F2F2F2] hover:bg-white/[0.05] border border-transparent',
@@ -98,7 +98,7 @@ onMounted(() => {
         </div>
       </nav>
 
-      <div class="pt-4 border-t border-white/[0.08] text-[11px] text-[#7A7A82] space-y-1">
+      <div class="pt-4 border-t border-white/[0.08] text-xs text-[#7A7A82] space-y-1">
         <div class="flex items-center gap-1.5">
           <span :class="['w-2 h-2 rounded-full', online ? 'bg-[#6CCB5F]' : 'bg-[#FF99A4]']" />
           <span class="text-[#A8A8AE]">{{ online ? '已连接显示器' : '离线 / 重连中' }}</span>
@@ -115,10 +115,10 @@ onMounted(() => {
         v-if="remoteOpen"
         class="sticky top-0 z-20 safe-pt bg-[#1C1C1E]/90 backdrop-blur border-b border-white/[0.08]"
       >
-        <div class="max-w-5xl mx-auto px-4 h-14 flex items-center justify-between gap-2">
+        <div class="max-w-5xl mx-auto px-4 h-15 flex items-center justify-between gap-2">
           <button
             type="button"
-            class="h-8 px-2.5 -ml-1 rounded-lg bg-[#2B2B2E] border border-white/[0.08] hover:bg-[#353539] text-[13px] font-medium text-[#F2F2F2] flex items-center gap-1.5 cursor-pointer transition"
+            class="h-9 px-3 -ml-1 rounded-lg bg-[#2B2B2E] border border-white/[0.08] hover:bg-[#353539] text-sm font-medium text-[#F2F2F2] flex items-center gap-1.5 cursor-pointer transition"
             @click="closeRemote"
           >
             <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -128,8 +128,8 @@ onMounted(() => {
           </button>
 
           <div class="text-center min-w-0">
-            <h1 class="text-[14px] font-semibold text-[#F2F2F2] truncate">虚拟遥控器</h1>
-            <div class="flex items-center justify-center gap-1.5 text-[11px] text-[#A8A8AE]">
+            <h1 class="text-base font-semibold text-[#F2F2F2] truncate">虚拟遥控器</h1>
+            <div class="flex items-center justify-center gap-1.5 text-xs text-[#A8A8AE]">
               <span :class="['w-1.5 h-1.5 rounded-full', online ? 'bg-[#6CCB5F]' : 'bg-[#FF99A4]']" />
               <span class="truncate">{{ effectiveModelLabel }}</span>
             </div>
@@ -137,7 +137,7 @@ onMounted(() => {
 
           <span
             :class="[
-              'text-[11px] font-semibold px-2 py-0.5 rounded-full border shrink-0',
+              'text-xs font-semibold px-2.5 py-0.5 rounded-full border shrink-0',
               isHdr
                 ? 'bg-amber-500/15 border-amber-400/40 text-amber-300'
                 : 'bg-[#2B2B2E] border-white/[0.08] text-[#A8A8AE]',
@@ -153,14 +153,14 @@ onMounted(() => {
         v-else
         class="sticky top-0 z-20 safe-pt bg-[#1C1C1E]/90 backdrop-blur border-b border-white/[0.08]"
       >
-        <div class="max-w-5xl mx-auto px-4 h-14 flex items-center justify-between gap-2">
+        <div class="max-w-5xl mx-auto px-4 h-15 flex items-center justify-between gap-2">
           <div class="flex items-center gap-2.5 min-w-0">
-            <img src="/icon.svg" alt="" class="w-7 h-7 rounded-lg md:hidden shrink-0" />
+            <img src="/icon.svg" alt="" class="w-8 h-8 rounded-lg md:hidden shrink-0" />
             <div class="min-w-0">
-              <h1 class="text-[14px] font-semibold text-[#F2F2F2] truncate">
+              <h1 class="text-[15px] font-semibold text-[#F2F2F2] truncate">
                 {{ effectiveModelLabel }}
               </h1>
-              <div class="flex items-center gap-1.5 text-[11px] text-[#A8A8AE]">
+              <div class="flex items-center gap-1.5 text-xs text-[#A8A8AE]">
                 <span :class="['w-1.5 h-1.5 rounded-full', online ? 'bg-[#6CCB5F]' : 'bg-[#FF99A4]']" />
                 <span>{{ online ? '在线' : '离线' }}</span>
                 <span v-if="monitor.osMajor > 0">· OS{{ monitor.osMajor }}</span>
@@ -169,23 +169,10 @@ onMounted(() => {
             </div>
           </div>
 
-          <div class="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              aria-label="打开虚拟遥控器"
-              title="虚拟遥控器"
-              class="w-8 h-8 rounded-lg bg-[#2B2B2E] border border-white/[0.08] hover:bg-[#353539] text-[#F2F2F2] flex items-center justify-center cursor-pointer transition"
-              @click="openRemote"
-            >
-              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                <rect x="7" y="2.5" width="10" height="19" rx="3" />
-                <circle cx="12" cy="9" r="2.2" />
-                <path d="M10 15h.01M14 15h.01M10 18h4" />
-              </svg>
-            </button>
+          <div class="flex items-center gap-2 shrink-0">
             <span
               :class="[
-                'text-[11px] font-semibold px-2 py-0.5 rounded-full border',
+                'text-xs font-semibold px-2.5 py-0.5 rounded-full border',
                 isHdr
                   ? 'bg-amber-500/15 border-amber-400/40 text-amber-300'
                   : 'bg-[#2B2B2E] border-white/[0.08] text-[#A8A8AE]',
@@ -195,7 +182,7 @@ onMounted(() => {
             </span>
             <button
               type="button"
-              class="h-8 px-2.5 rounded-lg bg-[#2B2B2E] border border-white/[0.08] text-xs font-medium text-[#F2F2F2] hover:bg-[#353539] cursor-pointer transition"
+              class="h-9 px-3 rounded-lg bg-[#2B2B2E] border border-white/[0.08] text-[13px] font-medium text-[#F2F2F2] hover:bg-[#353539] cursor-pointer transition"
               @click="refreshState(true)"
             >
               刷新
@@ -208,19 +195,19 @@ onMounted(() => {
           role="status"
           class="border-t border-[#4CC2FF]/30 bg-[#4CC2FF]/12"
         >
-          <div class="max-w-5xl mx-auto px-4 py-2 flex items-center justify-between gap-2 text-xs">
+          <div class="max-w-5xl mx-auto px-4 py-2.5 flex items-center justify-between gap-2 text-[13px]">
             <span class="text-[#F2F2F2]">检测到新版控制台，刷新后生效</span>
             <div class="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
-                class="h-7 px-2.5 rounded-lg bg-[#4CC2FF] hover:bg-[#66CCFF] text-[#0B1924] font-semibold cursor-pointer transition"
+                class="h-8 px-3 rounded-lg bg-[#4CC2FF] hover:bg-[#66CCFF] text-[#0B1924] font-semibold cursor-pointer transition"
                 @click="applyWebUpdate"
               >
                 立即更新
               </button>
               <button
                 type="button"
-                class="h-7 px-2 rounded-lg bg-white/10 hover:bg-white/15 text-[#F2F2F2] cursor-pointer transition"
+                class="h-8 px-2.5 rounded-lg bg-white/10 hover:bg-white/15 text-[#F2F2F2] cursor-pointer transition"
                 @click="dismissWebUpdate"
               >
                 稍后
@@ -244,13 +231,13 @@ onMounted(() => {
       v-if="!remoteOpen"
       class="md:hidden fixed bottom-0 inset-x-0 z-30 safe-pb bg-[#222225]/95 backdrop-blur border-t border-white/[0.08]"
     >
-      <div class="grid grid-cols-4 h-14">
+      <div class="grid grid-cols-4 h-15">
         <button
           v-for="t in tabs"
           :key="t.key"
           type="button"
           :class="[
-            'flex flex-col items-center justify-center gap-0.5 text-[11px] transition cursor-pointer',
+            'flex flex-col items-center justify-center gap-0.5 text-xs transition cursor-pointer',
             activeTab === t.key ? 'text-[#4CC2FF] font-semibold' : 'text-[#A8A8AE]',
           ]"
           @click="activeTab = t.key"
@@ -268,7 +255,7 @@ onMounted(() => {
       v-if="toast.visible"
       role="status"
       :class="[
-        'fixed left-1/2 -translate-x-1/2 z-40 max-w-[90vw] px-4 py-2.5 rounded-xl text-xs font-medium shadow-2xl border backdrop-blur',
+        'fixed left-1/2 -translate-x-1/2 z-40 max-w-[90vw] px-4 py-2.5 rounded-xl text-[13px] font-medium shadow-2xl border backdrop-blur',
         remoteOpen ? 'bottom-6' : 'bottom-20 md:bottom-6',
         toast.kind === 'error'
           ? 'bg-[#3A2226]/95 border-[#FF99A4]/50 text-[#FFD6DB]'

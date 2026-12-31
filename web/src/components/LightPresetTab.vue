@@ -149,7 +149,7 @@ function togglePresetOption(preset: PresetGroup, key: keyof PresetOptions): void
     <!-- Lighting & Audio Output -->
     <div class="space-y-4">
       <section class="rounded-2xl bg-[#2B2B2E] border border-white/[0.08] p-4 space-y-4">
-        <h2 class="text-[14px] font-semibold text-[#F2F2F2]">
+        <h2 class="text-base font-semibold text-[#F2F2F2]">
           {{ capabilities.hasBackRgbLight ? '背部氛围灯' : '屏幕炫彩灯' }}
         </h2>
 
@@ -162,7 +162,7 @@ function togglePresetOption(preset: PresetGroup, key: keyof PresetOptions): void
               type="button"
               :disabled="!online"
               :class="[
-                'min-h-[42px] rounded-xl text-[13px] border transition cursor-pointer disabled:opacity-50',
+                'min-h-[44px] rounded-xl text-[15px] border transition cursor-pointer disabled:opacity-50',
                 monitor.backLightMode === item.value
                   ? 'bg-[#4CC2FF] border-[#4CC2FF] text-[#0B1924] font-semibold'
                   : 'bg-[#353539] border-white/[0.07] text-[#F2F2F2] hover:bg-[#3E3E43]',
@@ -173,7 +173,7 @@ function togglePresetOption(preset: PresetGroup, key: keyof PresetOptions): void
             </button>
           </div>
           <div v-if="monitor.backLightMode === 1 || monitor.backLightMode === 2" class="space-y-2">
-            <span class="text-xs text-[#A8A8AE]">预设颜色（12 色）</span>
+            <span class="text-[13px] text-[#A8A8AE]">预设颜色（12 色）</span>
             <div class="grid grid-cols-6 gap-2">
               <button
                 v-for="sw in BACK_LIGHT_SWATCHES"
@@ -182,7 +182,7 @@ function togglePresetOption(preset: PresetGroup, key: keyof PresetOptions): void
                 :title="sw.name"
                 :disabled="!online"
                 :class="[
-                  'h-10 rounded-xl flex items-center justify-center border transition cursor-pointer',
+                  'h-11 rounded-xl flex items-center justify-center border transition cursor-pointer',
                   monitor.backLightColor === sw.value
                     ? 'bg-[#4CC2FF]/15 border-[#4CC2FF] ring-1 ring-[#4CC2FF]/50'
                     : 'bg-[#353539] border-white/[0.07] hover:bg-[#3E3E43]',
@@ -204,7 +204,7 @@ function togglePresetOption(preset: PresetGroup, key: keyof PresetOptions): void
               type="button"
               :disabled="!online"
               :class="[
-                'min-h-[42px] rounded-xl text-[13px] border transition cursor-pointer disabled:opacity-50',
+                'min-h-[44px] rounded-xl text-[14px] whitespace-nowrap border transition cursor-pointer disabled:opacity-50',
                 monitor.lightMode === item.value
                   ? 'bg-[#4CC2FF] border-[#4CC2FF] text-[#0B1924] font-semibold'
                   : 'bg-[#353539] border-white/[0.07] text-[#F2F2F2] hover:bg-[#3E3E43]',
@@ -215,10 +215,10 @@ function togglePresetOption(preset: PresetGroup, key: keyof PresetOptions): void
             </button>
           </div>
 
-          <div v-if="monitor.lightMode === 0 || monitor.lightMode === 2" class="space-y-1.5">
-            <div class="flex justify-between text-xs">
+          <div v-if="monitor.lightMode === 0 || monitor.lightMode === 2" class="space-y-2">
+            <div class="flex justify-between text-[14px]">
               <span class="text-[#A8A8AE]">灯效亮度</span>
-              <span class="tabular-nums text-[#4CC2FF] font-medium">{{ monitor.lightBrightness + 1 }} / 15</span>
+              <span class="tabular-nums text-[#4CC2FF] font-semibold">{{ monitor.lightBrightness + 1 }} / 15</span>
             </div>
             <input
               type="range"
@@ -237,7 +237,7 @@ function togglePresetOption(preset: PresetGroup, key: keyof PresetOptions): void
               type="button"
               :disabled="!online"
               :class="[
-                'min-h-[40px] rounded-xl text-[13px] border transition cursor-pointer disabled:opacity-50',
+                'min-h-[44px] rounded-xl text-[15px] border transition cursor-pointer disabled:opacity-50',
                 monitor.lightTemp === t.value
                   ? 'bg-[#4CC2FF] border-[#4CC2FF] text-[#0B1924] font-semibold'
                   : 'bg-[#353539] border-white/[0.07] text-[#F2F2F2] hover:bg-[#3E3E43]',
@@ -255,7 +255,7 @@ function togglePresetOption(preset: PresetGroup, key: keyof PresetOptions): void
               type="button"
               :disabled="!online"
               :class="[
-                'min-h-[40px] rounded-xl text-[13px] border transition cursor-pointer disabled:opacity-50',
+                'min-h-[44px] rounded-xl text-[14px] whitespace-nowrap border transition cursor-pointer disabled:opacity-50',
                 monitor.lightColor === c.value
                   ? 'bg-[#4CC2FF] border-[#4CC2FF] text-[#0B1924] font-semibold'
                   : 'bg-[#353539] border-white/[0.07] text-[#F2F2F2] hover:bg-[#3E3E43]',
@@ -270,7 +270,7 @@ function togglePresetOption(preset: PresetGroup, key: keyof PresetOptions): void
 
       <!-- Sound Output -->
       <section class="rounded-2xl bg-[#2B2B2E] border border-white/[0.08] p-4 space-y-3">
-        <h2 class="text-[14px] font-semibold text-[#F2F2F2]">声音输出</h2>
+        <h2 class="text-base font-semibold text-[#F2F2F2]">声音输出</h2>
         <div class="grid gap-2" :class="visibleSoundOutputs.length === 3 ? 'grid-cols-3' : 'grid-cols-2'">
           <button
             v-for="item in visibleSoundOutputs"
@@ -278,7 +278,7 @@ function togglePresetOption(preset: PresetGroup, key: keyof PresetOptions): void
             type="button"
             :disabled="!online"
             :class="[
-              'min-h-[44px] rounded-xl text-[13px] border transition cursor-pointer disabled:opacity-50',
+              'min-h-[46px] rounded-xl text-[14px] whitespace-nowrap border transition cursor-pointer disabled:opacity-50',
               monitor.soundOutput === item.value
                 ? 'bg-[#4CC2FF] border-[#4CC2FF] text-[#0B1924] font-semibold'
                 : 'bg-[#353539] border-white/[0.07] text-[#F2F2F2] hover:bg-[#3E3E43]',
@@ -293,15 +293,15 @@ function togglePresetOption(preset: PresetGroup, key: keyof PresetOptions): void
       <!-- Device & Auth Settings -->
       <section class="rounded-2xl bg-[#2B2B2E] border border-white/[0.08] p-4 space-y-3">
         <div class="flex items-center justify-between gap-2">
-          <h2 class="text-[14px] font-semibold text-[#F2F2F2]">机型与连接</h2>
-          <span v-if="monitor.osMajor > 0" class="text-[11px] text-[#A8A8AE]">HyperOS {{ monitor.osMajor }}</span>
+          <h2 class="text-base font-semibold text-[#F2F2F2]">机型与连接</h2>
+          <span v-if="monitor.osMajor > 0" class="text-xs text-[#A8A8AE]">HyperOS {{ monitor.osMajor }}</span>
         </div>
 
         <label class="block space-y-1.5">
-          <span class="text-xs text-[#A8A8AE]">显示器型号（当前生效：{{ effectiveModelLabel }}）</span>
+          <span class="text-[13px] text-[#A8A8AE]">显示器型号（当前生效：{{ effectiveModelLabel }}）</span>
           <select
             :value="modelOverride"
-            class="w-full h-10 px-3 rounded-xl bg-[#353539] border border-white/[0.08] text-[#F2F2F2] text-[13px] focus:border-[#4CC2FF]"
+            class="w-full h-11 px-3 rounded-xl bg-[#353539] border border-white/[0.08] text-[#F2F2F2] text-[15px] focus:border-[#4CC2FF]"
             @change="setModelOverride(($event.target as HTMLSelectElement).value as MonitorModel)"
           >
             <option v-for="opt in MODEL_OPTIONS" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
@@ -310,7 +310,7 @@ function togglePresetOption(preset: PresetGroup, key: keyof PresetOptions): void
 
         <button
           type="button"
-          class="w-full h-10 rounded-xl bg-[#FF99A4]/12 border border-[#FF99A4]/35 text-[#FFD6DB] hover:bg-[#FF99A4]/20 text-xs font-medium cursor-pointer transition"
+          class="w-full h-11 rounded-xl bg-[#FF99A4]/12 border border-[#FF99A4]/35 text-[#FFD6DB] hover:bg-[#FF99A4]/20 text-[14px] font-medium cursor-pointer transition"
           @click="logout"
         >
           清除本机登录凭据
@@ -321,30 +321,30 @@ function togglePresetOption(preset: PresetGroup, key: keyof PresetOptions): void
     <!-- Presets & GPROU Share Codes -->
     <section class="rounded-2xl bg-[#2B2B2E] border border-white/[0.08] p-4 space-y-4">
       <div class="flex items-center justify-between gap-2">
-        <h2 class="text-[14px] font-semibold text-[#F2F2F2]">预设管理与分享码</h2>
-        <span class="text-[11px] text-[#A8A8AE]">Web 端共享</span>
+        <h2 class="text-base font-semibold text-[#F2F2F2]">预设管理与分享码</h2>
+        <span class="text-[13px] text-[#A8A8AE]">Web 端共享</span>
       </div>
 
       <!-- Capture New Preset -->
-      <div class="rounded-xl bg-[#232326] border border-white/[0.06] p-3 space-y-2.5">
+      <div class="rounded-xl bg-[#232326] border border-white/[0.06] p-3.5 space-y-3">
         <div class="flex gap-2">
           <input
             v-model="newPresetName"
             type="text"
             maxlength="24"
             placeholder="新预设名称（快照当前显示器）"
-            class="flex-1 min-w-0 h-9 px-3 rounded-lg bg-[#1C1C1E] border border-white/[0.1] text-[13px] text-[#F2F2F2] placeholder-[#7A7A82] focus:border-[#4CC2FF]"
+            class="flex-1 min-w-0 h-10 px-3 rounded-lg bg-[#1C1C1E] border border-white/[0.1] text-[14px] text-[#F2F2F2] placeholder-[#7A7A82] focus:border-[#4CC2FF]"
           />
           <button
             type="button"
             :disabled="!online"
-            class="h-9 px-3 rounded-lg bg-[#4CC2FF] hover:bg-[#66CCFF] text-[#0B1924] text-xs font-semibold cursor-pointer disabled:opacity-50 shrink-0 transition"
+            class="h-10 px-3.5 rounded-lg bg-[#4CC2FF] hover:bg-[#66CCFF] text-[#0B1924] text-[13px] font-semibold cursor-pointer disabled:opacity-50 shrink-0 transition"
             @click="onSaveNewPreset"
           >
             快照新建
           </button>
         </div>
-        <div class="grid grid-cols-3 gap-x-2 gap-y-1.5 text-xs text-[#A8A8AE]">
+        <div class="grid grid-cols-3 gap-x-2 gap-y-2 text-[13px] text-[#A8A8AE]">
           <label class="flex items-center gap-1.5"><input v-model="newPresetOptions.picture" type="checkbox" class="accent-[#4CC2FF]" />画面</label>
           <label class="flex items-center gap-1.5"><input v-model="newPresetOptions.displaySync" type="checkbox" class="accent-[#4CC2FF]" />320Hz/同步</label>
           <label class="flex items-center gap-1.5"><input v-model="newPresetOptions.gameTools" type="checkbox" class="accent-[#4CC2FF]" />游戏</label>
@@ -358,14 +358,14 @@ function togglePresetOption(preset: PresetGroup, key: keyof PresetOptions): void
       <div class="grid grid-cols-3 gap-2">
         <button
           type="button"
-          class="h-9 px-2 rounded-lg bg-[#353539] border border-white/[0.08] hover:bg-[#3E3E43] text-xs font-medium text-[#F2F2F2] whitespace-nowrap cursor-pointer transition"
+          class="h-10 px-2 rounded-lg bg-[#353539] border border-white/[0.08] hover:bg-[#3E3E43] text-[13px] font-medium text-[#F2F2F2] whitespace-nowrap cursor-pointer transition"
           @click="showShareImport = !showShareImport"
         >
           导入分享码
         </button>
         <button
           type="button"
-          class="h-9 px-2 rounded-lg bg-[#353539] border border-white/[0.08] hover:bg-[#3E3E43] text-xs font-medium text-[#F2F2F2] whitespace-nowrap cursor-pointer transition"
+          class="h-10 px-2 rounded-lg bg-[#353539] border border-white/[0.08] hover:bg-[#3E3E43] text-[13px] font-medium text-[#F2F2F2] whitespace-nowrap cursor-pointer transition"
           @click="fileInputRef?.click()"
         >
           导入 JSON
@@ -373,7 +373,7 @@ function togglePresetOption(preset: PresetGroup, key: keyof PresetOptions): void
         <button
           type="button"
           :disabled="presets.length === 0"
-          class="h-9 px-2 rounded-lg bg-[#353539] border border-white/[0.08] hover:bg-[#3E3E43] text-xs font-medium text-[#F2F2F2] whitespace-nowrap cursor-pointer disabled:opacity-50 transition"
+          class="h-10 px-2 rounded-lg bg-[#353539] border border-white/[0.08] hover:bg-[#3E3E43] text-[13px] font-medium text-[#F2F2F2] whitespace-nowrap cursor-pointer disabled:opacity-50 transition"
           @click="onExportJson"
         >
           导出 JSON
@@ -382,27 +382,27 @@ function togglePresetOption(preset: PresetGroup, key: keyof PresetOptions): void
       </div>
 
       <!-- Share Code Paste Box -->
-      <div v-if="showShareImport" class="rounded-xl bg-[#232326] border border-white/[0.08] p-3 space-y-2.5">
-        <p class="text-[11px] text-[#A8A8AE]">
+      <div v-if="showShareImport" class="rounded-xl bg-[#232326] border border-white/[0.08] p-3.5 space-y-2.5">
+        <p class="text-xs text-[#A8A8AE]">
           支持粘贴整段评论文本或一次粘贴多条 <span class="font-mono text-[#F2F2F2]">GPROU:...</span> 分享码批量导入。
         </p>
         <textarea
           v-model="shareCodeInput"
           rows="3"
           placeholder="例如：GPROU:..."
-          class="w-full p-2.5 rounded-lg bg-[#1C1C1E] border border-white/[0.1] text-xs font-mono text-[#F2F2F2] placeholder-[#7A7A82] focus:border-[#4CC2FF]"
+          class="w-full p-2.5 rounded-lg bg-[#1C1C1E] border border-white/[0.1] text-[13px] font-mono text-[#F2F2F2] placeholder-[#7A7A82] focus:border-[#4CC2FF]"
         />
         <div class="flex gap-2">
           <button
             type="button"
-            class="h-9 px-3.5 rounded-lg bg-[#4CC2FF] hover:bg-[#66CCFF] text-[#0B1924] text-xs font-semibold cursor-pointer transition"
+            class="h-10 px-4 rounded-lg bg-[#4CC2FF] hover:bg-[#66CCFF] text-[#0B1924] text-[13px] font-semibold cursor-pointer transition"
             @click="onImportShare"
           >
             确认导入
           </button>
           <button
             type="button"
-            class="h-9 px-3 rounded-lg bg-[#353539] border border-white/[0.08] hover:bg-[#3E3E43] text-[#A8A8AE] text-xs cursor-pointer transition"
+            class="h-10 px-3.5 rounded-lg bg-[#353539] border border-white/[0.08] hover:bg-[#3E3E43] text-[#A8A8AE] text-[13px] cursor-pointer transition"
             @click="shareCodeInput = ''; showShareImport = false"
           >
             取消
@@ -416,7 +416,7 @@ function togglePresetOption(preset: PresetGroup, key: keyof PresetOptions): void
           v-for="preset in presets"
           :key="preset.id"
           :class="[
-            'rounded-xl p-3 border space-y-2.5',
+            'rounded-xl p-3.5 border space-y-2.5',
             activePresetId === preset.id
               ? 'bg-[#4CC2FF]/10 border-[#4CC2FF]/50'
               : 'bg-[#232326] border-white/[0.06]',
@@ -424,30 +424,30 @@ function togglePresetOption(preset: PresetGroup, key: keyof PresetOptions): void
         >
           <div class="flex flex-col gap-2.5">
             <div class="min-w-0">
-              <div class="text-[13px] font-medium text-[#F2F2F2] truncate">{{ preset.name }}</div>
-              <div class="text-[11px] text-[#A8A8AE] mt-0.5 leading-relaxed">
+              <div class="text-[15px] font-medium text-[#F2F2F2] truncate">{{ preset.name }}</div>
+              <div class="text-xs text-[#A8A8AE] mt-0.5 leading-relaxed">
                 {{ optionsSummaryText(preset.options) }}
               </div>
             </div>
-            <div class="flex flex-wrap items-center gap-1.5">
+            <div class="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 :disabled="!online"
-                class="h-8 px-2.5 rounded-lg bg-[#4CC2FF]/15 border border-[#4CC2FF]/45 text-[#4CC2FF] hover:bg-[#4CC2FF]/25 text-xs font-medium cursor-pointer disabled:opacity-50 transition"
+                class="h-9 px-3 rounded-lg bg-[#4CC2FF]/15 border border-[#4CC2FF]/45 text-[#4CC2FF] hover:bg-[#4CC2FF]/25 text-[13px] font-medium cursor-pointer disabled:opacity-50 transition"
                 @click="applyPreset(preset.id)"
               >
                 应用
               </button>
               <button
                 type="button"
-                class="h-8 px-2.5 rounded-lg bg-[#353539] border border-white/[0.08] hover:bg-[#3E3E43] text-[#F2F2F2] text-xs cursor-pointer transition"
+                class="h-9 px-3 rounded-lg bg-[#353539] border border-white/[0.08] hover:bg-[#3E3E43] text-[#F2F2F2] text-[13px] cursor-pointer transition"
                 @click="onCopyShareCode(preset)"
               >
                 分享码
               </button>
               <button
                 type="button"
-                class="h-8 px-2.5 rounded-lg bg-[#353539] border border-white/[0.08] hover:bg-[#3E3E43] text-[#A8A8AE] text-xs cursor-pointer transition"
+                class="h-9 px-3 rounded-lg bg-[#353539] border border-white/[0.08] hover:bg-[#3E3E43] text-[#A8A8AE] text-[13px] cursor-pointer transition"
                 @click="expandedOptionsId = expandedOptionsId === preset.id ? null : preset.id"
               >
                 {{ expandedOptionsId === preset.id ? '收起' : '分组' }}
@@ -455,7 +455,7 @@ function togglePresetOption(preset: PresetGroup, key: keyof PresetOptions): void
               <button
                 v-if="!['office', 'fps', 'cinema', 'night'].includes(preset.id)"
                 type="button"
-                class="h-8 px-2 rounded-lg bg-[#FF99A4]/12 border border-[#FF99A4]/35 text-[#FFD6DB] text-xs cursor-pointer transition"
+                class="h-9 px-2.5 rounded-lg bg-[#FF99A4]/12 border border-[#FF99A4]/35 text-[#FFD6DB] text-[13px] cursor-pointer transition"
                 @click="deletePreset(preset.id)"
               >
                 删
@@ -465,7 +465,7 @@ function togglePresetOption(preset: PresetGroup, key: keyof PresetOptions): void
 
           <div
             v-if="expandedOptionsId === preset.id"
-            class="grid grid-cols-3 gap-x-2 gap-y-1.5 pt-2 border-t border-white/[0.08] text-xs text-[#A8A8AE]"
+            class="grid grid-cols-3 gap-x-2 gap-y-2 pt-2.5 border-t border-white/[0.08] text-[13px] text-[#A8A8AE]"
           >
             <label class="flex items-center gap-1.5"><input type="checkbox" :checked="preset.options.picture" class="accent-[#4CC2FF]" @change="togglePresetOption(preset, 'picture')" />画面</label>
             <label class="flex items-center gap-1.5"><input type="checkbox" :checked="preset.options.displaySync" class="accent-[#4CC2FF]" @change="togglePresetOption(preset, 'displaySync')" />同步</label>
