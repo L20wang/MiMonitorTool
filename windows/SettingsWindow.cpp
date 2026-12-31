@@ -2026,7 +2026,7 @@ void SettingsWindow::ShowTv4kConfirm(bool enable)
             ? L"风险提示与免责声明：开启 4K UI 属于实验性修改，可能因芯片/内存负载过高导致系统卡顿、应用异常、黑屏或死机（异常时需断电重启或通过「恢复 1080p」还原）。继续操作即表示你已明确知晓风险并自行承担后果，是否继续并重启显示器？"
             : L"将恢复默认 1080p UI 并重启显示器，是否继续？");
         m_tv4kConfirmText.Foreground(enable
-            ? UiTheme::Brush(winrt::Windows::UI::ColorHelper::FromArgb(255, 252, 211, 77))
+            ? Brush(SolidColorBrush(winrt::Windows::UI::ColorHelper::FromArgb(255, 252, 211, 77)))
             : resources.Lookup(box_value(L"TextFillColorPrimaryBrush")).as<Brush>());
     }
     if (m_tv4kConfirmOkBtn)
@@ -2036,7 +2036,7 @@ void SettingsWindow::ShowTv4kConfirm(bool enable)
     if (m_tv4kConfirmBar)
     {
         m_tv4kConfirmBar.BorderBrush(enable
-            ? UiTheme::Brush(winrt::Windows::UI::ColorHelper::FromArgb(180, 252, 211, 77))
+            ? Brush(SolidColorBrush(winrt::Windows::UI::ColorHelper::FromArgb(180, 252, 211, 77)))
             : resources.Lookup(box_value(L"CardStrokeColorDefaultBrush")).as<Brush>());
         m_tv4kConfirmBar.Visibility(Visibility::Visible);
     }
@@ -2489,7 +2489,7 @@ void SettingsWindow::RebuildScanResults(std::string const& json)
             hint.Text(L"提示：检测到本机开启了代理/虚拟网卡，若扫描不全或 ADB 无法连接，请暂时关闭代理或将局域网网段加入直连绕过。");
             hint.FontSize(12);
             hint.TextWrapping(TextWrapping::Wrap);
-            hint.Foreground(UiTheme::Brush(winrt::Windows::UI::ColorHelper::FromArgb(255, 252, 211, 77)));
+            hint.Foreground(SolidColorBrush(winrt::Windows::UI::ColorHelper::FromArgb(255, 252, 211, 77)));
             panel.Children().Append(hint);
         };
         appendProxyHint(m_scanResultsPanel);
