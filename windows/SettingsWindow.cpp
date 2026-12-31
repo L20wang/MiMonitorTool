@@ -16,6 +16,7 @@
 #include "Adb.h"
 #include "Config.h"
 #include "Log.h"
+#include "NetworkScan.h"
 #include "Startup.h"
 #include "SystemBrightnessMonitor.h"
 #include "UiTheme.h"
@@ -2465,6 +2466,20 @@ void SettingsWindow::RebuildScanResults(std::string const& json)
             }
         }
         pos = endIp + 1;
+    }
+    if (!json.empty() && !isLanDiscovery && NetworkScan::HasLocalProxyOrTun())
+    {
+        auto appendProxyHint = [](StackPanel const& panel) {
+            if (!panel) return;
+            TextBlock hint;
+            hint.Text(L"提示：检测到本机开启了代理/虚拟网卡，若扫描不全或 ADB 无法连接，请暂时关闭代理或将局域网网段加入直连绕过。");
+            hint.FontSize(12);
+            hint.TextWrapping(TextWrapping::Wrap);
+            hint.Foreground(UiTheme::Brush(winrt::Windows::UI::ColorHelper::FromArgb(255, 252, 211, 77)));
+            panel.Children().Append(hint);
+        };
+        appendProxyHint(m_scanResultsPanel);
+        appendProxyHint(m_installScanResultsPanel);
     }
     if (m_scanResultsPanel)
         m_scanResultsPanel.Visibility(m_scanResultsPanel.Children().Size() > 0 ? Visibility::Visible : Visibility::Collapsed);

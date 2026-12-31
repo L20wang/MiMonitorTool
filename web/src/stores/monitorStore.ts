@@ -235,6 +235,7 @@ function bindLifecycleListeners(): void {
     if (!document.hidden && authPhase.value === 'ready') {
       void checkForWebUpdate(false)
       void refreshState(false)
+      void loadPresets()
     }
   })
   window.addEventListener('popstate', () => {
@@ -418,6 +419,9 @@ export async function refreshState(full = false): Promise<void> {
     if (reply.ok) {
       applyReplyToState(reply)
       online.value = true
+      if (full) {
+        void loadPresets()
+      }
       if (!wasOnline) {
         void checkForWebUpdate(true)
       }
@@ -637,9 +641,34 @@ async function persistPresets(nextList: PresetGroup[], nextActiveId = activePres
   }
 }
 
+async function fetchLatestPresetsForWrite(): Promise<{
+  list: PresetGroup[]
+  activeId: string
+  syncedFromOther: boolean
+} | null> {
+  try {
+    const prevSnapshot = JSON.stringify(presets.value)
+    const doc = await transport.getPresets()
+    const syncedFromOther = JSON.stringify(doc.presets) !== prevSnapshot
+    presets.value = doc.presets
+    activePresetId.value = doc.activePresetId
+    return { list: doc.presets, activeId: doc.activePresetId, syncedFromOther }
+  } catch (err) {
+    if (!handleAuthFailure(err)) {
+      showToast('无法同步显示器端最新预设，请检查网络连接。', 'error')
+    }
+    return null
+  }
+}
+
 export async function applyPreset(id: string): Promise<void> {
-  const preset = presets.value.find((p) => p.id === id)
-  if (!preset) return
+  const latest = await fetchLatestPresetsForWrite()
+  if (!latest) return
+  const preset = latest.list.find((p) => p.id === id)
+  if (!preset) {
+    showToast('该预设已在其他设备被删除，已同步最新列表。', 'warning', 4000)
+    return
+  }
   const payload = composePresetPayload(preset, isHdr.value, effectiveModel.value)
   if (Object.keys(payload).length === 0) {
     showToast('该预设没有可应用的参数。', 'warning')
@@ -649,8 +678,9 @@ export async function applyPreset(id: string): Promise<void> {
   try {
     const ok = await runCommand(`PRESET ${JSON.stringify(payload)}`)
     if (ok) {
-      await persistPresets(presets.value, id)
-      showToast(`已应用预设「${preset.name}」`, 'success')
+      await persistPresets(latest.list, id)
+      const suffix = latest.syncedFromOther ? '（已自动同步其他设备的最新预设）' : ''
+      showToast(`已应用预设「${preset.name}」${suffix}`, 'success')
       void refreshState(true)
     }
   } finally {
@@ -659,22 +689,45 @@ export async function applyPreset(id: string): Promise<void> {
 }
 
 export async function captureNewPreset(name: string, options: PresetOptions): Promise<boolean> {
-  const created = captureSnapshotPreset(presets.value, name, monitor, isHdr.value, options, effectiveModel.value)
-  const ok = await persistPresets([...presets.value, created], created.id)
-  if (ok) showToast(`已保存新预设「${created.name}」`, 'success')
+  const latest = await fetchLatestPresetsForWrite()
+  if (!latest) return false
+  const created = captureSnapshotPreset(latest.list, name, monitor, isHdr.value, options, effectiveModel.value)
+  const ok = await persistPresets([...latest.list, created], created.id)
+  if (ok) {
+    const suffix = latest.syncedFromOther ? '（已自动同步其他设备的最新预设）' : ''
+    showToast(`已保存新预设「${created.name}」${suffix}`, 'success')
+  }
   return ok
 }
 
 export async function deletePreset(id: string): Promise<void> {
-  const next = presets.value.filter((p) => p.id !== id)
-  const nextActive = activePresetId.value === id ? '' : activePresetId.value
+  const latest = await fetchLatestPresetsForWrite()
+  if (!latest) return
+  if (!latest.list.some((p) => p.id === id)) {
+    showToast('该预设已在其他设备被删除，已同步最新列表。', 'info')
+    return
+  }
+  const next = latest.list.filter((p) => p.id !== id)
+  const nextActive = latest.activeId === id ? '' : latest.activeId
   const ok = await persistPresets(next, nextActive)
-  if (ok) showToast('已删除预设。', 'info')
+  if (ok) {
+    const suffix = latest.syncedFromOther ? '（已自动同步其他设备的最新预设）' : ''
+    showToast(`已删除预设${suffix}。`, 'info')
+  }
 }
 
 export async function updatePresetOptions(id: string, options: PresetOptions): Promise<void> {
-  const next = presets.value.map((p) => (p.id === id ? { ...p, options: { ...options } } : p))
-  await persistPresets(next, activePresetId.value)
+  const latest = await fetchLatestPresetsForWrite()
+  if (!latest) return
+  if (!latest.list.some((p) => p.id === id)) {
+    showToast('该预设已在其他设备被删除，已同步最新列表。', 'warning', 4000)
+    return
+  }
+  const next = latest.list.map((p) => (p.id === id ? { ...p, options: { ...options } } : p))
+  const ok = await persistPresets(next, latest.activeId)
+  if (ok && latest.syncedFromOther) {
+    showToast('已自动同步其他设备的最新预设。', 'info')
+  }
 }
 
 export function buildShareCode(id: string): string | null {
@@ -684,8 +737,11 @@ export function buildShareCode(id: string): string | null {
 }
 
 export async function importShareCodes(text: string): Promise<PresetImportResult> {
+  const latest = await fetchLatestPresetsForWrite()
+  const baseList = latest ? latest.list : presets.value
+  const baseActive = latest ? latest.activeId : activePresetId.value
   const { nextPresets, result } = importShareCodesInto(
-    presets.value,
+    baseList,
     text,
     effectiveModel.value,
     monitor.osMajor,
@@ -694,9 +750,14 @@ export async function importShareCodes(text: string): Promise<PresetImportResult
     showToast(result.error, 'error', 4200)
     return result
   }
-  const saved = await persistPresets(nextPresets, result.importedIds[0] || activePresetId.value)
+  const saved = await persistPresets(nextPresets, result.importedIds[0] || baseActive)
   if (saved) {
-    showToast(formatImportMessage(result), result.modelMismatch || result.osMismatch || result.droppedUnsupportedKeys > 0 ? 'warning' : 'success', 4800)
+    const suffix = latest?.syncedFromOther ? '（已自动同步其他设备的最新预设）' : ''
+    showToast(
+      formatImportMessage(result) + suffix,
+      result.modelMismatch || result.osMismatch || result.droppedUnsupportedKeys > 0 ? 'warning' : 'success',
+      4800,
+    )
   }
   return result
 }
@@ -706,8 +767,11 @@ export function buildExportJson(): string {
 }
 
 export async function importPresetsFromJson(text: string): Promise<PresetImportResult> {
+  const latest = await fetchLatestPresetsForWrite()
+  const baseList = latest ? latest.list : presets.value
+  const baseActive = latest ? latest.activeId : activePresetId.value
   const { nextPresets, result } = importPresetsJsonInto(
-    presets.value,
+    baseList,
     text,
     effectiveModel.value,
     monitor.osMajor,
@@ -716,9 +780,14 @@ export async function importPresetsFromJson(text: string): Promise<PresetImportR
     showToast(result.error, 'error', 4200)
     return result
   }
-  const saved = await persistPresets(nextPresets, result.importedIds[0] || activePresetId.value)
+  const saved = await persistPresets(nextPresets, result.importedIds[0] || baseActive)
   if (saved) {
-    showToast(formatImportMessage(result), result.modelMismatch || result.osMismatch || result.droppedUnsupportedKeys > 0 ? 'warning' : 'success', 4800)
+    const suffix = latest?.syncedFromOther ? '（已自动同步其他设备的最新预设）' : ''
+    showToast(
+      formatImportMessage(result) + suffix,
+      result.modelMismatch || result.osMismatch || result.droppedUnsupportedKeys > 0 ? 'warning' : 'success',
+      4800,
+    )
   }
   return result
 }

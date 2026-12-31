@@ -13,4 +13,7 @@ namespace NetworkScan
 
     // Scans local IPv4 /24 subnets for open port 5555 (wireless ADB)
     std::vector<DiscoveredDevice> ScanLanAdbDevices(int timeoutMsPerHost = 120);
+
+    // Returns true if Windows system proxy or a TUN/virtual proxy adapter is currently active
+    bool HasLocalProxyOrTun();
 }
