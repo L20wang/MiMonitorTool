@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { onMounted } from 'vue'
 import LoginView from './components/LoginView.vue'
+import ModelConfirmModal from './components/ModelConfirmModal.vue'
 import QuickTab from './components/QuickTab.vue'
 import PictureTab from './components/PictureTab.vue'
 import GameTab from './components/GameTab.vue'
-import LightPresetTab from './components/LightPresetTab.vue'
+import LightTab from './components/LightTab.vue'
+import SettingsTab from './components/SettingsTab.vue'
 import RemoteTab from './components/RemoteTab.vue'
 import {
   activeTab,
@@ -18,6 +20,7 @@ import {
   isDemoMode,
   isHdr,
   monitor,
+  needsModelConfirm,
   online,
   openRemote,
   refreshState,
@@ -31,7 +34,8 @@ const tabs: ReadonlyArray<{ key: TabKey; label: string; icon: string }> = [
   { key: 'quick', label: '快捷', icon: 'M4 6h16M4 12h10M4 18h14' },
   { key: 'picture', label: '画面', icon: 'M12 3a9 9 0 1 0 9 9 9 9 0 0 0-9-9Zm0 3v12a6 6 0 0 1 0-12Z' },
   { key: 'game', label: '游戏', icon: 'M6 12h4m-2-2v4m7-3h.01M18 13h.01M7 6h10a5 5 0 0 1 4.9 6l-.7 3.5A3 3 0 0 1 18.26 18a2.5 2.5 0 0 1-2.08-1.11L15 15.2H9l-1.18 1.69A2.5 2.5 0 0 1 5.74 18a3 3 0 0 1-2.94-2.5L2.1 12A5 5 0 0 1 7 6Z' },
-  { key: 'light', label: '灯效·预设', icon: 'M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M8 12a4 4 0 1 0 8 0 4 4 0 0 0-8 0Z' },
+  { key: 'light', label: '灯效', icon: 'M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M8 12a4 4 0 1 0 8 0 4 4 0 0 0-8 0Z' },
+  { key: 'settings', label: '设置', icon: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm7.4-2.4a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V19a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H5a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V5a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H19a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z' },
 ]
 
 function selectTab(key: TabKey): void {
@@ -51,7 +55,12 @@ onMounted(() => {
     <!-- Desktop / Tablet Left Sidebar -->
     <aside class="hidden md:flex md:w-56 md:flex-col md:fixed md:inset-y-0 bg-[#222225] border-r border-white/[0.08] p-4">
       <div class="flex items-center gap-3 mb-6">
-        <img src="/icon.svg" alt="GProControl" class="w-9 h-9 rounded-xl" />
+        <span class="w-9 h-9 rounded-xl bg-[#2B2B2E] border border-white/[0.08] text-[#4CC2FF] flex items-center justify-center shrink-0">
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="2.5" y="4" width="19" height="13" rx="2.5" />
+            <path d="M8.5 20.5h7M12 17v3.5" />
+          </svg>
+        </span>
         <div class="min-w-0">
           <div class="font-semibold text-[15px] text-[#F2F2F2] truncate">GProControl</div>
           <div class="text-xs text-[#A8A8AE] truncate">{{ effectiveModelLabel }}</div>
@@ -155,7 +164,12 @@ onMounted(() => {
       >
         <div class="max-w-5xl mx-auto px-4 h-15 flex items-center justify-between gap-2">
           <div class="flex items-center gap-2.5 min-w-0">
-            <img src="/icon.svg" alt="" class="w-8 h-8 rounded-lg md:hidden shrink-0" />
+            <span class="w-8 h-8 rounded-lg bg-[#2B2B2E] border border-white/[0.08] text-[#4CC2FF] flex items-center justify-center md:hidden shrink-0">
+              <svg class="w-4.5 h-4.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="2.5" y="4" width="19" height="13" rx="2.5" />
+                <path d="M8.5 20.5h7M12 17v3.5" />
+              </svg>
+            </span>
             <div class="min-w-0">
               <h1 class="text-[15px] font-semibold text-[#F2F2F2] truncate">
                 {{ effectiveModelLabel }}
@@ -222,16 +236,17 @@ onMounted(() => {
         <QuickTab v-else-if="activeTab === 'quick'" />
         <PictureTab v-else-if="activeTab === 'picture'" />
         <GameTab v-else-if="activeTab === 'game'" />
-        <LightPresetTab v-else />
+        <LightTab v-else-if="activeTab === 'light'" />
+        <SettingsTab v-else />
       </main>
     </div>
 
-    <!-- Mobile Bottom Navigation (hidden in Remote sub-page) -->
+    <!-- Mobile Bottom Navigation (5 tabs, hidden in Remote sub-page) -->
     <nav
       v-if="!remoteOpen"
       class="md:hidden fixed bottom-0 inset-x-0 z-30 safe-pb bg-[#222225]/95 backdrop-blur border-t border-white/[0.08]"
     >
-      <div class="grid grid-cols-4 h-15">
+      <div class="grid grid-cols-5 h-15">
         <button
           v-for="t in tabs"
           :key="t.key"
@@ -249,6 +264,9 @@ onMounted(() => {
         </button>
       </div>
     </nav>
+
+    <!-- First-Connect Model Confirmation Modal -->
+    <ModelConfirmModal v-if="needsModelConfirm" />
 
     <!-- Toast Notification -->
     <div

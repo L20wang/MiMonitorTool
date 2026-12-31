@@ -4,11 +4,11 @@ import { SOURCE_ITEMS } from '../types/monitor.ts'
 import { optionsSummaryText } from '../core/presetEngine.ts'
 import {
   activePresetId,
+  activeTab,
   applyPreset,
   capabilities,
   monitor,
   online,
-  openRemote,
   presets,
   setBacklight,
   setVolume,
@@ -26,8 +26,20 @@ const visibleSources = computed(() =>
     <!-- 1. Quick Presets -->
     <section class="md:col-span-2 rounded-2xl bg-[#2B2B2E] border border-white/[0.08] p-4 space-y-3">
       <div class="flex items-center justify-between gap-2">
-        <h2 class="text-base font-semibold text-[#F2F2F2]">快捷预设</h2>
-        <span class="text-[13px] text-[#A8A8AE]">Web 端共享</span>
+        <div class="flex items-baseline gap-2 min-w-0">
+          <h2 class="text-base font-semibold text-[#F2F2F2] shrink-0">快捷预设</h2>
+          <span class="text-xs text-[#7A7A82] truncate">Web 端共享</span>
+        </div>
+        <button
+          type="button"
+          class="h-8 px-2.5 rounded-lg bg-[#353539] border border-white/[0.08] hover:bg-[#3E3E43] text-[13px] font-medium text-[#4CC2FF] flex items-center gap-0.5 shrink-0 cursor-pointer transition"
+          @click="activeTab = 'settings'"
+        >
+          <span>管理</span>
+          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M9 18l6-6-6-6" />
+          </svg>
+        </button>
       </div>
 
       <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5">
@@ -134,29 +146,5 @@ const visibleSources = computed(() =>
         </button>
       </div>
     </section>
-
-    <!-- 4. Virtual Remote Entry -->
-    <button
-      type="button"
-      class="md:col-span-2 w-full rounded-2xl bg-[#2B2B2E] border border-white/[0.08] hover:bg-[#323236] p-4 flex items-center justify-between gap-3 text-left transition cursor-pointer"
-      @click="openRemote"
-    >
-      <div class="flex items-center gap-3 min-w-0">
-        <span class="w-10 h-10 rounded-xl bg-[#353539] border border-white/[0.08] text-[#4CC2FF] flex items-center justify-center shrink-0">
-          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-            <rect x="7" y="2.5" width="10" height="19" rx="3" />
-            <circle cx="12" cy="9" r="2.2" />
-            <path d="M10 15h.01M14 15h.01M10 18h4" />
-          </svg>
-        </span>
-        <div class="min-w-0">
-          <div class="text-base font-semibold text-[#F2F2F2]">虚拟遥控器</div>
-          <div class="text-[13px] text-[#A8A8AE] truncate">方向键、菜单、返回与电源息屏</div>
-        </div>
-      </div>
-      <svg class="w-5 h-5 text-[#A8A8AE] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M9 18l6-6-6-6" />
-      </svg>
-    </button>
   </div>
 </template>

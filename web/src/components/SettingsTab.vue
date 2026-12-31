@@ -1,13 +1,7 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { reactive, ref } from 'vue'
 import {
-  BACK_LIGHT_MODE_ITEMS,
-  BACK_LIGHT_SWATCHES,
   MODEL_OPTIONS,
-  SCREEN_LIGHT_COLOR_ITEMS,
-  SCREEN_LIGHT_MODE_ITEMS,
-  SCREEN_LIGHT_TEMP_ITEMS,
-  SOUND_OUTPUT_ITEMS,
   type MonitorModel,
   type PresetGroup,
   type PresetOptions,
@@ -18,28 +12,19 @@ import {
   applyPreset,
   buildExportJson,
   buildShareCode,
-  capabilities,
   captureNewPreset,
   deletePreset,
-  effectiveModelLabel,
+  deviceVersion,
   importPresetsFromJson,
   importShareCodes,
-  logout,
   modelOverride,
   monitor,
   online,
   presets,
-  setBackLight,
   setModelOverride,
-  setParam,
-  setScreenLight,
   showToast,
   updatePresetOptions,
 } from '../stores/monitorStore.ts'
-
-const visibleSoundOutputs = computed(() =>
-  SOUND_OUTPUT_ITEMS.filter((item) => item.value !== 8 || capabilities.value.hasEarc),
-)
 
 const newPresetName = ref('')
 const newPresetOptions = reactive<PresetOptions>({
@@ -145,178 +130,26 @@ function togglePresetOption(preset: PresetGroup, key: keyof PresetOptions): void
 </script>
 
 <template>
-  <div class="grid gap-4 lg:grid-cols-2">
-    <!-- Lighting & Audio Output -->
-    <div class="space-y-4">
-      <section class="rounded-2xl bg-[#2B2B2E] border border-white/[0.08] p-4 space-y-4">
-        <h2 class="text-base font-semibold text-[#F2F2F2]">
-          {{ capabilities.hasBackRgbLight ? '背部氛围灯' : '屏幕炫彩灯' }}
-        </h2>
-
-        <!-- 27U 2025 Back RGB Light -->
-        <template v-if="capabilities.hasBackRgbLight">
-          <div class="grid grid-cols-3 gap-2">
-            <button
-              v-for="item in BACK_LIGHT_MODE_ITEMS"
-              :key="item.value"
-              type="button"
-              :disabled="!online"
-              :class="[
-                'min-h-[44px] rounded-xl text-[15px] border transition cursor-pointer disabled:opacity-50',
-                monitor.backLightMode === item.value
-                  ? 'bg-[#4CC2FF] border-[#4CC2FF] text-[#0B1924] font-semibold'
-                  : 'bg-[#353539] border-white/[0.07] text-[#F2F2F2] hover:bg-[#3E3E43]',
-              ]"
-              @click="setBackLight(item.value, monitor.backLightColor)"
-            >
-              {{ item.label }}
-            </button>
-          </div>
-          <div v-if="monitor.backLightMode === 1 || monitor.backLightMode === 2" class="space-y-2">
-            <span class="text-[13px] text-[#A8A8AE]">预设颜色（12 色）</span>
-            <div class="grid grid-cols-6 gap-2">
-              <button
-                v-for="sw in BACK_LIGHT_SWATCHES"
-                :key="sw.value"
-                type="button"
-                :title="sw.name"
-                :disabled="!online"
-                :class="[
-                  'h-11 rounded-xl flex items-center justify-center border transition cursor-pointer',
-                  monitor.backLightColor === sw.value
-                    ? 'bg-[#4CC2FF]/15 border-[#4CC2FF] ring-1 ring-[#4CC2FF]/50'
-                    : 'bg-[#353539] border-white/[0.07] hover:bg-[#3E3E43]',
-                ]"
-                @click="setBackLight(monitor.backLightMode, sw.value)"
-              >
-                <span class="w-5 h-5 rounded-full" :style="{ backgroundColor: sw.color }" />
-              </button>
-            </div>
-          </div>
-        </template>
-
-        <!-- 32U / 27U 2026 Bottom Screen Light -->
-        <template v-else>
-          <div class="grid grid-cols-5 gap-1.5">
-            <button
-              v-for="item in SCREEN_LIGHT_MODE_ITEMS"
-              :key="item.value"
-              type="button"
-              :disabled="!online"
-              :class="[
-                'min-h-[44px] rounded-xl text-[14px] whitespace-nowrap border transition cursor-pointer disabled:opacity-50',
-                monitor.lightMode === item.value
-                  ? 'bg-[#4CC2FF] border-[#4CC2FF] text-[#0B1924] font-semibold'
-                  : 'bg-[#353539] border-white/[0.07] text-[#F2F2F2] hover:bg-[#3E3E43]',
-              ]"
-              @click="setScreenLight(item.value, monitor.lightBrightness, monitor.lightTemp, monitor.lightColor)"
-            >
-              {{ item.label }}
-            </button>
-          </div>
-
-          <div v-if="monitor.lightMode === 0 || monitor.lightMode === 2" class="space-y-2">
-            <div class="flex justify-between text-[14px]">
-              <span class="text-[#A8A8AE]">灯效亮度</span>
-              <span class="tabular-nums text-[#4CC2FF] font-semibold">{{ monitor.lightBrightness + 1 }} / 15</span>
-            </div>
-            <input
-              type="range"
-              min="0"
-              max="14"
-              :value="monitor.lightBrightness"
-              class="gpro-slider"
-              @input="setScreenLight(monitor.lightMode, Number(($event.target as HTMLInputElement).value), monitor.lightTemp, monitor.lightColor, true)"
-            />
-          </div>
-
-          <div v-if="monitor.lightMode === 0" class="grid grid-cols-3 gap-2">
-            <button
-              v-for="t in SCREEN_LIGHT_TEMP_ITEMS"
-              :key="t.value"
-              type="button"
-              :disabled="!online"
-              :class="[
-                'min-h-[44px] rounded-xl text-[15px] border transition cursor-pointer disabled:opacity-50',
-                monitor.lightTemp === t.value
-                  ? 'bg-[#4CC2FF] border-[#4CC2FF] text-[#0B1924] font-semibold'
-                  : 'bg-[#353539] border-white/[0.07] text-[#F2F2F2] hover:bg-[#3E3E43]',
-              ]"
-              @click="setScreenLight(0, monitor.lightBrightness, t.value, monitor.lightColor)"
-            >
-              {{ t.label }}
-            </button>
-          </div>
-
-          <div v-if="monitor.lightMode === 2" class="grid grid-cols-5 gap-1.5">
-            <button
-              v-for="c in SCREEN_LIGHT_COLOR_ITEMS"
-              :key="c.value"
-              type="button"
-              :disabled="!online"
-              :class="[
-                'min-h-[44px] rounded-xl text-[14px] whitespace-nowrap border transition cursor-pointer disabled:opacity-50',
-                monitor.lightColor === c.value
-                  ? 'bg-[#4CC2FF] border-[#4CC2FF] text-[#0B1924] font-semibold'
-                  : 'bg-[#353539] border-white/[0.07] text-[#F2F2F2] hover:bg-[#3E3E43]',
-              ]"
-              @click="setScreenLight(2, monitor.lightBrightness, monitor.lightTemp, c.value)"
-            >
-              {{ c.label }}
-            </button>
-          </div>
-        </template>
-      </section>
-
-      <!-- Sound Output -->
-      <section class="rounded-2xl bg-[#2B2B2E] border border-white/[0.08] p-4 space-y-3">
-        <h2 class="text-base font-semibold text-[#F2F2F2]">声音输出</h2>
-        <div class="grid gap-2" :class="visibleSoundOutputs.length === 3 ? 'grid-cols-3' : 'grid-cols-2'">
-          <button
-            v-for="item in visibleSoundOutputs"
-            :key="item.value"
-            type="button"
-            :disabled="!online"
-            :class="[
-              'min-h-[46px] rounded-xl text-[14px] whitespace-nowrap border transition cursor-pointer disabled:opacity-50',
-              monitor.soundOutput === item.value
-                ? 'bg-[#4CC2FF] border-[#4CC2FF] text-[#0B1924] font-semibold'
-                : 'bg-[#353539] border-white/[0.07] text-[#F2F2F2] hover:bg-[#3E3E43]',
-            ]"
-            @click="setParam('sound_output', item.value)"
-          >
-            {{ item.label }}
-          </button>
-        </div>
-      </section>
-
-      <!-- Device & Auth Settings -->
-      <section class="rounded-2xl bg-[#2B2B2E] border border-white/[0.08] p-4 space-y-3">
-        <div class="flex items-center justify-between gap-2">
-          <h2 class="text-base font-semibold text-[#F2F2F2]">机型与连接</h2>
-          <span v-if="monitor.osMajor > 0" class="text-xs text-[#A8A8AE]">HyperOS {{ monitor.osMajor }}</span>
-        </div>
-
-        <label class="block space-y-1.5">
-          <span class="text-[13px] text-[#A8A8AE]">显示器型号（当前生效：{{ effectiveModelLabel }}）</span>
-          <select
-            :value="modelOverride"
-            class="w-full h-11 px-3 rounded-xl bg-[#353539] border border-white/[0.08] text-[#F2F2F2] text-[15px] focus:border-[#4CC2FF]"
-            @change="setModelOverride(($event.target as HTMLSelectElement).value as MonitorModel)"
-          >
-            <option v-for="opt in MODEL_OPTIONS" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
-          </select>
-        </label>
-
-        <button
-          type="button"
-          class="w-full h-11 rounded-xl bg-[#FF99A4]/12 border border-[#FF99A4]/35 text-[#FFD6DB] hover:bg-[#FF99A4]/20 text-[14px] font-medium cursor-pointer transition"
-          @click="logout"
-        >
-          清除本机登录凭据
-        </button>
-      </section>
-    </div>
+  <div class="max-w-2xl mx-auto space-y-4">
+    <!-- Compact Model Selector at Top -->
+    <section class="rounded-2xl bg-[#2B2B2E] border border-white/[0.08] px-4 py-3.5 space-y-2">
+      <div class="flex items-center justify-between gap-2">
+        <label for="model-select" class="text-[15px] font-semibold text-[#F2F2F2]">显示器型号</label>
+        <span class="text-xs text-[#7A7A82] tabular-nums">
+          <template v-if="monitor.osMajor > 0">OS{{ monitor.osMajor }}</template>
+          <template v-if="monitor.osMajor > 0 && deviceVersion"> · </template>
+          <template v-if="deviceVersion">v{{ deviceVersion }}</template>
+        </span>
+      </div>
+      <select
+        id="model-select"
+        :value="modelOverride"
+        class="w-full h-10 px-3 rounded-xl bg-[#353539] border border-white/[0.08] text-[#F2F2F2] text-[14px] focus:border-[#4CC2FF]"
+        @change="setModelOverride(($event.target as HTMLSelectElement).value as MonitorModel)"
+      >
+        <option v-for="opt in MODEL_OPTIONS" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
+      </select>
+    </section>
 
     <!-- Presets & GPROU Share Codes -->
     <section class="rounded-2xl bg-[#2B2B2E] border border-white/[0.08] p-4 space-y-4">
@@ -467,12 +300,12 @@ function togglePresetOption(preset: PresetGroup, key: keyof PresetOptions): void
             v-if="expandedOptionsId === preset.id"
             class="grid grid-cols-3 gap-x-2 gap-y-2 pt-2.5 border-t border-white/[0.08] text-[13px] text-[#A8A8AE]"
           >
-            <label class="flex items-center gap-1.5"><input type="checkbox" :checked="preset.options.picture" class="accent-[#4CC2FF]" @change="togglePresetOption(preset, 'picture')" />画面</label>
-            <label class="flex items-center gap-1.5"><input type="checkbox" :checked="preset.options.displaySync" class="accent-[#4CC2FF]" @change="togglePresetOption(preset, 'displaySync')" />同步</label>
-            <label class="flex items-center gap-1.5"><input type="checkbox" :checked="preset.options.gameTools" class="accent-[#4CC2FF]" @change="togglePresetOption(preset, 'gameTools')" />游戏</label>
-            <label class="flex items-center gap-1.5"><input type="checkbox" :checked="preset.options.screenLight" class="accent-[#4CC2FF]" @change="togglePresetOption(preset, 'screenLight')" />灯效</label>
-            <label class="flex items-center gap-1.5"><input type="checkbox" :checked="preset.options.audio" class="accent-[#4CC2FF]" @change="togglePresetOption(preset, 'audio')" />音频</label>
-            <label class="flex items-center gap-1.5"><input type="checkbox" :checked="preset.options.inputSource" class="accent-[#4CC2FF]" @change="togglePresetOption(preset, 'inputSource')" />信号源</label>
+            <label class="flex items-center gap-1.5 whitespace-nowrap"><input type="checkbox" :checked="preset.options.picture" class="accent-[#4CC2FF]" @change="togglePresetOption(preset, 'picture')" />画面</label>
+            <label class="flex items-center gap-1.5 whitespace-nowrap"><input type="checkbox" :checked="preset.options.displaySync" class="accent-[#4CC2FF]" @change="togglePresetOption(preset, 'displaySync')" />同步</label>
+            <label class="flex items-center gap-1.5 whitespace-nowrap"><input type="checkbox" :checked="preset.options.gameTools" class="accent-[#4CC2FF]" @change="togglePresetOption(preset, 'gameTools')" />游戏</label>
+            <label class="flex items-center gap-1.5 whitespace-nowrap"><input type="checkbox" :checked="preset.options.screenLight" class="accent-[#4CC2FF]" @change="togglePresetOption(preset, 'screenLight')" />灯效</label>
+            <label class="flex items-center gap-1.5 whitespace-nowrap"><input type="checkbox" :checked="preset.options.audio" class="accent-[#4CC2FF]" @change="togglePresetOption(preset, 'audio')" />音频</label>
+            <label class="flex items-center gap-1.5 whitespace-nowrap"><input type="checkbox" :checked="preset.options.inputSource" class="accent-[#4CC2FF]" @change="togglePresetOption(preset, 'inputSource')" />信号源</label>
           </div>
         </div>
       </div>

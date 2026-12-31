@@ -24,11 +24,12 @@ import {
   importShareCodesInto,
 } from '../core/presetEngine.ts'
 
-export type TabKey = 'quick' | 'picture' | 'game' | 'light'
+export type TabKey = 'quick' | 'picture' | 'game' | 'light' | 'settings'
 export type ToastKind = 'info' | 'success' | 'warning' | 'error'
 
 const TOKEN_STORAGE_KEY = 'gpro_token'
 const MODEL_OVERRIDE_KEY = 'gpro_model_override'
+const MODEL_CONFIRMED_KEY = 'gpro_model_confirmed'
 
 const { transport, isMock } = createTransport()
 
@@ -46,6 +47,7 @@ export const monitor = reactive<MonitorState>(createDefaultMonitorState())
 export const presets = ref<PresetGroup[]>(defaultPresets())
 export const activePresetId = ref('')
 export const modelOverride = ref<MonitorModel>(readStoredModelOverride())
+export const modelConfirmed = ref<boolean>(readStoredModelConfirmed())
 
 export const toast = reactive<{ visible: boolean; message: string; kind: ToastKind }>({
   visible: false,
@@ -65,6 +67,10 @@ let lastVersionCheckAt = 0
 
 export const webUpdateAvailable = ref(false)
 
+export const autoDetectedModel = computed<MonitorModel>(() =>
+  detectMonitorModel(monitor.modelId, monitor.marketName || deviceName.value, 'auto'),
+)
+
 export const effectiveModel = computed<MonitorModel>(() =>
   detectMonitorModel(monitor.modelId, monitor.marketName || deviceName.value, modelOverride.value),
 )
@@ -76,6 +82,10 @@ export const effectiveModelLabel = computed(() => {
   return monitor.marketName || deviceName.value || 'Redmi 显示器'
 })
 
+export const needsModelConfirm = computed(
+  () => authPhase.value === 'ready' && monitor.fullStateLoaded && !modelConfirmed.value,
+)
+
 export const isHdr = computed(() => computeEffectiveHdr(monitor))
 
 function readStoredModelOverride(): MonitorModel {
@@ -86,6 +96,14 @@ function readStoredModelOverride(): MonitorModel {
     // ignore storage errors
   }
   return 'auto'
+}
+
+function readStoredModelConfirmed(): boolean {
+  try {
+    return window.localStorage.getItem(MODEL_CONFIRMED_KEY) === '1'
+  } catch {
+    return false
+  }
 }
 
 function readStoredToken(): string {
@@ -109,6 +127,16 @@ export function setModelOverride(model: MonitorModel): void {
   modelOverride.value = model
   try {
     window.localStorage.setItem(MODEL_OVERRIDE_KEY, model)
+  } catch {
+    // ignore
+  }
+}
+
+export function confirmModelSelection(model: MonitorModel): void {
+  setModelOverride(model)
+  modelConfirmed.value = true
+  try {
+    window.localStorage.setItem(MODEL_CONFIRMED_KEY, '1')
   } catch {
     // ignore
   }
