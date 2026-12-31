@@ -7,3 +7,5 @@ windows/packages/
 *.exe
 *.pdb
 *.tmp
+web/node_modules/
+web/dist/

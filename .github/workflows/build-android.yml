@@ -6,6 +6,7 @@ on:
     tags: ['android-v*']
     paths:
       - 'android/**'
+      - 'web/**'
       - 'Assets/**'
       - '.github/workflows/build-android.yml'
   workflow_dispatch:
@@ -30,11 +31,38 @@ jobs:
           git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $AUTH" clone --depth 1 --branch "${GITHUB_REF_NAME}" "https://github.com/${GITHUB_REPOSITORY}.git" .
           git checkout "${GITHUB_SHA}"
 
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: 'web/package-lock.json'
+
+      - name: Typecheck, test, and build WebUI
+        run: |
+          cd web
+          npm ci
+          npm run typecheck
+          npm test
+          npm run build
+
       - name: Setup JDK 21
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
+
+      - name: Run pure-Java WebUI & QR unit tests
+        run: |
+          TMP=$(mktemp -d)
+          javac --release 17 -encoding UTF-8 -d "$TMP" \
+            android/src/com/gprocontrol/ble/PairingCodeManager.java \
+            android/src/com/gprocontrol/ble/WebPresetStore.java \
+            android/src/com/gprocontrol/ble/QrCode.java \
+            android/src/com/gprocontrol/ble/WebHttpHandler.java \
+            android/tests/WebControlTests.java
+          java -cp "$TMP" com.gprocontrol.ble.WebControlTests
+          rm -rf "$TMP"
 
       - name: Install Android SDK 34 build-tools
         run: |

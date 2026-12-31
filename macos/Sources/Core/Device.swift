@@ -266,8 +266,7 @@ enum Device {
             adbAddress,
             "am broadcast --include-stopped-packages " +
             "-n '\(pkg)/.MainActivity$TokenReceiver' " +
-            "-a \(pkg).ACTION_SET_TOKEN --es token_hex \(tokenHex) " +
-            "--ez lan_enabled true --ez ble_enabled true"
+            "-a \(pkg).ACTION_SET_TOKEN --es token_hex \(tokenHex)"
         )
         guard let broadcastOut, broadcastOut.contains("result=-1") else {
             return fail("伴侣 App 已安装，但写入连接密钥未确认，请在显示器打开伴侣 App 后手动同步密钥")

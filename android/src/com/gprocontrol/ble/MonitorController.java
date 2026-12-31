@@ -1404,7 +1404,7 @@ final class MonitorController {
     private String cachedMarketName = "";
     private String cachedModelId = "";
 
-    private void addDeviceIdentity(JSONObject body) throws JSONException {
+    private void ensureIdentityCached() {
         if (!identityCached) {
             cachedProductModel = Build.MODEL != null ? Build.MODEL.trim() : "";
             cachedDeviceCode = Build.DEVICE != null ? Build.DEVICE.trim() : "";
@@ -1412,6 +1412,15 @@ final class MonitorController {
             cachedModelId = detectModelId(cachedProductModel, cachedDeviceCode, cachedMarketName);
             identityCached = true;
         }
+    }
+
+    String resolvedModelId() {
+        ensureIdentityCached();
+        return cachedModelId;
+    }
+
+    private void addDeviceIdentity(JSONObject body) throws JSONException {
+        ensureIdentityCached();
         if (!cachedProductModel.isEmpty()) body.put("productModel", cachedProductModel);
         if (!cachedDeviceCode.isEmpty()) body.put("deviceCode", cachedDeviceCode);
         if (!cachedMarketName.isEmpty()) body.put("marketName", cachedMarketName);

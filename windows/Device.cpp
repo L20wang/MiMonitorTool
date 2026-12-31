@@ -949,9 +949,10 @@ bool Device::InstallCompanionApp(
         tokenHex.push_back(kHex[c & 0xF]);
     }
     Adb::ShellOn(adbAddress,
-        L"am broadcast -a com.gprocontrol.ble.ACTION_SET_TOKEN "
+        L"am broadcast --include-stopped-packages "
+        L"-a com.gprocontrol.ble.ACTION_SET_TOKEN "
         L"-n 'com.gprocontrol.ble/.MainActivity$TokenReceiver' "
-        L"--es token_hex " + tokenHex + L" --ez lan_enabled true --ez ble_enabled true");
+        L"--es token_hex " + tokenHex);
     Adb::ShellOn(adbAddress, std::wstring(L"am start -n ") + kPkg + L"/.MainActivity");
     if (Config::Mode() != Config::ConnectionMode::Adb)
         Adb::KillBundledServer();
