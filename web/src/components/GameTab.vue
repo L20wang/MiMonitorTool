@@ -16,8 +16,8 @@ import { capabilities, monitor, online, setParam } from '../stores/monitorStore.
 
       <!-- 320Hz & FreeSync side-by-side -->
       <div class="grid grid-cols-2 gap-2.5">
-        <div class="rounded-xl bg-[#232326] border border-white/[0.06] px-3.5 py-3 flex items-center justify-between gap-2">
-          <span class="text-[15px] font-medium text-[#F2F2F2] whitespace-nowrap">320Hz 模式</span>
+        <div class="rounded-xl bg-[#232326] border border-white/[0.06] px-3 py-3 flex items-center justify-between gap-2 min-w-0">
+          <span class="text-[14px] font-medium text-[#F2F2F2] whitespace-nowrap truncate">320Hz</span>
           <button
             type="button"
             aria-label="切换 320Hz 模式"
@@ -29,8 +29,8 @@ import { capabilities, monitor, online, setParam } from '../stores/monitorStore.
           </button>
         </div>
 
-        <div class="rounded-xl bg-[#232326] border border-white/[0.06] px-3.5 py-3 flex items-center justify-between gap-2">
-          <span class="text-[15px] font-medium text-[#F2F2F2] whitespace-nowrap">FreeSync</span>
+        <div class="rounded-xl bg-[#232326] border border-white/[0.06] px-3 py-3 flex items-center justify-between gap-2 min-w-0">
+          <span class="text-[14px] font-medium text-[#F2F2F2] whitespace-nowrap truncate">FreeSync</span>
           <button
             type="button"
             aria-label="切换 FreeSync"
