@@ -1676,7 +1676,7 @@ StackPanel SettingsWindow::BuildTvTab()
     ui4kLeft.Children().Append(ui4kTitleRow);
 
     TextBlock ui4kDesc;
-    ui4kDesc.Text(L"3840×2160 / DPI 640，让 TV 桌面与字幕更锐利（需重启显示器）");
+    ui4kDesc.Text(L"实验性功能：设为 3840×2160 / DPI 640，会显著增加 TV 系统负载，可能导致卡顿、黑屏或死机（需重启）");
     ui4kDesc.FontSize(12);
     ui4kDesc.TextWrapping(TextWrapping::Wrap);
     ui4kDesc.Foreground(secondaryBrush);
@@ -2019,13 +2019,27 @@ void SettingsWindow::ShowTv4kConfirm(bool enable)
     }
     m_tvPendingEnable4k = enable;
     SetTvInlineStatus(m_tv4kStatusText, L"", 0);
+    auto resources = Application::Current().Resources();
     if (m_tv4kConfirmText)
     {
         m_tv4kConfirmText.Text(enable
-            ? L"将设为 3840×2160 / DPI 640 并重启显示器，是否继续？"
+            ? L"风险提示与免责声明：开启 4K UI 属于实验性修改，可能因芯片/内存负载过高导致系统卡顿、应用异常、黑屏或死机（异常时需断电重启或通过「恢复 1080p」还原）。继续操作即表示你已明确知晓风险并自行承担后果，是否继续并重启显示器？"
             : L"将恢复默认 1080p UI 并重启显示器，是否继续？");
+        m_tv4kConfirmText.Foreground(enable
+            ? UiTheme::Brush(winrt::Windows::UI::ColorHelper::FromArgb(255, 252, 211, 77))
+            : resources.Lookup(box_value(L"TextFillColorPrimaryBrush")).as<Brush>());
     }
-    if (m_tv4kConfirmBar) m_tv4kConfirmBar.Visibility(Visibility::Visible);
+    if (m_tv4kConfirmOkBtn)
+    {
+        m_tv4kConfirmOkBtn.Content(box_value(enable ? L"知晓风险并开启" : L"确认重启"));
+    }
+    if (m_tv4kConfirmBar)
+    {
+        m_tv4kConfirmBar.BorderBrush(enable
+            ? UiTheme::Brush(winrt::Windows::UI::ColorHelper::FromArgb(180, 252, 211, 77))
+            : resources.Lookup(box_value(L"CardStrokeColorDefaultBrush")).as<Brush>());
+        m_tv4kConfirmBar.Visibility(Visibility::Visible);
+    }
     if (m_appWindow && m_appWindow.IsVisible()) ResizeToContent();
 }
 
