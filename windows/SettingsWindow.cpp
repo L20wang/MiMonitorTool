@@ -2975,13 +2975,45 @@ void SettingsWindow::RefreshDisplaysList()
     m_syncingSystem = true;
     m_displays = HdrMonitor::EnumerateDisplays();
     m_hdrDisplayCombo.Items().Clear();
-    m_hdrDisplayCombo.Items().Append(box_value(L"自动识别小米系显示器（EDID: XMI*）"));
+
+    std::wstring autoLabel = L"自动识别小米系显示器（未检测到直连）";
+    if (auto autoTarget = HdrMonitor::ResolveTargetDisplay(m_displays, L""))
+    {
+        std::wstring slot = autoTarget->deviceName;
+        if (auto slash = slot.rfind(L'\\'); slash != std::wstring::npos)
+            slot = slot.substr(slash + 1);
+        std::wstring shortName = !autoTarget->friendlyName.empty() ? autoTarget->friendlyName : autoTarget->productCode;
+        if (!shortName.empty() && !slot.empty())
+            autoLabel = L"自动识别小米系显示器（当前：" + shortName + L" · " + slot + L"）";
+        else if (!shortName.empty())
+            autoLabel = L"自动识别小米系显示器（当前：" + shortName + L"）";
+    }
+    m_hdrDisplayCombo.Items().Append(box_value(autoLabel));
+
     auto configured = Config::HdrTargetDisplayId();
+    auto configuredLower = configured;
+    for (auto& ch : configuredLower) ch = static_cast<wchar_t>(towlower(ch));
+
     int sel = 0;
+    bool matchedConfigured = false;
     for (size_t i = 0; i < m_displays.size(); ++i)
     {
         m_hdrDisplayCombo.Items().Append(box_value(m_displays[i].label));
-        if (!configured.empty() && m_displays[i].deviceId == configured) sel = static_cast<int>(i) + 1;
+        if (!configuredLower.empty())
+        {
+            auto idLower = m_displays[i].deviceId;
+            for (auto& ch : idLower) ch = static_cast<wchar_t>(towlower(ch));
+            if (idLower == configuredLower)
+            {
+                sel = static_cast<int>(i) + 1;
+                matchedConfigured = true;
+            }
+        }
+    }
+    if (!configured.empty() && !matchedConfigured)
+    {
+        m_hdrDisplayCombo.Items().Append(box_value(L"已选定的显示器（当前未连接）"));
+        sel = static_cast<int>(m_displays.size()) + 1;
     }
     m_hdrDisplayCombo.SelectedIndex(sel);
     m_syncingSystem = false;

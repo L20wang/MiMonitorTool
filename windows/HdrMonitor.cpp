@@ -27,6 +27,12 @@ namespace
         }
         return true;
     }
+    std::wstring ToLowerWide(std::wstring s)
+    {
+        for (auto& ch : s) ch = static_cast<wchar_t>(towlower(ch));
+        return s;
+    }
+
     std::wstring TrimWide(std::wstring s)
     {
         while (!s.empty() && iswspace(s.front())) s.erase(s.begin());
@@ -38,11 +44,25 @@ namespace
     {
         std::wstring friendlyName;
         int refreshHz{ 0 };
+        bool isInternal{ false };
     };
 
-    std::map<std::wstring, DisplayConfigMeta> QueryDisplayConfigMetaByDevice()
+    struct DisplayConfigMetaMaps
     {
-        std::map<std::wstring, DisplayConfigMeta> out;
+        std::map<std::wstring, DisplayConfigMeta> byDevicePathLower;
+        std::map<std::wstring, DisplayConfigMeta> byGdiName;
+    };
+
+    bool IsInternalOutputTech(DISPLAYCONFIG_VIDEO_OUTPUT_TECHNOLOGY tech)
+    {
+        return tech == DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INTERNAL ||
+               tech == DISPLAYCONFIG_OUTPUT_TECHNOLOGY_DISPLAYPORT_EMBEDDED ||
+               tech == DISPLAYCONFIG_OUTPUT_TECHNOLOGY_UDI_EMBEDDED;
+    }
+
+    DisplayConfigMetaMaps QueryDisplayConfigMeta()
+    {
+        DisplayConfigMetaMaps out;
         UINT32 pathCount = 0;
         UINT32 modeCount = 0;
         if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &pathCount, &modeCount) != ERROR_SUCCESS || pathCount == 0)
@@ -63,13 +83,21 @@ namespace
             if (DisplayConfigGetDeviceInfo(&src.header) != ERROR_SUCCESS) continue;
 
             DisplayConfigMeta meta{};
+            std::wstring devicePathLower;
             DISPLAYCONFIG_TARGET_DEVICE_NAME tgt{};
             tgt.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME;
             tgt.header.size = sizeof(tgt);
             tgt.header.adapterId = paths[i].targetInfo.adapterId;
             tgt.header.id = paths[i].targetInfo.id;
             if (DisplayConfigGetDeviceInfo(&tgt.header) == ERROR_SUCCESS)
+            {
                 meta.friendlyName = TrimWide(tgt.monitorFriendlyDeviceName);
+                meta.isInternal = IsInternalOutputTech(tgt.outputTechnology);
+                if (tgt.monitorDevicePath[0] != L'\0')
+                    devicePathLower = ToLowerWide(tgt.monitorDevicePath);
+            }
+            if (!meta.isInternal)
+                meta.isInternal = IsInternalOutputTech(paths[i].targetInfo.outputTechnology);
 
             UINT32 tIdx = paths[i].targetInfo.modeInfoIdx;
             if (tIdx != DISPLAYCONFIG_PATH_MODE_IDX_INVALID && tIdx < modeCount &&
@@ -80,8 +108,10 @@ namespace
                     meta.refreshHz = static_cast<int>(std::lround(static_cast<double>(vsync.Numerator) / vsync.Denominator));
             }
 
-            if (!meta.friendlyName.empty() || meta.refreshHz > 0)
-                out[src.viewGdiDeviceName] = std::move(meta);
+            if (!devicePathLower.empty())
+                out.byDevicePathLower[devicePathLower] = meta;
+            if (!meta.friendlyName.empty() || meta.refreshHz > 0 || meta.isInternal)
+                out.byGdiName.emplace(src.viewGdiDeviceName, std::move(meta));
         }
         return out;
     }
@@ -89,7 +119,7 @@ namespace
 
 std::vector<HdrMonitor::DisplayInfo> HdrMonitor::EnumerateDisplays()
 {
-    auto metaMap = QueryDisplayConfigMetaByDevice();
+    auto metaMaps = QueryDisplayConfigMeta();
     std::vector<DisplayInfo> result;
     for (DWORD adapterIdx = 0;; ++adapterIdx)
     {
@@ -110,10 +140,20 @@ std::vector<HdrMonitor::DisplayInfo> HdrMonitor::EnumerateDisplays()
             info.deviceName = adapter.DeviceName;
             info.deviceId = monitor.DeviceID;
             info.productCode = ExtractProductCode(info.deviceId);
-            if (auto it = metaMap.find(info.deviceName); it != metaMap.end())
+
+            bool isInternal = false;
+            auto pathKey = ToLowerWide(info.deviceId);
+            if (auto it = metaMaps.byDevicePathLower.find(pathKey); it != metaMaps.byDevicePathLower.end())
             {
                 info.friendlyName = it->second.friendlyName;
                 info.refreshHz = it->second.refreshHz;
+                isInternal = it->second.isInternal;
+            }
+            else if (auto it2 = metaMaps.byGdiName.find(info.deviceName); it2 != metaMaps.byGdiName.end())
+            {
+                info.friendlyName = it2->second.friendlyName;
+                info.refreshHz = it2->second.refreshHz;
+                isInternal = it2->second.isInternal;
             }
 
             DEVMODEW dm{};
@@ -130,8 +170,20 @@ std::vector<HdrMonitor::DisplayInfo> HdrMonitor::EnumerateDisplays()
             auto slash = slot.rfind(L'\\');
             if (slash != std::wstring::npos) slot = slot.substr(slash + 1);
 
-            std::wstring namePart = !info.friendlyName.empty() ? info.friendlyName : info.productCode;
-            info.label = namePart.empty() ? slot : (namePart + L" · " + slot);
+            std::wstring namePart;
+            if (!info.friendlyName.empty())
+                namePart = info.friendlyName;
+            else if (isInternal)
+                namePart = info.productCode.empty() ? L"内置屏幕" : (L"内置屏幕 (" + info.productCode + L")");
+            else
+                namePart = info.productCode;
+
+            std::wstring label = namePart.empty() ? slot : namePart;
+            if (info.width > 0 && info.height > 0)
+                label += L" · " + std::to_wstring(info.width) + L"×" + std::to_wstring(info.height);
+            if (!namePart.empty() && !slot.empty())
+                label += L" · " + slot;
+            info.label = std::move(label);
             result.push_back(std::move(info));
         }
     }
@@ -144,17 +196,19 @@ std::optional<HdrMonitor::DisplayInfo> HdrMonitor::ResolveTargetDisplay(
 {
     if (!configuredDeviceId.empty())
     {
+        auto targetLower = ToLowerWide(configuredDeviceId);
         for (auto const& d : displays)
-            if (d.deviceId == configuredDeviceId) return d;
+            if (ToLowerWide(d.deviceId) == targetLower) return d;
         return std::nullopt;
     }
 
-    // Auto-match Xiaomi/Redmi monitors by EDID vendor "XMI" or friendly name ("Redmi"/"Xiaomi")
+    // Auto-match Xiaomi/Redmi monitors by EDID vendor "XMI" or friendly name ("Redmi"/"Xiaomi"/"Mi Monitor")
     auto isXiaomiMonitor = [](DisplayInfo const& d) {
         if (StartsWithCaseInsensitive(d.productCode, L"XMI")) return true;
-        std::wstring lower = d.friendlyName;
-        for (auto& ch : lower) ch = static_cast<wchar_t>(towlower(ch));
-        return lower.find(L"redmi") != std::wstring::npos || lower.find(L"xiaomi") != std::wstring::npos;
+        std::wstring lower = ToLowerWide(d.friendlyName);
+        return lower.find(L"redmi") != std::wstring::npos ||
+               lower.find(L"xiaomi") != std::wstring::npos ||
+               lower.find(L"mi monitor") != std::wstring::npos;
     };
 
     std::vector<DisplayInfo> matches;
@@ -164,7 +218,6 @@ std::optional<HdrMonitor::DisplayInfo> HdrMonitor::ResolveTargetDisplay(
             matches.push_back(d);
     }
     if (matches.size() == 1) return matches.front();
-    if (displays.size() == 1) return displays.front();
     return std::nullopt;
 }
 
@@ -261,6 +314,11 @@ namespace
 
 std::optional<bool> HdrMonitor::QueryWindowsHdrEnabled(std::wstring const& targetDeviceName)
 {
+    // Strictly require a resolved target display — never fall back to unrelated screens
+    // when controlling a monitor remotely over LAN/BLE.
+    if (targetDeviceName.empty())
+        return std::nullopt;
+
     UINT32 pathCount = 0;
     UINT32 modeCount = 0;
     if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &pathCount, &modeCount) != ERROR_SUCCESS || pathCount == 0)
@@ -271,35 +329,22 @@ std::optional<bool> HdrMonitor::QueryWindowsHdrEnabled(std::wstring const& targe
     if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &pathCount, paths.data(), &modeCount, modes.data(), nullptr) != ERROR_SUCCESS)
         return std::nullopt;
 
-    bool anyOutput = false;
-    bool anyHdr = false;
-
     for (UINT32 i = 0; i < pathCount; ++i)
     {
         auto const& path = paths[i];
-        if (!targetDeviceName.empty())
-        {
-            DISPLAYCONFIG_SOURCE_DEVICE_NAME sourceName{};
-            sourceName.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
-            sourceName.header.size = sizeof(sourceName);
-            sourceName.header.adapterId = path.sourceInfo.adapterId;
-            sourceName.header.id = path.sourceInfo.id;
-            if (DisplayConfigGetDeviceInfo(&sourceName.header) != ERROR_SUCCESS)
-                continue;
-            if (targetDeviceName != sourceName.viewGdiDeviceName)
-                continue;
-            return QueryPathHdrActive(path);
-        }
-
-        if (auto isHdr = QueryPathHdrActive(path))
-        {
-            anyOutput = true;
-            if (*isHdr) anyHdr = true;
-        }
+        DISPLAYCONFIG_SOURCE_DEVICE_NAME sourceName{};
+        sourceName.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+        sourceName.header.size = sizeof(sourceName);
+        sourceName.header.adapterId = path.sourceInfo.adapterId;
+        sourceName.header.id = path.sourceInfo.id;
+        if (DisplayConfigGetDeviceInfo(&sourceName.header) != ERROR_SUCCESS)
+            continue;
+        if (targetDeviceName != sourceName.viewGdiDeviceName)
+            continue;
+        return QueryPathHdrActive(path);
     }
 
-    if (!targetDeviceName.empty()) return std::nullopt;
-    return anyOutput ? std::optional<bool>(anyHdr) : std::nullopt;
+    return std::nullopt;
 }
 
 HdrMonitor::HdrToggleResult HdrMonitor::SetWindowsHdrEnabled(bool enable, std::wstring const& targetDeviceName)
