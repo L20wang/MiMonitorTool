@@ -8,7 +8,7 @@
 #endif
 
 #ifndef GPRO_APP_VERSION
-#define GPRO_APP_VERSION "1.3.1-beta.2"
+#define GPRO_APP_VERSION "1.3.1"
 #endif
 
 namespace GProUpdate
