@@ -24,7 +24,7 @@ import {
   importShareCodesInto,
 } from '../core/presetEngine.ts'
 
-export type TabKey = 'quick' | 'remote' | 'picture' | 'light'
+export type TabKey = 'quick' | 'picture' | 'game' | 'light'
 export type ToastKind = 'info' | 'success' | 'warning' | 'error'
 
 const TOKEN_STORAGE_KEY = 'gpro_token'
@@ -35,6 +35,7 @@ const { transport, isMock } = createTransport()
 export const authPhase = ref<'checking' | 'pairing' | 'login' | 'ready'>('checking')
 export const authError = ref('')
 export const activeTab = ref<TabKey>('quick')
+export const remoteOpen = ref(false)
 export const online = ref(false)
 export const busy = ref(false)
 export const isDemoMode = ref(isMock)
@@ -208,6 +209,32 @@ function bindLifecycleListeners(): void {
       void refreshState(false)
     }
   })
+  window.addEventListener('popstate', () => {
+    if (remoteOpen.value) remoteOpen.value = false
+  })
+}
+
+export function openRemote(): void {
+  if (remoteOpen.value) return
+  remoteOpen.value = true
+  try {
+    window.history.pushState({ gproRemote: true }, '')
+  } catch {
+    // ignore history errors in restricted frames
+  }
+}
+
+export function closeRemote(): void {
+  if (!remoteOpen.value) return
+  try {
+    if ((window.history.state as { gproRemote?: boolean } | null)?.gproRemote) {
+      window.history.back()
+      return
+    }
+  } catch {
+    // ignore history errors
+  }
+  remoteOpen.value = false
 }
 
 export function applyWebUpdate(): void {

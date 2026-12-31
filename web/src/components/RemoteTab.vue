@@ -4,13 +4,13 @@ import { online, sendKey } from '../stores/monitorStore.ts'
 
 <template>
   <div class="max-w-md mx-auto space-y-4">
-    <section class="rounded-2xl bg-[#161b26] border border-[#232d3f] p-5 space-y-5">
+    <section class="rounded-2xl bg-[#2B2B2E] border border-white/[0.08] p-5 space-y-5">
       <!-- Top Row: Power / Menu -->
       <div class="flex items-center justify-between">
         <button
           type="button"
           :disabled="!online"
-          class="h-12 px-4 rounded-xl bg-rose-500/15 border border-rose-500/35 text-rose-200 hover:bg-rose-500/25 text-sm font-medium active:scale-95 transition cursor-pointer disabled:opacity-50"
+          class="h-12 px-4 rounded-xl bg-[#FF99A4]/12 border border-[#FF99A4]/35 text-[#FFD6DB] hover:bg-[#FF99A4]/20 text-[13px] font-medium active:scale-95 transition cursor-pointer disabled:opacity-50"
           @click="sendKey('KEYCODE_POWER')"
         >
           电源 / 息屏
@@ -18,7 +18,7 @@ import { online, sendKey } from '../stores/monitorStore.ts'
         <button
           type="button"
           :disabled="!online"
-          class="h-12 px-4 rounded-xl bg-[#1f2737] border border-[#2d394f] text-slate-200 hover:border-slate-500 text-sm font-medium active:scale-95 transition cursor-pointer disabled:opacity-50"
+          class="h-12 px-4 rounded-xl bg-[#353539] border border-white/[0.08] text-[#F2F2F2] hover:bg-[#3E3E43] text-[13px] font-medium active:scale-95 transition cursor-pointer disabled:opacity-50"
           @click="sendKey('KEYCODE_MENU')"
         >
           菜单
@@ -32,7 +32,7 @@ import { online, sendKey } from '../stores/monitorStore.ts'
           type="button"
           :disabled="!online"
           aria-label="向上"
-          class="h-16 rounded-2xl bg-[#1f2737] border border-[#2d394f] hover:border-slate-500 text-white text-xl active:scale-95 transition cursor-pointer disabled:opacity-50"
+          class="h-16 rounded-2xl bg-[#353539] border border-white/[0.08] hover:bg-[#3E3E43] text-[#F2F2F2] text-xl active:scale-95 transition cursor-pointer disabled:opacity-50"
           @click="sendKey('KEYCODE_DPAD_UP')"
         >
           ▲
@@ -43,7 +43,7 @@ import { online, sendKey } from '../stores/monitorStore.ts'
           type="button"
           :disabled="!online"
           aria-label="向左"
-          class="h-16 rounded-2xl bg-[#1f2737] border border-[#2d394f] hover:border-slate-500 text-white text-xl active:scale-95 transition cursor-pointer disabled:opacity-50"
+          class="h-16 rounded-2xl bg-[#353539] border border-white/[0.08] hover:bg-[#3E3E43] text-[#F2F2F2] text-xl active:scale-95 transition cursor-pointer disabled:opacity-50"
           @click="sendKey('KEYCODE_DPAD_LEFT')"
         >
           ◀
@@ -52,7 +52,7 @@ import { online, sendKey } from '../stores/monitorStore.ts'
           type="button"
           :disabled="!online"
           aria-label="确认"
-          class="h-16 rounded-2xl bg-blue-500 border border-blue-400 hover:bg-blue-400 text-white font-semibold text-base shadow-lg shadow-blue-900/40 active:scale-95 transition cursor-pointer disabled:opacity-50"
+          class="h-16 rounded-2xl bg-[#4CC2FF] border border-[#4CC2FF] hover:bg-[#66CCFF] text-[#0B1924] font-semibold text-base shadow-lg shadow-black/30 active:scale-95 transition cursor-pointer disabled:opacity-50"
           @click="sendKey('KEYCODE_DPAD_CENTER')"
         >
           OK
@@ -61,7 +61,7 @@ import { online, sendKey } from '../stores/monitorStore.ts'
           type="button"
           :disabled="!online"
           aria-label="向右"
-          class="h-16 rounded-2xl bg-[#1f2737] border border-[#2d394f] hover:border-slate-500 text-white text-xl active:scale-95 transition cursor-pointer disabled:opacity-50"
+          class="h-16 rounded-2xl bg-[#353539] border border-white/[0.08] hover:bg-[#3E3E43] text-[#F2F2F2] text-xl active:scale-95 transition cursor-pointer disabled:opacity-50"
           @click="sendKey('KEYCODE_DPAD_RIGHT')"
         >
           ▶
@@ -72,7 +72,7 @@ import { online, sendKey } from '../stores/monitorStore.ts'
           type="button"
           :disabled="!online"
           aria-label="向下"
-          class="h-16 rounded-2xl bg-[#1f2737] border border-[#2d394f] hover:border-slate-500 text-white text-xl active:scale-95 transition cursor-pointer disabled:opacity-50"
+          class="h-16 rounded-2xl bg-[#353539] border border-white/[0.08] hover:bg-[#3E3E43] text-[#F2F2F2] text-xl active:scale-95 transition cursor-pointer disabled:opacity-50"
           @click="sendKey('KEYCODE_DPAD_DOWN')"
         >
           ▼
@@ -85,7 +85,7 @@ import { online, sendKey } from '../stores/monitorStore.ts'
         <button
           type="button"
           :disabled="!online"
-          class="h-12 rounded-xl bg-[#1f2737] border border-[#2d394f] hover:border-slate-500 text-slate-200 text-sm font-medium active:scale-95 transition cursor-pointer disabled:opacity-50"
+          class="h-12 rounded-xl bg-[#353539] border border-white/[0.08] hover:bg-[#3E3E43] text-[#F2F2F2] text-[13px] font-medium active:scale-95 transition cursor-pointer disabled:opacity-50"
           @click="sendKey('KEYCODE_BACK')"
         >
           返回
@@ -93,7 +93,7 @@ import { online, sendKey } from '../stores/monitorStore.ts'
         <button
           type="button"
           :disabled="!online"
-          class="h-12 rounded-xl bg-[#1f2737] border border-[#2d394f] hover:border-slate-500 text-slate-200 text-sm font-medium active:scale-95 transition cursor-pointer disabled:opacity-50"
+          class="h-12 rounded-xl bg-[#353539] border border-white/[0.08] hover:bg-[#3E3E43] text-[#F2F2F2] text-[13px] font-medium active:scale-95 transition cursor-pointer disabled:opacity-50"
           @click="sendKey('KEYCODE_HOME')"
         >
           主页
@@ -105,7 +105,7 @@ import { online, sendKey } from '../stores/monitorStore.ts'
         <button
           type="button"
           :disabled="!online"
-          class="h-12 rounded-xl bg-[#1f2737] border border-[#2d394f] hover:border-slate-500 text-slate-200 text-sm font-medium active:scale-95 transition cursor-pointer disabled:opacity-50"
+          class="h-12 rounded-xl bg-[#353539] border border-white/[0.08] hover:bg-[#3E3E43] text-[#F2F2F2] text-[13px] font-medium active:scale-95 transition cursor-pointer disabled:opacity-50"
           @click="sendKey('KEYCODE_VOLUME_DOWN')"
         >
           音量 -
@@ -113,7 +113,7 @@ import { online, sendKey } from '../stores/monitorStore.ts'
         <button
           type="button"
           :disabled="!online"
-          class="h-12 rounded-xl bg-[#1f2737] border border-[#2d394f] hover:border-slate-500 text-slate-200 text-sm font-medium active:scale-95 transition cursor-pointer disabled:opacity-50"
+          class="h-12 rounded-xl bg-[#353539] border border-white/[0.08] hover:bg-[#3E3E43] text-[#F2F2F2] text-[13px] font-medium active:scale-95 transition cursor-pointer disabled:opacity-50"
           @click="sendKey('KEYCODE_VOLUME_MUTE')"
         >
           静音
@@ -121,7 +121,7 @@ import { online, sendKey } from '../stores/monitorStore.ts'
         <button
           type="button"
           :disabled="!online"
-          class="h-12 rounded-xl bg-[#1f2737] border border-[#2d394f] hover:border-slate-500 text-slate-200 text-sm font-medium active:scale-95 transition cursor-pointer disabled:opacity-50"
+          class="h-12 rounded-xl bg-[#353539] border border-white/[0.08] hover:bg-[#3E3E43] text-[#F2F2F2] text-[13px] font-medium active:scale-95 transition cursor-pointer disabled:opacity-50"
           @click="sendKey('KEYCODE_VOLUME_UP')"
         >
           音量 +
