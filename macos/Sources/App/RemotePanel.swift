@@ -19,7 +19,7 @@ struct RemotePanelView: View {
             }
 
             // D-Pad Card
-            GProCard(padding: 12) {
+            GProGroupBox(padding: 12) {
                 VStack(spacing: 8) {
                     RemoteDpadButton(symbol: "chevron.up", disabled: !state.online) {
                         state.sendRemoteKey("KEYCODE_DPAD_UP")
@@ -85,7 +85,7 @@ private struct RemoteDpadButton: View {
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(GProTheme.cardBorder.opacity(0.6), lineWidth: 0.6)
+                        .strokeBorder(GProTheme.hairlineBorder.opacity(0.6), lineWidth: 0.6)
                 )
                 .contentShape(Rectangle())
         }
@@ -151,7 +151,7 @@ private struct RemoteActionButton: View {
             .overlay(
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
                     .strokeBorder(
-                        tint != nil ? (tint ?? .red).opacity(0.35) : GProTheme.cardBorder.opacity(0.55),
+                        tint != nil ? (tint ?? .red).opacity(0.35) : GProTheme.hairlineBorder.opacity(0.55),
                         lineWidth: 0.6
                     )
             )

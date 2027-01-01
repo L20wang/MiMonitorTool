@@ -47,13 +47,19 @@ final class FloatingWindows {
             NSApp.activate(ignoringOtherApps: true)
             return
         }
-        let host = NSHostingController(rootView: SettingsView(state: state) { [weak self] in
-            self?.settingsWindow?.close()
-        })
+        let host = NSHostingController(rootView: SettingsView(
+            state: state,
+            onTitleChange: { [weak self] newTitle in
+                self?.settingsWindow?.title = newTitle
+            },
+            onClose: { [weak self] in
+                self?.settingsWindow?.close()
+            }
+        ))
         let win = NSWindow(contentViewController: host)
-        win.title = "设置与预设管理 · GProControl"
-        win.styleMask = [.titled, .closable, .miniaturizable]
-        win.setContentSize(NSSize(width: 580, height: 620))
+        win.title = "连接设置 · GProControl"
+        win.styleMask = [.titled, .closable]
+        win.setContentSize(NSSize(width: 580, height: 640))
         win.center()
         win.isReleasedWhenClosed = false
         settingsWindow = win
