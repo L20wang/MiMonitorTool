@@ -1199,13 +1199,72 @@ StackPanel SettingsWindow::BuildPresetsTab()
     m_edRgbSection = StackPanel();
     m_edRgbSection.Spacing(6);
     m_edRgbSection.Visibility(Visibility::Collapsed);
-    auto addGain = [&](wchar_t const* title, Slider& s) {
-        s = Slider(); s.Header(box_value(title)); s.Minimum(524); s.Maximum(1524); s.StepFrequency(10); s.Value(1024);
-        m_edRgbSection.Children().Append(s);
+    auto addGain = [&](wchar_t const* title, Slider& s, TextBox& box) {
+        Grid row;
+        row.ColumnSpacing(8);
+        AddCol(row, GridUnitType::Pixel, 56);
+        AddCol(row, GridUnitType::Star, 1);
+        AddCol(row, GridUnitType::Pixel, 64);
+
+        TextBlock lbl;
+        lbl.Text(title);
+        lbl.FontSize(12);
+        lbl.Foreground(Brush(UiTheme::TextMuted));
+        lbl.VerticalAlignment(VerticalAlignment::Center);
+        row.Children().Append(lbl);
+
+        s = Slider();
+        s.Minimum(524); s.Maximum(1524); s.StepFrequency(1); s.Value(1024);
+        s.VerticalAlignment(VerticalAlignment::Center);
+        Grid::SetColumn(s, 1);
+        row.Children().Append(s);
+
+        box = TextBox();
+        box.Text(L"1024");
+        box.FontSize(12);
+        box.MaxLength(4);
+        box.TextAlignment(TextAlignment::Right);
+        box.Padding(ThicknessHelper::FromLengths(6, 4, 6, 4));
+        box.MinHeight(28);
+        box.VerticalAlignment(VerticalAlignment::Center);
+        Grid::SetColumn(box, 2);
+        row.Children().Append(box);
+
+        auto commitBox = [s, box]() {
+            int cur = std::clamp(static_cast<int>(std::lround(s.Value())), 524, 1524);
+            try {
+                std::wstring raw(box.Text());
+                size_t idx = 0;
+                int parsed = std::stoi(raw, &idx);
+                if (idx == raw.size()) {
+                    cur = std::clamp(parsed, 524, 1524);
+                }
+            } catch (...) {}
+            auto normalized = std::to_wstring(cur);
+            if (box.Text() != normalized) box.Text(normalized);
+            if (static_cast<int>(std::lround(s.Value())) != cur) s.Value(cur);
+        };
+
+        s.ValueChanged([box](auto const&, Controls::Primitives::RangeBaseValueChangedEventArgs const& e) {
+            int v = std::clamp(static_cast<int>(std::lround(e.NewValue())), 524, 1524);
+            if (box.FocusState() == FocusState::Unfocused) {
+                auto txt = std::to_wstring(v);
+                if (box.Text() != txt) box.Text(txt);
+            }
+        });
+        box.LostFocus([commitBox](auto const&, auto const&) { commitBox(); });
+        box.KeyDown([commitBox](auto const&, Input::KeyRoutedEventArgs const& e) {
+            if (e.Key() == winrt::Windows::System::VirtualKey::Enter) {
+                commitBox();
+                e.Handled(true);
+            }
+        });
+
+        m_edRgbSection.Children().Append(row);
     };
-    addGain(L"红增益 (524-1524)", m_edRedGain);
-    addGain(L"绿增益 (524-1524)", m_edGreenGain);
-    addGain(L"蓝增益 (524-1524)", m_edBlueGain);
+    addGain(L"红增益", m_edRedGain, m_edRedGainBox);
+    addGain(L"绿增益", m_edGreenGain, m_edGreenGainBox);
+    addGain(L"蓝增益", m_edBlueGain, m_edBlueGainBox);
     picBody.Children().Append(m_edRgbSection);
 
     Grid pRow3; pRow3.ColumnSpacing(8); AddCol(pRow3, GridUnitType::Star, 1); AddCol(pRow3, GridUnitType::Star, 1);
@@ -2823,9 +2882,15 @@ void SettingsWindow::LoadSlotFieldsToEditor(bool hdrSlot)
     int ct = getOr("color_temp", 1);
     m_edColorTemp.SelectedIndex(IndexOf(kColorTemps, ct, 1));
     m_edRgbSection.Visibility(ct == 3 ? Visibility::Visible : Visibility::Collapsed);
-    m_edRedGain.Value(std::clamp(getOr("red_gain", 1024), 524, 1524));
-    m_edGreenGain.Value(std::clamp(getOr("green_gain", 1024), 524, 1524));
-    m_edBlueGain.Value(std::clamp(getOr("blue_gain", 1024), 524, 1524));
+    int rGain = std::clamp(getOr("red_gain", 1024), 524, 1524);
+    int gGain = std::clamp(getOr("green_gain", 1024), 524, 1524);
+    int bGain = std::clamp(getOr("blue_gain", 1024), 524, 1524);
+    m_edRedGain.Value(rGain);
+    m_edGreenGain.Value(gGain);
+    m_edBlueGain.Value(bGain);
+    if (m_edRedGainBox) m_edRedGainBox.Text(std::to_wstring(rGain));
+    if (m_edGreenGainBox) m_edGreenGainBox.Text(std::to_wstring(gGain));
+    if (m_edBlueGainBox) m_edBlueGainBox.Text(std::to_wstring(bGain));
 
     m_edGamut.SelectedIndex(IndexOf(kGamuts, getOr("gamut", 0), 0));
     m_edResponse.SelectedIndex(IndexOf(kResponses, getOr("response_time", 2), 1));

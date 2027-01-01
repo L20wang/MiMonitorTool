@@ -177,6 +177,9 @@ private:
     winrt::Microsoft::UI::Xaml::Controls::Slider m_edRedGain{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::Slider m_edGreenGain{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::Slider m_edBlueGain{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::TextBox m_edRedGainBox{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::TextBox m_edGreenGainBox{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::TextBox m_edBlueGainBox{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ComboBox m_edGamut{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ComboBox m_edResponse{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ComboBox m_edMemc{ nullptr };

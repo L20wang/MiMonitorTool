@@ -411,6 +411,85 @@ struct GProInlineSliderRow: View {
     }
 }
 
+/// Single-line slider with a direct numeric TextField (`[Title] [Slider] [Input]`)
+/// for high-precision ranges like RGB color gains (524–1524).
+struct GProEditableSliderRow: View {
+    let title: String
+    @Binding var value: Int
+    let range: ClosedRange<Int>
+    let labelWidth: CGFloat
+    let disabled: Bool
+
+    @State private var text: String = ""
+    @FocusState private var isFocused: Bool
+
+    init(
+        title: String,
+        value: Binding<Int>,
+        range: ClosedRange<Int>,
+        labelWidth: CGFloat = 66,
+        disabled: Bool = false
+    ) {
+        self.title = title
+        self._value = value
+        self.range = range
+        self.labelWidth = labelWidth
+        self.disabled = disabled
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text(title)
+                .font(.system(size: 13))
+                .foregroundStyle(.secondary)
+                .frame(width: labelWidth, alignment: .leading)
+                .lineLimit(1)
+            Slider(
+                value: Binding(
+                    get: { Double(value) },
+                    set: {
+                        let clamped = min(max(Int($0.rounded()), range.lowerBound), range.upperBound)
+                        value = clamped
+                        text = "\(clamped)"
+                    }
+                ),
+                in: Double(range.lowerBound)...Double(range.upperBound)
+            )
+            .controlSize(.small)
+            .disabled(disabled)
+            TextField("", text: $text)
+                .textFieldStyle(.roundedBorder)
+                .multilineTextAlignment(.trailing)
+                .font(.system(size: 12.5).monospacedDigit())
+                .frame(width: 58)
+                .disabled(disabled)
+                .focused($isFocused)
+                .onSubmit { commitText() }
+                .onChange(of: isFocused) { focused in
+                    if !focused { commitText() }
+                }
+        }
+        .opacity(disabled ? 0.5 : 1.0)
+        .onAppear { text = "\(value)" }
+        .onChange(of: value) { newVal in
+            if !isFocused { text = "\(newVal)" }
+        }
+    }
+
+    private func commitText() {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let parsed = Int(trimmed) {
+            let clamped = min(max(parsed, range.lowerBound), range.upperBound)
+            if value != clamped {
+                value = clamped
+            }
+            text = "\(clamped)"
+        } else {
+            text = "\(value)"
+        }
+    }
+}
+
 /// Authentic macOS Settings preference-pane top tab bar (SF Symbol above label, subtle active rounded pill).
 struct GProSettingsPaneItem: Identifiable {
     let id: Int

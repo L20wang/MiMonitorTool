@@ -661,6 +661,28 @@ struct SettingsView: View {
                         )
                     }
 
+                    if (slotMap["color_temp"] ?? 1) == 3 {
+                        VStack(alignment: .leading, spacing: 6) {
+                            GProEditableSliderRow(
+                                title: "红增益",
+                                value: slotBinding(preset: preset, isHdr: isHdrSlot, key: "red_gain", defaultValue: 1024),
+                                range: 524...1524
+                            )
+                            GProEditableSliderRow(
+                                title: "绿增益",
+                                value: slotBinding(preset: preset, isHdr: isHdrSlot, key: "green_gain", defaultValue: 1024),
+                                range: 524...1524
+                            )
+                            GProEditableSliderRow(
+                                title: "蓝增益",
+                                value: slotBinding(preset: preset, isHdr: isHdrSlot, key: "blue_gain", defaultValue: 1024),
+                                range: 524...1524
+                            )
+                        }
+                        .padding(8)
+                        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(0.04)))
+                    }
+
                     HStack(spacing: 12) {
                         GProPickerColumn(
                             title: "灰阶响应",

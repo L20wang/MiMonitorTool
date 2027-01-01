@@ -344,34 +344,31 @@ struct PanelContent: View {
 
             if state.monitor.colorTemp == 3 {
                 VStack(alignment: .leading, spacing: 6) {
-                    GProInlineSliderRow(
+                    GProEditableSliderRow(
                         title: "红增益",
                         value: Binding(
-                            get: { Double(state.monitor.redGain) },
-                            set: { state.setColorGains(r: Int($0.rounded()), g: state.monitor.greenGain, b: state.monitor.blueGain) }
+                            get: { state.monitor.redGain },
+                            set: { state.setColorGains(r: $0, g: state.monitor.greenGain, b: state.monitor.blueGain) }
                         ),
                         range: 524...1524,
-                        display: "\(state.monitor.redGain)",
                         disabled: companionOnlyDisabled
                     )
-                    GProInlineSliderRow(
+                    GProEditableSliderRow(
                         title: "绿增益",
                         value: Binding(
-                            get: { Double(state.monitor.greenGain) },
-                            set: { state.setColorGains(r: state.monitor.redGain, g: Int($0.rounded()), b: state.monitor.blueGain) }
+                            get: { state.monitor.greenGain },
+                            set: { state.setColorGains(r: state.monitor.redGain, g: $0, b: state.monitor.blueGain) }
                         ),
                         range: 524...1524,
-                        display: "\(state.monitor.greenGain)",
                         disabled: companionOnlyDisabled
                     )
-                    GProInlineSliderRow(
+                    GProEditableSliderRow(
                         title: "蓝增益",
                         value: Binding(
-                            get: { Double(state.monitor.blueGain) },
-                            set: { state.setColorGains(r: state.monitor.redGain, g: state.monitor.greenGain, b: Int($0.rounded())) }
+                            get: { state.monitor.blueGain },
+                            set: { state.setColorGains(r: state.monitor.redGain, g: state.monitor.greenGain, b: $0) }
                         ),
                         range: 524...1524,
-                        display: "\(state.monitor.blueGain)",
                         disabled: companionOnlyDisabled
                     )
                 }
