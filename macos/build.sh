@@ -27,6 +27,11 @@ lipo -create \
 rm -rf "$BIN_DIR"
 lipo -info "$APP/Contents/MacOS/GProControl"
 
+BUILD_COMMIT=""
+if [[ -z "${RELEASE_VERSION:-}" ]]; then
+  BUILD_COMMIT="$(git rev-parse --short HEAD 2>/dev/null || true)"
+fi
+
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -39,6 +44,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>${VERSION}</string>
     <key>CFBundleVersion</key><string>${VERSION}</string>
+    <key>GProBuildCommit</key><string>${BUILD_COMMIT}</string>
     <key>LSMinimumSystemVersion</key><string>13.0</string>
     <key>LSUIElement</key><true/>
     <key>NSHighResolutionCapable</key><true/>

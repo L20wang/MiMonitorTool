@@ -72,7 +72,7 @@ struct SettingsView: View {
             Divider().opacity(0.75)
 
             HStack {
-                Text("GProControl v\(state.currentVersion)")
+                Text("GProControl \(state.buildVersionLabel)")
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                 Spacer()

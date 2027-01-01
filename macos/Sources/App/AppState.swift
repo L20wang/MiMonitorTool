@@ -56,6 +56,13 @@ final class AppState: ObservableObject {
         return "0.0.0"
     }
 
+    var buildVersionLabel: String {
+        if let c = Bundle.main.infoDictionary?["GProBuildCommit"] as? String, !c.isEmpty {
+            return "v\(currentVersion) (\(c))"
+        }
+        return "v\(currentVersion)"
+    }
+
     private let lanClient = LanClient()
     private let bleClient = BleClient()
     private let presetStore = PresetStore()
