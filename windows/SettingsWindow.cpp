@@ -306,6 +306,36 @@ namespace
         return chosen->first > 1920 || chosen->second > 1080;
     }
 
+    std::optional<int> ParseWmOverrideDensity(std::wstring_view output)
+    {
+        size_t start = 0;
+        while (start < output.size())
+        {
+            size_t end = output.find(L'\n', start);
+            if (end == std::wstring_view::npos) end = output.size();
+            auto line = output.substr(start, end - start);
+            if (!line.empty() && line.back() == L'\r') line.remove_suffix(1);
+            if (line.find(L"Override density") != std::wstring_view::npos)
+            {
+                auto colon = line.rfind(L':');
+                if (colon != std::wstring_view::npos)
+                {
+                    auto val = line.substr(colon + 1);
+                    while (!val.empty() && iswspace(val.front())) val.remove_prefix(1);
+                    while (!val.empty() && iswspace(val.back())) val.remove_suffix(1);
+                    try
+                    {
+                        int dpi = std::stoi(std::wstring(val));
+                        if (dpi > 0) return dpi;
+                    }
+                    catch (...) {}
+                }
+            }
+            start = end + 1;
+        }
+        return std::nullopt;
+    }
+
     std::wstring FormatAdbInstallError(std::wstring const& output)
     {
         if (output.find(L"INSTALL_FAILED_NO_MATCHING_ABIS") != std::wstring::npos)
@@ -2046,12 +2076,15 @@ void SettingsWindow::ProbeTvAdbAnd4kState()
     std::thread([this, alive, dq, target]() {
         bool connected = Adb::ConnectTo(target);
         std::optional<bool> is4k;
+        std::optional<int> overrideDensity;
         if (connected)
         {
             if (auto out = Adb::ShellOn(target, L"wm size", 5000))
                 is4k = ParseWmSizeIs4k(*out);
+            if (auto out = Adb::ShellOn(target, L"wm density", 5000))
+                overrideDensity = ParseWmOverrideDensity(*out);
         }
-        dq.TryEnqueue([this, alive, target, connected, is4k]() {
+        dq.TryEnqueue([this, alive, target, connected, is4k, overrideDensity]() {
             if (!*alive) return;
             SetTvBusy(false);
             if (!connected)
@@ -2062,10 +2095,22 @@ void SettingsWindow::ProbeTvAdbAnd4kState()
             SetTvInlineStatus(m_tvAdbStatusText, L"ADB 在线（" + target + L"）", 1);
             if (m_tv4kStateText)
             {
-                if (is4k.has_value())
-                    m_tv4kStateText.Text(*is4k ? L"当前：4K UI" : L"当前：1080p 默认");
-                else
+                if (!is4k.has_value())
+                {
                     m_tv4kStateText.Text(L"当前：未知");
+                }
+                else if (!*is4k && overrideDensity && *overrideDensity >= 480)
+                {
+                    m_tv4kStateText.Text(L"当前：1080p / DPI " + std::to_wstring(*overrideDensity) + L"（错配，请恢复默认）");
+                }
+                else if (*is4k && overrideDensity && *overrideDensity < 480)
+                {
+                    m_tv4kStateText.Text(L"当前：4K / DPI " + std::to_wstring(*overrideDensity) + L"（错配，请重试）");
+                }
+                else
+                {
+                    m_tv4kStateText.Text(*is4k ? L"当前：4K UI" : L"当前：1080p 默认");
+                }
             }
         });
     }).detach();
@@ -2131,6 +2176,7 @@ void SettingsWindow::ExecuteTv4kToggle(bool enable)
     std::wstring target = *addr;
     std::thread([this, alive, dq, target, enable]() {
         bool ok = false;
+        bool partialMismatch = false;
         std::wstring err;
         if (!Adb::ConnectTo(target))
         {
@@ -2138,11 +2184,31 @@ void SettingsWindow::ExecuteTv4kToggle(bool enable)
         }
         else
         {
-            auto r1 = Adb::ShellOn(target, enable ? L"wm size 3840x2160" : L"wm size reset", 5000);
-            auto r2 = r1 ? Adb::ShellOn(target, enable ? L"wm density 640" : L"wm density reset", 5000) : std::nullopt;
+            auto r1 = Adb::ShellOn(target, enable ? L"wm size 3840x2160" : L"wm size reset", 10000);
+            auto r2 = Adb::ShellOn(target, enable ? L"wm density 640" : L"wm density reset", 10000);
             if (!r1 || !r2)
             {
-                err = L"写入分辨率或 DPI 失败，请检查 ADB 授权状态。";
+                Log::Line(L"TV 4K UI toggle failed (enable=" + std::wstring(enable ? L"1" : L"0") +
+                          L", sizeOk=" + std::wstring(r1 ? L"1" : L"0") +
+                          L", densityOk=" + std::wstring(r2 ? L"1" : L"0") + L")");
+                if (!r1 && !r2)
+                {
+                    err = L"分辨率与 DPI 均写入失败（未重启），请检查 ADB 连接后重试。";
+                }
+                else if (r1 && !r2)
+                {
+                    partialMismatch = true;
+                    err = enable
+                        ? L"分辨率已设为 4K，但 DPI 640 写入失败（未重启），请再次点击重试以避免显示比例错配。"
+                        : L"分辨率已恢复默认，但 DPI 重置失败（未重启），请再次点击「恢复默认」重试以避免显示比例错配。";
+                }
+                else
+                {
+                    partialMismatch = true;
+                    err = enable
+                        ? L"DPI 已设为 640，但 4K 分辨率写入失败（未重启），请再次点击重试以避免显示比例错配。"
+                        : L"DPI 已重置，但分辨率恢复失败（未重启），请再次点击「恢复默认」重试以避免显示比例错配。";
+                }
             }
             else
             {
@@ -2151,11 +2217,13 @@ void SettingsWindow::ExecuteTv4kToggle(bool enable)
                 ok = true;
             }
         }
-        dq.TryEnqueue([this, alive, enable, ok, err]() {
+        dq.TryEnqueue([this, alive, enable, ok, partialMismatch, err]() {
             if (!*alive) return;
             SetTvBusy(false);
             if (!ok)
             {
+                if (partialMismatch && m_tv4kStateText)
+                    m_tv4kStateText.Text(L"当前：分辨率/DPI 错配（请重试）");
                 SetTvInlineStatus(m_tv4kStatusText, err, 2);
                 return;
             }
