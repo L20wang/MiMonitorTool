@@ -124,6 +124,7 @@
     <ClInclude Include="Crash.h" />
     <ClInclude Include="Device.h" />
     <ClInclude Include="HdrMonitor.h" />
+    <ClInclude Include="FreeSyncPicture.h" />
     <ClInclude Include="Hotkeys.h" />
     <ClInclude Include="Log.h" />
     <ClInclude Include="MainWindow.h" />

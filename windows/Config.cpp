@@ -202,6 +202,9 @@ bool Config::SetSyncSystemBrightness(bool enabled) { return WriteDword(L"SyncSys
 bool Config::HdrAutoFollowPreset() { return ReadDword(L"HdrAutoFollowPreset").value_or(1) != 0; }
 bool Config::SetHdrAutoFollowPreset(bool enabled) { return WriteDword(L"HdrAutoFollowPreset", enabled ? 1 : 0); }
 
+bool Config::KeepFreeSyncPicture() { return ReadDword(L"KeepFreeSyncPicture").value_or(0) != 0; }
+bool Config::SetKeepFreeSyncPicture(bool enabled) { return WriteDword(L"KeepFreeSyncPicture", enabled ? 1 : 0); }
+
 std::wstring Config::HdrTargetDisplayId() { return ReadString(L"HdrTargetDisplayId").value_or(L""); }
 bool Config::SetHdrTargetDisplayId(std::wstring const& deviceId)
 {

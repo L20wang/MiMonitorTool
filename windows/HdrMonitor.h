@@ -24,6 +24,9 @@ namespace HdrMonitor
         std::wstring const& configuredDeviceId);
     std::wstring ResolveMonitorDisplayName(std::wstring const& configuredDeviceId);
 
+    // Query (or re-enable) SDR wide color on this exact display interface only.
+    bool SdrWideColor(std::wstring const& deviceId, bool restore = false);
+
     // Queries Windows DXGI IDXGIOutput6 ColorSpace for HDR (RGB_FULL_G2084_NONE_P2020)
     std::optional<bool> QueryWindowsHdrEnabled(std::wstring const& targetDeviceName = {});
 

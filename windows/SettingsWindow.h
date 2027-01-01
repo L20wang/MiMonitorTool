@@ -235,6 +235,7 @@ private:
     winrt::Microsoft::UI::Xaml::Controls::TextBlock m_detectedModelText{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ComboBox m_hdrDisplayCombo{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_hdrAutoPresetSwitch{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_keepFreeSyncPicture{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ComboBox m_volumeKeyModeCombo{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_syncSystemBrightnessSwitch{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::TextBlock m_systemBrightnessTitle{ nullptr };

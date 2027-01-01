@@ -1,4 +1,5 @@
 #include "../BleProtocolCore.h"
+#include "../FreeSyncPicture.h"
 #include "../MonitorTypes.h"
 #include "../PanelPlacement.h"
 #include "../PresetEngine.h"
@@ -1101,9 +1102,67 @@ static int TestPresetFailedDecode()
     return 0;
 }
 
+static int TestFreeSyncPicture()
+{
+    MonitorState state;
+    state.source = 24;
+    state.pictureMode = 14;
+    state.sharpness = 0;
+    state.gamut = 0;
+    auto model = MonitorModel::RedmiGPro32U_2026;
+    std::map<std::string, int> request{ {"freesync",1}, {"volume",25} };
+    CHECK(!FreeSyncPicture::Prepare(state, model, request, false, false));
+    state.fullStateLoaded = true;
+    auto plan = FreeSyncPicture::Prepare(state, model, request, false, false);
+    CHECK(plan && !plan->picture.count("volume") && !plan->picture.count("freesync"));
+    auto reply = Ble::Decode(R"({"cmd":"FULLSTATE","ok":true,"source":24,"freesync":1,"mode320":0,"screenOff":false,"pictureMode":10,"sharpness":25,"gamut":3})");
+    CHECK(reply);
+    auto delta = plan->Difference(*reply);
+    CHECK(delta && delta->size() == 1 && delta->at("picture_mode") == 14);
+    reply->pictureMode = 14;
+    delta = plan->Difference(*reply);
+    CHECK(delta && delta->size() == 2 && delta->at("sharpness") == 0 && delta->at("gamut") == 0);
+    reply->sharpness = 0;
+    reply->gamut = 0;
+    CHECK(plan->Difference(*reply)->empty());
+    reply->source = 29;
+    CHECK(!plan->Difference(*reply));
+    reply->source = 24;
+    reply->mode320 = 1;
+    CHECK(!plan->Difference(*reply));
+    reply->mode320 = 0;
+    reply->pictureMode = 18;
+    CHECK(!plan->Difference(*reply));
+    request["picture_mode"] = 18;
+    request["saturation"] = 57;
+    request["memc"] = 3;
+    plan = FreeSyncPicture::Prepare(state, model, request, true, true);
+    CHECK(plan && plan->picture.size() == 3);
+    reply->saturation = 52;
+    reply->memc = 0;
+    delta = plan->Difference(*reply);
+    CHECK(delta && delta->size() == 2 && delta->at("saturation") == 57 && delta->at("memc") == 3);
+    reply->freesync = 0;
+    CHECK(!plan->Difference(*reply));
+    request["source"] = 29;
+    CHECK(!FreeSyncPicture::Prepare(state, model, request, true, true));
+    request.erase("source");
+    request["mode_320"] = 1;
+    CHECK(!FreeSyncPicture::Prepare(state, model, request, true, true));
+    request.erase("mode_320");
+    state.freesync = 1;
+    CHECK(!FreeSyncPicture::Prepare(state, model, request, true, true));
+    state.source = 29;
+    request["freesync"] = 0;
+    plan = FreeSyncPicture::Prepare(state, MonitorModel::RedmiGPro27U_2025, request, false, false);
+    CHECK(plan && !plan->picture.count("dynamic_definition"));
+    return 0;
+}
+
 int main()
 {
     if (TestMonitorMappings() != 0) return 1;
+    if (TestFreeSyncPicture() != 0) return 1;
     if (TestPresetEngine() != 0) return 1;
     if (TestBleProtocol() != 0) return 1;
     if (TestVolumeAndPlacement() != 0) return 1;

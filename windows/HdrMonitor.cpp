@@ -347,6 +347,36 @@ std::optional<bool> HdrMonitor::QueryWindowsHdrEnabled(std::wstring const& targe
     return std::nullopt;
 }
 
+bool HdrMonitor::SdrWideColor(std::wstring const& deviceId, bool restore)
+{
+    UINT32 count = 0, modeCount = 0;
+    if (deviceId.empty() || GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &count, &modeCount) != ERROR_SUCCESS)
+        return false;
+    std::vector<DISPLAYCONFIG_PATH_INFO> paths(count);
+    std::vector<DISPLAYCONFIG_MODE_INFO> modes(modeCount);
+    if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &count, paths.data(), &modeCount, modes.data(), nullptr) != ERROR_SUCCESS)
+        return false;
+    for (UINT32 i = 0; i < count; ++i)
+    {
+        auto const& target = paths[i].targetInfo;
+        DISPLAYCONFIG_TARGET_DEVICE_NAME name{};
+        name.header = { DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME, sizeof(name), target.adapterId, target.id };
+        if (DisplayConfigGetDeviceInfo(&name.header) != ERROR_SUCCESS ||
+            ToLowerWide(name.monitorDevicePath) != ToLowerWide(deviceId)) continue;
+        GProDisplayConfigGetAdvancedColorInfo2 info{};
+        info.header = { kGetAdvancedColorInfo2, sizeof(info), target.adapterId, target.id };
+        if (DisplayConfigGetDeviceInfo(&info.header) != ERROR_SUCCESS || !info.wideColorSupported ||
+            info.advancedColorLimitedByPolicy) return false;
+        if (!restore) return info.activeColorMode == GProAdvancedColorModeWcg;
+        if (info.activeColorMode != GProAdvancedColorModeSdr) return false;
+        // DISPLAYCONFIG_SET_WCG_STATE on Windows 11 24H2+. Never use the legacy HDR toggle.
+        struct SetWcg { DISPLAYCONFIG_DEVICE_INFO_HEADER header; UINT32 enable; };
+        SetWcg cmd{ { static_cast<DISPLAYCONFIG_DEVICE_INFO_TYPE>(17), sizeof(SetWcg), target.adapterId, target.id }, 1 };
+        return DisplayConfigSetDeviceInfo(&cmd.header) == ERROR_SUCCESS;
+    }
+    return false;
+}
+
 HdrMonitor::HdrToggleResult HdrMonitor::SetWindowsHdrEnabled(bool enable, std::wstring const& targetDeviceName)
 {
     // Strictly require a resolved target display — never toggle HDR on all connected monitors

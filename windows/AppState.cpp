@@ -231,6 +231,7 @@ bool AppState::UpdateResolvedModel()
 
 void AppState::ReloadSettings()
 {
+    m_pictureCheck.reset();
     UpdateResolvedModel();
     PollWindowsHdr();
     Notify();
@@ -498,6 +499,7 @@ void AppState::PollOnce(GPro::MonitorState polled, bool needDeploy, bool full, u
 
 void AppState::DeviceChanged()
 {
+    m_pictureCheck.reset();
     ++m_connection;
     StopBluetooth();
     auto mode = Config::Mode();
@@ -528,6 +530,7 @@ void AppState::DeviceChanged()
 
 void AppState::SwitchSource(int sourceId)
 {
+    m_pictureCheck.reset();
     if (!GPro::IsValidSource(sourceId)) return;
     if (!m_online) return;
     m_monitor.source = sourceId;
@@ -674,6 +677,7 @@ void AppState::BeginBacklightDrag()
 
 void AppState::SetBacklight(int target)
 {
+    m_pictureCheck.reset();
     m_draggingBacklight = false;
     m_backlightHoldUntil = std::chrono::steady_clock::now() + kBacklightHoldAfterSet;
     int predicted = std::clamp(target, 1, 100);
@@ -747,9 +751,80 @@ void AppState::ToggleMute()
 
 // MARK: Extended Monitor Controls
 
+void AppState::ArmFreeSyncPicture(std::map<std::string, int> const& request, bool hdr, bool fromPreset)
+{
+    m_pictureCheck.reset();
+    if (!m_online || !IsCompanion() || !Config::KeepFreeSyncPicture()) return;
+    auto plan = GPro::FreeSyncPicture::Prepare(m_monitor, m_effectiveModel, request, hdr, fromPreset);
+    if (!plan) return;
+    std::wstring acmDevice;
+    if (!hdr && !m_monitor.EffectiveHdr())
+    {
+        auto target = HdrMonitor::ResolveTargetDisplay(HdrMonitor::EnumerateDisplays(), Config::HdrTargetDisplayId());
+        if (target && HdrMonitor::SdrWideColor(target->deviceId)) acmDevice = target->deviceId;
+    }
+    m_pictureCheck = std::make_shared<PictureCheck>(
+        PictureCheck{ std::move(*plan), std::move(acmDevice), std::chrono::steady_clock::now() });
+}
+
+// Reuse the tray's HDR timer. No background polling when a transition is not in progress.
+void AppState::TickFreeSyncPicture()
+{
+    auto check = m_pictureCheck;
+    if (!check) return;
+    auto elapsed = std::chrono::steady_clock::now() - check->start;
+    if (!m_online || !IsCompanion() || elapsed > std::chrono::seconds(22) || !Config::KeepFreeSyncPicture())
+    {
+        m_pictureCheck.reset();
+        return;
+    }
+    if (check->pending || elapsed < std::chrono::seconds(5)) return;
+    check->pending = true;
+    SendBluetooth(Ble::Command::FullState, 0, [this, check](auto reply) {
+        if (check != m_pictureCheck) return;
+        check->pending = false;
+        if (!reply || check->plan.model != m_effectiveModel || m_monitor.windowsHdr != check->plan.hdr ||
+            std::chrono::steady_clock::now() - check->start > std::chrono::seconds(22))
+        {
+            m_pictureCheck.reset();
+            return;
+        }
+        auto delta = check->plan.Difference(*reply);
+        if (!delta)
+        {
+            m_pictureCheck.reset();
+            return;
+        }
+        ApplyBluetoothState(*reply);
+        if (!check->acmDevice.empty() && HdrMonitor::SdrWideColor(std::exchange(check->acmDevice, {}), true))
+            return; // A Windows color change can itself retrain HDMI.
+        if (delta->empty() || ++check->attempts > 3)
+        {
+            if (!delta->empty()) Log::Line(L"FreeSync: picture readback still differs after retries");
+            m_pictureCheck.reset();
+            return;
+        }
+        auto mode = delta->find("picture_mode");
+        bool changeMode = mode != delta->end();
+        auto line = changeMode ? Ble::SetParamLine("picture_mode", mode->second)
+                               : Ble::PresetLine(GPro::SerializePayloadJson(*delta));
+        if (!line) { m_pictureCheck.reset(); return; }
+        check->pending = true;
+        SendBluetoothRaw(changeMode ? Ble::Command::Set : Ble::Command::Preset, std::move(*line),
+            [this, check](auto response) {
+                if (check != m_pictureCheck) return;
+                check->pending = false;
+                if (!response || !response->ok || !response->failed.empty()) m_pictureCheck.reset();
+            });
+    });
+}
+
 void AppState::SetParam(std::string const& key, int value)
 {
     if (!m_online) return;
+
+    if (key == "freesync") ArmFreeSyncPicture({ { key, value ? 1 : 0 } }, m_monitor.EffectiveHdr(), false);
+    else if (key == "mode_320" || GPro::IsPictureKey(key)) m_pictureCheck.reset();
 
     int effectiveVal = value;
     if (key == "picture_mode")
@@ -817,6 +892,7 @@ void AppState::SetParam(std::string const& key, int value)
 
 void AppState::SetColorGains(int r, int g, int b)
 {
+    m_pictureCheck.reset();
     if (!m_online) return;
     m_monitor.colorTemp = 3;
     m_monitor.redGain = std::clamp(r, 524, 1524);
@@ -897,6 +973,7 @@ void AppState::SetBackLight(int mode, int color)
 
 void AppState::SendRemoteKey(std::string const& keycode)
 {
+    m_pictureCheck.reset();
     if (!m_online) return;
     if (IsCompanion())
     {
@@ -916,6 +993,7 @@ void AppState::SendRemoteKey(std::string const& keycode)
 
 void AppState::ResetPictureMode()
 {
+    m_pictureCheck.reset();
     if (!m_online) return;
     if (IsCompanion())
     {
@@ -957,6 +1035,7 @@ void AppState::ApplyPresetById(std::string const& id, bool showHud)
         : currentHdr;
 
     auto payload = GPro::ComposePresetPayload(*preset, desiredHdr, m_effectiveModel);
+    ArmFreeSyncPicture(payload, desiredHdr, true);
     std::string presetName = preset->name;
     PersistPresets();
 
@@ -1209,6 +1288,7 @@ void AppState::CyclePreset()
 
 void AppState::RestoreBaseline()
 {
+    m_pictureCheck.reset();
     auto gen = ++m_presetApplyGeneration;
     auto const& base = m_presets.Baseline();
     if (!base)
@@ -1355,6 +1435,7 @@ void AppState::UpdatePresetSlot(std::string const& id)
 
 void AppState::ReplacePresetsFromJson(std::string const& jsonText)
 {
+    m_pictureCheck.reset();
     if (m_presets.LoadFromJson(jsonText))
     {
         PersistPresets();
@@ -1567,6 +1648,7 @@ void AppState::BluetoothStatus(Ble::Status status)
     m_bleStatus = status;
     m_bleError = Ble::Error::None;
     m_online = status == Ble::Status::Ready;
+    if (!m_online) m_pictureCheck.reset();
     if (m_online) RefreshBluetooth(true);
     else
     {

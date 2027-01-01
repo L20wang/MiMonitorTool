@@ -1436,6 +1436,14 @@ StackPanel SettingsWindow::BuildSystemTab()
         if (OnReloadSettings) OnReloadSettings();
     });
 
+    linkBody.Children().Append(makeSwitchRow(
+        L"切换 FreeSync 后保持画面参数与 SDR 自动色彩管理（伴侣连接）", m_keepFreeSyncPicture));
+    m_keepFreeSyncPicture.Toggled([this](auto const&, auto const&) {
+        if (m_syncingSystem) return;
+        Config::SetKeepFreeSyncPicture(m_keepFreeSyncPicture.IsOn());
+        if (OnReloadSettings) OnReloadSettings();
+    });
+
     m_volumeKeyModeCombo = ComboBox();
     m_volumeKeyModeCombo.Header(box_value(L"键盘音量键控制模式"));
     m_volumeKeyModeCombo.HorizontalAlignment(HorizontalAlignment::Stretch);
@@ -3065,6 +3073,7 @@ void SettingsWindow::SyncSystemSwitches()
         m_detectedModelText.Text(hstring(L"当前自动识别：" + std::wstring(m_lastSnapshot.detectedModelDetail)));
     }
     m_hdrAutoPresetSwitch.IsOn(Config::HdrAutoFollowPreset());
+    m_keepFreeSyncPicture.IsOn(Config::KeepFreeSyncPicture());
     m_volumeKeyModeCombo.SelectedIndex(Config::VolumeKeyCaptureMode());
     if (m_syncSystemBrightnessSwitch)
     {

@@ -204,6 +204,7 @@ namespace
                     return 0;
                 case HdrPollTimer:
                     host.state->PollWindowsHdr();
+                    host.state->TickFreeSyncPicture();
                     return 0;
                 case BluetoothTimer:
                     KillTimer(hwnd, BluetoothTimer);

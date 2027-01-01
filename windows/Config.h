@@ -37,6 +37,8 @@ namespace Config
 
     bool HdrAutoFollowPreset();
     bool SetHdrAutoFollowPreset(bool enabled);
+    bool KeepFreeSyncPicture();
+    bool SetKeepFreeSyncPicture(bool enabled);
 
     std::wstring HdrTargetDisplayId();
     bool SetHdrTargetDisplayId(std::wstring const& deviceId);

@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "BleClient.h"
+#include "FreeSyncPicture.h"
 #include "LanClient.h"
 #include "PresetEngine.h"
 #include "TrayProtocol.h"
@@ -56,6 +57,7 @@ public:
 
     // Windows HDR/SDR polling (called on timer & WM_DISPLAYCHANGE)
     void PollWindowsHdr();
+    void TickFreeSyncPicture();
 
     // Volume key takeover
     void HandleVolumeKey(VolumeKeyAction action);
@@ -124,6 +126,17 @@ private:
         bool showHud,
         std::function<void()> onSuccess = {});
     bool UpdateResolvedModel();
+
+    void ArmFreeSyncPicture(std::map<std::string, int> const& request, bool hdr, bool fromPreset);
+    struct PictureCheck
+    {
+        GPro::FreeSyncPicture plan;
+        std::wstring acmDevice;
+        std::chrono::steady_clock::time_point start;
+        bool pending{ false };
+        int attempts{ 0 };
+    };
+    std::shared_ptr<PictureCheck> m_pictureCheck;
 
     Dispatch m_dispatch;
     std::vector<std::function<void()>> m_handlers;
