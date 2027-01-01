@@ -1254,8 +1254,8 @@ StackPanel SettingsWindow::BuildPresetsTab()
         box.Padding(ThicknessHelper::FromLengths(4, 4, 4, 4));
         box.MinHeight(28);
         box.VerticalAlignment(VerticalAlignment::Center);
-        box.Loaded([](IInspectable const& sender, RoutedEventArgs const&) {
-            HideTextBoxDeleteButton(sender.try_as<DependencyObject>());
+        box.Loaded([box](auto const&, auto const&) {
+            HideTextBoxDeleteButton(box);
         });
         box.BeforeTextChanging([](TextBox const&, TextBoxBeforeTextChangingEventArgs const& e) {
             for (wchar_t ch : e.NewText())
