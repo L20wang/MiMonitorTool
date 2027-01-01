@@ -587,13 +587,10 @@ struct SettingsView: View {
             // 1. Picture Parameters (SDR / HDR Slots)
             if preset.options.picture {
                 presetSectionBox("画面参数（SDR / HDR 独立槽位）") {
-                    Picker("", selection: $editingSlotTab) {
-                        Text("编辑 SDR 画面槽位").tag(0)
-                        Text("编辑 HDR 画面槽位").tag(1)
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .frame(maxWidth: .infinity)
+                    GProSegmentedControl(
+                        selection: $editingSlotTab,
+                        options: [(0, "编辑 SDR 画面槽位"), (1, "编辑 HDR 画面槽位")]
+                    )
 
                     HStack(spacing: 12) {
                         GProPickerColumn(

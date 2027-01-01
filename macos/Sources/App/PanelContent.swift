@@ -15,15 +15,10 @@ struct PanelContent: View {
                 updateBanner
             }
 
-            Picker("", selection: $selectedTab) {
-                Text("快捷").tag(0)
-                Text("画面").tag(1)
-                Text("游戏").tag(2)
-                Text("灯效·遥控").tag(3)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(maxWidth: .infinity)
+            GProSegmentedControl(
+                selection: $selectedTab,
+                options: [(0, "快捷"), (1, "画面"), (2, "游戏"), (3, "灯效·遥控")]
+            )
 
             Divider().opacity(0.65)
 

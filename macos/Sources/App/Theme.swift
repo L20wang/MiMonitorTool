@@ -188,7 +188,7 @@ struct GProPickerColumn: View {
                 .lineLimit(1)
             GProNativePopUp(selection: $selection, options: options, disabled: disabled)
                 .frame(maxWidth: .infinity)
-                .frame(height: 26)
+                .frame(height: 28)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .opacity(disabled ? 0.5 : 1.0)
@@ -224,7 +224,7 @@ struct GProSwitchRowTile: View {
         }
         .padding(.horizontal, 10)
         .frame(maxWidth: .infinity)
-        .frame(height: 32)
+        .frame(height: 28)
         .background(
             RoundedRectangle(cornerRadius: GProTheme.controlCornerRadius, style: .continuous)
                 .fill(GProTheme.subtleFill)
@@ -237,7 +237,80 @@ struct GProSwitchRowTile: View {
     }
 }
 
-/// Native macOS segmented control for mutually exclusive inline options (per HIG segmented-controls.md).
+/// Native AppKit NSSegmentedControl wrapped for SwiftUI with .fillEqually so every
+/// segmented control stretches 100% edge-to-edge with equal segment widths.
+struct GProNativeSegmented<SelectionValue: Hashable>: NSViewRepresentable {
+    @Binding var selection: SelectionValue
+    let options: [(SelectionValue, String)]
+    var disabled: Bool = false
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(self)
+    }
+
+    func makeNSView(context: Context) -> NSSegmentedControl {
+        let ctrl = NSSegmentedControl(labels: options.map(\.1), trackingMode: .selectOne, target: context.coordinator, action: #selector(Coordinator.selectionChanged(_:)))
+        ctrl.segmentDistribution = .fillEqually
+        ctrl.controlSize = .regular
+        ctrl.font = .systemFont(ofSize: 13)
+        ctrl.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        ctrl.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        syncSelection(ctrl)
+        return ctrl
+    }
+
+    func updateNSView(_ nsView: NSSegmentedControl, context: Context) {
+        context.coordinator.parent = self
+        nsView.isEnabled = !disabled
+        let newLabels = options.map(\.1)
+        var needsRebuild = nsView.segmentCount != newLabels.count
+        if !needsRebuild {
+            for (i, label) in newLabels.enumerated() {
+                if nsView.label(forSegment: i) != label {
+                    needsRebuild = true
+                    break
+                }
+            }
+        }
+        if needsRebuild {
+            nsView.segmentCount = newLabels.count
+            for (i, label) in newLabels.enumerated() {
+                nsView.setLabel(label, forSegment: i)
+            }
+            nsView.segmentDistribution = .fillEqually
+        }
+        syncSelection(nsView)
+    }
+
+    private func syncSelection(_ ctrl: NSSegmentedControl) {
+        if let idx = options.firstIndex(where: { $0.0 == selection }) {
+            if ctrl.selectedSegment != idx {
+                ctrl.selectedSegment = idx
+            }
+        } else if ctrl.selectedSegment != -1 {
+            ctrl.selectedSegment = -1
+        }
+    }
+
+    final class Coordinator: NSObject {
+        var parent: GProNativeSegmented
+
+        init(_ parent: GProNativeSegmented) {
+            self.parent = parent
+        }
+
+        @objc func selectionChanged(_ sender: NSSegmentedControl) {
+            let idx = sender.selectedSegment
+            guard idx >= 0 && idx < parent.options.count else { return }
+            let newValue = parent.options[idx].0
+            if parent.selection != newValue {
+                parent.selection = newValue
+            }
+        }
+    }
+}
+
+/// Native macOS full-width equal-segment control for mutually exclusive inline options.
 struct GProSegmentedControl: View {
     @Binding var selection: Int
     let options: [(Int, String)]
@@ -250,15 +323,10 @@ struct GProSegmentedControl: View {
     }
 
     var body: some View {
-        Picker("", selection: $selection) {
-            ForEach(options, id: \.0) { val, title in
-                Text(title).tag(val)
-            }
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .frame(maxWidth: .infinity)
-        .disabled(disabled)
+        GProNativeSegmented(selection: $selection, options: options, disabled: disabled)
+            .frame(maxWidth: .infinity)
+            .frame(height: 28)
+            .opacity(disabled ? 0.5 : 1.0)
     }
 }
 
