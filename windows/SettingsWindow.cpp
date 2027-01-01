@@ -1437,7 +1437,7 @@ StackPanel SettingsWindow::BuildSystemTab()
     });
 
     linkBody.Children().Append(makeSwitchRow(
-        L"切换 FreeSync 后保持画面参数与 SDR 自动色彩管理（伴侣连接）", m_keepFreeSyncPicture));
+        L"FreeSync 画面保持与唤醒后预设恢复（伴侣连接）", m_keepFreeSyncPicture));
     m_keepFreeSyncPicture.Toggled([this](auto const&, auto const&) {
         if (m_syncingSystem) return;
         Config::SetKeepFreeSyncPicture(m_keepFreeSyncPicture.IsOn());

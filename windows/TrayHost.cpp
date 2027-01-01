@@ -152,12 +152,14 @@ namespace
             if (msg == WM_DISPLAYCHANGE)
             {
                 host.state->PollWindowsHdr();
+                host.state->CheckPictureAfterWake();
                 return 0;
             }
             if (msg == WM_POWERBROADCAST && w == PBT_APMRESUMEAUTOMATIC)
             {
                 Log::Line(L"Windows resumed from sleep, refreshing connection");
                 host.state->Refresh();
+                host.state->CheckPictureAfterWake();
                 return TRUE;
             }
             if (msg == WM_HOTKEY)

@@ -1102,6 +1102,79 @@ static int TestPresetFailedDecode()
     return 0;
 }
 
+static int TestWakePicture()
+{
+    CHECK(FreeSyncPicture::RecentlyWoke(L"  mLastWakeTime=14578246 (1234 ms ago)\r\n"));
+    CHECK(FreeSyncPicture::RecentlyWoke(L"mLastWakeTime=235 (12000 ms ago)"));
+    CHECK(!FreeSyncPicture::RecentlyWoke(L"mLastWakeTime=235 (12001 ms ago)"));
+    CHECK(!FreeSyncPicture::RecentlyWoke(L"mLastSleepTime=235 (2134 ms ago)"));
+    CHECK(!FreeSyncPicture::RecentlyWoke(L"mLastWakeTime=235 (-1 ms ago)"));
+    CHECK(!FreeSyncPicture::RecentlyWoke(L"mLastWakeTime=235 ( ms ago)"));
+    CHECK(!FreeSyncPicture::RecentlyWoke(L""));
+    auto model = MonitorModel::RedmiGPro27U_2026;
+    PresetGroup preset;
+    preset.options.displaySync = true;
+    preset.sharedValues = { {"source",29}, {"freesync",1}, {"mode_320",0}, {"volume",20} };
+    preset.hdrPicture = { true, { {"picture_mode",18}, {"sharpness",0}, {"saturation",53},
+        {"gamut",6}, {"color_temp",3}, {"red_gain",1020}, {"green_gain",950}, {"blue_gain",900} } };
+    auto r = Ble::Decode(R"({"cmd":"FULLSTATE","ok":true,"source":23,"freesync":1,"mode320":0,"screenOff":false,"pictureMode":18,"isHdr":true,"sharpness":0,"saturation":53,"gamut":6,"colorTemp":3,"redGain":1020,"greenGain":950,"blueGain":900})");
+    CHECK(r);
+    auto verify = [&] { return FreeSyncPicture::VerifiedPreset(*r, preset, model, true); };
+    auto plan = verify();
+    CHECK(plan && plan->source == 23 && plan->picture.size() == 8);
+    CHECK(!plan->picture.count("source") && !plan->picture.count("freesync") && !plan->picture.count("volume"));
+    CHECK(!plan->GameFallback(*r));
+    preset.options.inputSource = true;
+    CHECK(!verify());
+    preset.options.inputSource = false;
+    preset.options.picture = false;
+    CHECK(!verify());
+    preset.options.picture = true;
+    r->sharpness = 4;
+    CHECK(!verify() && !plan->GameFallback(*r));
+    r->sharpness = 25;
+    r->pictureMode = 16;
+    r->saturation = 50;
+    r->gamut = 0;
+    CHECK(!verify() && plan->GameFallback(*r));
+    auto delta = plan->Difference(*r);
+    CHECK(delta && delta->size() == 1 && delta->at("picture_mode") == 18);
+    r->source = 24;
+    CHECK(!plan->GameFallback(*r));
+    r->source = 23;
+    r->isHdr = false;
+    CHECK(!plan->GameFallback(*r));
+    r->isHdr = true;
+    r->screenOff = true;
+    CHECK(!plan->GameFallback(*r));
+    r->screenOff = false;
+    r->freesync = 0;
+    CHECK(!plan->GameFallback(*r));
+    r->freesync = 1;
+    r->mode320 = 1;
+    CHECK(!plan->GameFallback(*r));
+    r->mode320 = 0;
+    r->pictureMode = 17;
+    CHECK(!plan->GameFallback(*r));
+    r->pictureMode = 18;
+    r->greenGain = 1024;
+    delta = plan->Difference(*r);
+    CHECK(delta && delta->size() == 4 && delta->at("green_gain") == 950 &&
+        delta->at("sharpness") == 0 && delta->at("saturation") == 53 && delta->at("gamut") == 6);
+    r->pictureMode = 14;
+    r->isHdr = false;
+    r->sharpness = 0;
+    CHECK(!FreeSyncPicture::VerifiedPreset(*r, preset, model, false));
+    preset.sdrPicture = { true, { {"picture_mode",14}, {"sharpness",0} } };
+    plan = FreeSyncPicture::VerifiedPreset(*r, preset, model, false);
+    CHECK(plan && plan->picture.size() == 2);
+    r->pictureMode = 10;
+    CHECK(plan->GameFallback(*r));
+    preset.sdrPicture.values["picture_mode"] = 10;
+    CHECK(!FreeSyncPicture::VerifiedPreset(*r, preset, model, false));
+    return 0;
+}
+
 static int TestFreeSyncPicture()
 {
     MonitorState state;
@@ -1163,6 +1236,7 @@ int main()
 {
     if (TestMonitorMappings() != 0) return 1;
     if (TestFreeSyncPicture() != 0) return 1;
+    if (TestWakePicture() != 0) return 1;
     if (TestPresetEngine() != 0) return 1;
     if (TestBleProtocol() != 0) return 1;
     if (TestVolumeAndPlacement() != 0) return 1;

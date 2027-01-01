@@ -231,9 +231,10 @@ bool AppState::UpdateResolvedModel()
 
 void AppState::ReloadSettings()
 {
-    m_pictureCheck.reset();
+    ForgetPicture();
     UpdateResolvedModel();
     PollWindowsHdr();
+    if (m_online && IsCompanion() && Config::KeepFreeSyncPicture()) RefreshBluetooth(true);
     Notify();
 }
 
@@ -256,6 +257,7 @@ void AppState::PollWindowsHdr()
     auto hdr = HdrMonitor::QueryWindowsHdrEnabled(target ? target->deviceName : L"");
     if (!target || !hdr)
     {
+        m_displayId.clear();
         // Monitor turned off or disconnected: reset baseline so power-on is not treated as an HDR toggle
         m_lastWindowsHdr.reset();
         if (modelChanged) Notify();
@@ -263,10 +265,12 @@ void AppState::PollWindowsHdr()
     }
 
     bool prevKnown = m_lastWindowsHdr.has_value();
+    m_displayId = target->deviceId;
     bool changed = prevKnown && (*m_lastWindowsHdr != *hdr);
     m_lastWindowsHdr = *hdr;
     bool stateChanged = modelChanged || (m_monitor.windowsHdr != *hdr);
     m_monitor.windowsHdr = *hdr;
+    if (m_wakePreset && !prevKnown) CheckPictureAfterWake();
 
     auto now = std::chrono::steady_clock::now();
     if (changed && m_online && !m_monitor.screenOff && now >= m_hdrAutoFollowSuppressUntil)
@@ -499,7 +503,7 @@ void AppState::PollOnce(GPro::MonitorState polled, bool needDeploy, bool full, u
 
 void AppState::DeviceChanged()
 {
-    m_pictureCheck.reset();
+    ForgetPicture();
     ++m_connection;
     StopBluetooth();
     auto mode = Config::Mode();
@@ -530,7 +534,7 @@ void AppState::DeviceChanged()
 
 void AppState::SwitchSource(int sourceId)
 {
-    m_pictureCheck.reset();
+    ForgetPicture();
     if (!GPro::IsValidSource(sourceId)) return;
     if (!m_online) return;
     m_monitor.source = sourceId;
@@ -671,13 +675,14 @@ void AppState::EnqueueVolume(int target, std::chrono::milliseconds debounce)
 
 void AppState::BeginBacklightDrag()
 {
+    ForgetPicture();
     m_draggingBacklight = true;
     m_backlightHoldUntil = std::chrono::steady_clock::time_point::max();
 }
 
 void AppState::SetBacklight(int target)
 {
-    m_pictureCheck.reset();
+    ForgetPicture();
     m_draggingBacklight = false;
     m_backlightHoldUntil = std::chrono::steady_clock::now() + kBacklightHoldAfterSet;
     int predicted = std::clamp(target, 1, 100);
@@ -751,9 +756,90 @@ void AppState::ToggleMute()
 
 // MARK: Extended Monitor Controls
 
-void AppState::ArmFreeSyncPicture(std::map<std::string, int> const& request, bool hdr, bool fromPreset)
+void AppState::ForgetPicture()
 {
     m_pictureCheck.reset();
+    m_wakePreset.reset();
+}
+
+void AppState::RememberPicture(Ble::Response const& reply)
+{
+    if (reply.command != Ble::Command::FullState || !reply.ok || reply.screenOff != false ||
+        m_displayId.empty() || !m_lastWindowsHdr || !Config::KeepFreeSyncPicture()) return;
+    m_wakePreset.reset();
+    auto const* preset = m_presets.FindById(m_presets.ActivePresetId());
+    if (!preset) return;
+    auto plan = GPro::FreeSyncPicture::VerifiedPreset(reply, *preset, m_effectiveModel, *m_lastWindowsHdr);
+    if (!plan) return;
+    m_wakePreset = std::make_shared<WakePreset>(WakePreset{ std::move(*plan), m_displayId, preset->id });
+    Log::Line(L"FreeSync: verified active preset for wake recovery");
+}
+
+void AppState::CheckPictureAfterWake()
+{
+    if (!m_wakePreset || m_pictureCheck || !m_online || !IsCompanion() ||
+        m_displayId.empty() || !Config::KeepFreeSyncPicture()) return;
+    if (m_displayId != m_wakePreset->display || m_wakePreset->preset != m_presets.ActivePresetId())
+    {
+        m_wakePreset.reset();
+        return;
+    }
+    m_pictureCheck = std::make_shared<PictureCheck>(
+        PictureCheck{ m_wakePreset->plan, {}, std::chrono::steady_clock::now(), false, 0, m_wakePreset });
+    Log::Line(L"FreeSync: checking verified preset after display wake or reconnect");
+}
+
+// A short TV suspend can leave both HDMI and the TCP socket connected. A
+// delayed STATE reply is a hint to check, never permission to write by itself.
+void AppState::ProbePictureWake()
+{
+    auto saved = m_wakePreset;
+    if (!saved || !m_online || !m_lan || !m_lanClient || saved->probing || m_bleStateInFlight ||
+        m_draggingBacklight || m_draggingVolume || m_displayId.empty()) return;
+    if (saved->display != m_displayId || saved->preset != m_presets.ActivePresetId() ||
+        !Config::KeepFreeSyncPicture()) { m_wakePreset.reset(); return; }
+    saved->probing = true;
+    auto sent = std::chrono::steady_clock::now();
+    // Do not publish a new UI snapshot or clear an unrelated command error on every probe.
+    m_lanClient->Send(Ble::Command::State, 0, [this, saved, sent](auto reply) {
+        saved->probing = false;
+        if (saved != m_wakePreset || m_pictureCheck || !reply || !reply->ok) return;
+        if (reply->screenOff == true) { saved->screenOff = true; return; }
+        if (std::exchange(saved->screenOff, false) ||
+            std::chrono::steady_clock::now() - sent >= std::chrono::seconds(2))
+            CheckPictureAfterWake();
+        else if (reply->source && reply->source != saved->plan.source)
+            m_wakePreset.reset();
+        else if (reply->pictureMode && reply->pictureMode != saved->plan.picture.at("picture_mode"))
+        {
+            // A very short suspend can fall entirely between probes. Only query
+            // an already configured, connected ADB endpoint on the same host.
+            auto address = Config::Normalize(Config::DeviceAddress().value_or(L""));
+            auto lan = Config::LanAddress().value_or(L"");
+            if (!address || address->substr(0, address->find(L':')) != lan.substr(0, lan.find(L':')))
+            {
+                m_wakePreset.reset();
+                return;
+            }
+            saved->probing = true;
+            auto self = shared_from_this();
+            std::thread([self, saved, address = *address] {
+                auto result = Adb::ShellOn(address, L"dumpsys power | grep 'mLastWakeTime='", 2000);
+                bool woke = result && GPro::FreeSyncPicture::RecentlyWoke(*result);
+                self->Post([self, saved, woke] {
+                    saved->probing = false;
+                    if (saved != self->m_wakePreset || self->m_pictureCheck) return;
+                    if (woke) self->CheckPictureAfterWake();
+                    else self->m_wakePreset.reset();
+                });
+            }).detach();
+        }
+    });
+}
+
+void AppState::ArmFreeSyncPicture(std::map<std::string, int> const& request, bool hdr, bool fromPreset)
+{
+    ForgetPicture();
     if (!m_online || !IsCompanion() || !Config::KeepFreeSyncPicture()) return;
     auto plan = GPro::FreeSyncPicture::Prepare(m_monitor, m_effectiveModel, request, hdr, fromPreset);
     if (!plan) return;
@@ -767,11 +853,11 @@ void AppState::ArmFreeSyncPicture(std::map<std::string, int> const& request, boo
         PictureCheck{ std::move(*plan), std::move(acmDevice), std::chrono::steady_clock::now() });
 }
 
-// Reuse the tray's HDR timer. No background polling when a transition is not in progress.
+// Reuse the tray's HDR timer. Only request FULLSTATE during a bounded check.
 void AppState::TickFreeSyncPicture()
 {
     auto check = m_pictureCheck;
-    if (!check) return;
+    if (!check) { ProbePictureWake(); return; }
     auto elapsed = std::chrono::steady_clock::now() - check->start;
     if (!m_online || !IsCompanion() || elapsed > std::chrono::seconds(22) || !Config::KeepFreeSyncPicture())
     {
@@ -779,10 +865,18 @@ void AppState::TickFreeSyncPicture()
         return;
     }
     if (check->pending || elapsed < std::chrono::seconds(5)) return;
+    if (check->wake && (m_displayId.empty() || m_lastWindowsHdr != check->plan.hdr)) return;
     check->pending = true;
     SendBluetooth(Ble::Command::FullState, 0, [this, check](auto reply) {
         if (check != m_pictureCheck) return;
         check->pending = false;
+        if (check->wake && (check->wake != m_wakePreset || m_displayId != check->wake->display ||
+            check->wake->preset != m_presets.ActivePresetId() || m_lastWindowsHdr != check->plan.hdr ||
+            !Config::KeepFreeSyncPicture()))
+        {
+            ForgetPicture();
+            return;
+        }
         if (!reply || check->plan.model != m_effectiveModel || m_monitor.windowsHdr != check->plan.hdr ||
             std::chrono::steady_clock::now() - check->start > std::chrono::seconds(22))
         {
@@ -790,18 +884,42 @@ void AppState::TickFreeSyncPicture()
             return;
         }
         auto delta = check->plan.Difference(*reply);
-        if (!delta)
+        if (!delta || (check->wake && reply->isHdr != check->plan.hdr))
         {
-            m_pictureCheck.reset();
+            ForgetPicture();
             return;
         }
         ApplyBluetoothState(*reply);
+        if (check->plan.model != m_effectiveModel) { ForgetPicture(); return; }
         if (!check->acmDevice.empty() && HdrMonitor::SdrWideColor(std::exchange(check->acmDevice, {}), true))
             return; // A Windows color change can itself retrain HDMI.
+        if (check->wake)
+        {
+            if (delta->empty())
+            {
+                // Some firmware reports a good frame before switching to Game.
+                if (++check->cleanReads < 2 || std::chrono::steady_clock::now() - check->start <
+                    std::chrono::seconds(12)) return;
+                if (check->attempts) Log::Line(L"FreeSync: wake picture verified twice");
+            }
+            else
+            {
+                check->cleanReads = 0;
+                if ((!check->attempts || delta->count("picture_mode")) && !check->plan.GameFallback(*reply))
+                {
+                    if (!check->attempts && !delta->count("picture_mode") &&
+                        std::chrono::steady_clock::now() - check->start < std::chrono::seconds(12)) return;
+                    ForgetPicture();
+                    return;
+                }
+                if (!check->attempts) Log::Line(L"FreeSync: restoring preset after wake into game mode");
+            }
+        }
         if (delta->empty() || ++check->attempts > 3)
         {
             if (!delta->empty()) Log::Line(L"FreeSync: picture readback still differs after retries");
             m_pictureCheck.reset();
+            RememberPicture(*reply);
             return;
         }
         auto mode = delta->find("picture_mode");
@@ -824,7 +942,7 @@ void AppState::SetParam(std::string const& key, int value)
     if (!m_online) return;
 
     if (key == "freesync") ArmFreeSyncPicture({ { key, value ? 1 : 0 } }, m_monitor.EffectiveHdr(), false);
-    else if (key == "mode_320" || GPro::IsPictureKey(key)) m_pictureCheck.reset();
+    else if (key == "mode_320" || GPro::IsPictureKey(key)) ForgetPicture();
 
     int effectiveVal = value;
     if (key == "picture_mode")
@@ -892,7 +1010,7 @@ void AppState::SetParam(std::string const& key, int value)
 
 void AppState::SetColorGains(int r, int g, int b)
 {
-    m_pictureCheck.reset();
+    ForgetPicture();
     if (!m_online) return;
     m_monitor.colorTemp = 3;
     m_monitor.redGain = std::clamp(r, 524, 1524);
@@ -993,7 +1111,7 @@ void AppState::SendRemoteKey(std::string const& keycode)
 
 void AppState::ResetPictureMode()
 {
-    m_pictureCheck.reset();
+    ForgetPicture();
     if (!m_online) return;
     if (IsCompanion())
     {
@@ -1288,7 +1406,7 @@ void AppState::CyclePreset()
 
 void AppState::RestoreBaseline()
 {
-    m_pictureCheck.reset();
+    ForgetPicture();
     auto gen = ++m_presetApplyGeneration;
     auto const& base = m_presets.Baseline();
     if (!base)
@@ -1414,6 +1532,7 @@ void AppState::ApplyPresetPayload(
 
 void AppState::CaptureNewPreset(std::string const& name)
 {
+    ForgetPicture();
     bool isHdr = m_monitor.EffectiveHdr();
     GPro::PresetOptions opts{ true, true, true, true, false, false };
     auto id = m_presets.CreateFromSnapshot(name, m_monitor, isHdr, opts, m_effectiveModel);
@@ -1424,6 +1543,7 @@ void AppState::CaptureNewPreset(std::string const& name)
 
 void AppState::UpdatePresetSlot(std::string const& id)
 {
+    ForgetPicture();
     bool isHdr = m_monitor.EffectiveHdr();
     if (!m_presets.UpdateSlotFromSnapshot(id, m_monitor, isHdr, m_effectiveModel)) return;
     PersistPresets();
@@ -1435,7 +1555,7 @@ void AppState::UpdatePresetSlot(std::string const& id)
 
 void AppState::ReplacePresetsFromJson(std::string const& jsonText)
 {
-    m_pictureCheck.reset();
+    ForgetPicture();
     if (m_presets.LoadFromJson(jsonText))
     {
         PersistPresets();
@@ -1649,9 +1769,14 @@ void AppState::BluetoothStatus(Ble::Status status)
     m_bleError = Ble::Error::None;
     m_online = status == Ble::Status::Ready;
     if (!m_online) m_pictureCheck.reset();
-    if (m_online) RefreshBluetooth(true);
+    if (m_online)
+    {
+        CheckPictureAfterWake();
+        RefreshBluetooth(true);
+    }
     else
     {
+        if (m_wakePreset) m_wakePreset->probing = false;
         CancelBluetoothVolume();
         m_bleVolumeInFlight = m_bleStateInFlight = m_bleBacklightInFlight = false;
         m_bleMutePending = 0;
@@ -1746,6 +1871,8 @@ void AppState::ApplyBluetoothState(Ble::Response const& response)
     UpdateResolvedModel();
     m_monitor.windowsHdr = prev.windowsHdr;
     RestoreHeldParams(prev, now);
+    if (prev.screenOff && response.screenOff == false) CheckPictureAfterWake();
+    if (!m_pictureCheck) RememberPicture(response);
 
     if (response.backlight)
     {

@@ -14,6 +14,53 @@ namespace GPro
         MonitorModel model;
         std::map<std::string, int> picture;
 
+        // Android reports elapsed time within the same boot, independent of PC clock/time zone.
+        static bool RecentlyWoke(std::wstring_view line)
+        {
+            auto start = line.find(L"mLastWakeTime=");
+            if (start == line.npos) return false;
+            start = line.find(L'(', start);
+            if (start == line.npos) return false;
+            auto end = line.find(L" ms ago)", ++start);
+            if (end == line.npos || end == start || end - start > 5) return false;
+            int ms = 0;
+            for (auto c : line.substr(start, end - start))
+            {
+                if (c < L'0' || c > L'9') return false;
+                ms = 10 * ms + (c - L'0');
+            }
+            return ms <= 12000;
+        }
+
+        // The active preset ID alone does not prove it was applied on this input.
+        // Anchor wake recovery to a matching, live readback, never a saved source.
+        static std::optional<FreeSyncPicture> VerifiedPreset(
+            Ble::Response const& r, PresetGroup const& preset, MonitorModel model, bool hdr)
+        {
+            if (!r.source || !IsValidSource(*r.source) || !r.mode320 || r.freesync != 1 ||
+                r.isHdr != hdr || !r.sharpness || !(hdr ? preset.hdrPicture : preset.sdrPicture).populated)
+                return std::nullopt;
+            auto payload = ComposePresetPayload(preset, hdr, model);
+            auto matches = [&](char const* key, int value) {
+                auto it = payload.find(key);
+                return it == payload.end() || it->second == value;
+            };
+            if (!preset.options.picture || !matches("source", *r.source) || !matches("mode_320", *r.mode320) ||
+                !matches("freesync", 1) || !payload.count("picture_mode") ||
+                IsGamePictureMode(payload.at("picture_mode"))) return std::nullopt;
+            FreeSyncPicture plan{ *r.source, 1, *r.mode320, hdr, model, ComposePictureSlotPayload(preset, hdr, model) };
+            auto delta = plan.Difference(r);
+            if (!delta || !delta->empty()) return std::nullopt;
+            return plan;
+        }
+
+        // A wake signal is not a reason to undo a manual slider adjustment.
+        // Only enter the repair phase on the firmware's standard game fallback.
+        bool GameFallback(Ble::Response const& r) const
+        {
+            return r.isHdr == hdr && r.pictureMode == (hdr ? 16 : 10) && Difference(r).has_value();
+        }
+
         static std::optional<FreeSyncPicture> Prepare(
             MonitorState const& before, MonitorModel model,
             std::map<std::string, int> const& request, bool hdr, bool fromPreset)

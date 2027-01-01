@@ -57,6 +57,7 @@ public:
 
     // Windows HDR/SDR polling (called on timer & WM_DISPLAYCHANGE)
     void PollWindowsHdr();
+    void CheckPictureAfterWake();
     void TickFreeSyncPicture();
 
     // Volume key takeover
@@ -128,6 +129,19 @@ private:
     bool UpdateResolvedModel();
 
     void ArmFreeSyncPicture(std::map<std::string, int> const& request, bool hdr, bool fromPreset);
+    void ForgetPicture();
+    void RememberPicture(Ble::Response const& response);
+    void ProbePictureWake();
+    struct WakePreset
+    {
+        GPro::FreeSyncPicture plan;
+        std::wstring display;
+        std::string preset;
+        bool probing{ false };
+        bool screenOff{ false };
+    };
+    std::shared_ptr<WakePreset> m_wakePreset;
+    std::wstring m_displayId;
     struct PictureCheck
     {
         GPro::FreeSyncPicture plan;
@@ -135,6 +149,8 @@ private:
         std::chrono::steady_clock::time_point start;
         bool pending{ false };
         int attempts{ 0 };
+        std::shared_ptr<WakePreset> wake;
+        int cleanReads{ 0 };
     };
     std::shared_ptr<PictureCheck> m_pictureCheck;
 
