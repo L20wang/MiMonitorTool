@@ -89,7 +89,7 @@
 
 1. **下载并启动客户端**：前往 [GitHub Releases](https://github.com/lingjiameng/MiMonitorTool/releases) 下载最新版本：
    - **Windows**：安装 `GProControl-*-Windows-x64-Setup.exe`（或解压便携版 `GProControl-*-Windows-x64.zip` 运行 `GProControl.exe`）。
-   - **macOS**：打开通用包 `GProControl-*-macOS-universal.dmg`，将 `GProControl.app` 拖入「应用程序」并启动（首次打开若提示无法验证开发者，右键点「打开」放行一次即可）。
+   - **macOS**：打开通用包 `GProControl-*-macOS-universal.dmg`，将 `GProControl.app` 拖入「应用程序」并启动（由于未做 Apple 付费公证，首次打开被拦截时请前往 **「系统设置 → 隐私与安全性」点击「仍要打开」**，或在终端执行 `xattr -cr /Applications/GProControl.app` 解除隔离）。
 2. **显示器开启一次「网络 ADB 调试」**：用遥控器进入显示器设置 → **关于** → 连续点击 **「产品型号」** 开启开发者模式 → 打开 **网络 ADB 调试**（仅首次一键安装/升级伴侣 App 时需要，装完可随时关闭）。
 3. **一键安装伴侣 App 并自动连接**：
    - 点击任务栏 / 菜单栏图标 → **「设置与预设...」** → 保持 **「局域网直连（推荐）」**；
@@ -168,9 +168,17 @@
 </details>
 
 <details>
-<summary><b>Q5：macOS 首次打开提示“无法验证开发者”？</b></summary>
+<summary><b>Q5：macOS 打开时提示“无法验证开发者”或“已损坏，无法打开”怎么办？</b></summary>
 
-macOS 通用包采用持久自签名证书（未经 Apple 付费公证），首次打开请右键点击 `GProControl.app` 选择「打开」（或在「系统设置 → 隐私与安全性」点击「仍要打开」）。放行一次后即可正常使用，后续升级同签名版本无需重复授权。
+macOS 通用包采用免费持久自签名证书（未经 Apple 付费公证），从浏览器下载的新版本会被系统打上隔离标记，在 macOS 15 / 26 上首次打开会被 Gatekeeper 拦截（不是安装包损坏）。任选以下一种方式放行一次即可：
+
+1. **系统设置放行**：双击触发一次拦截弹窗后，打开 **「系统设置 → 隐私与安全性」**，滚动到最下方点击 **「仍要打开」** 并输入密码确认。
+2. **终端一行命令解除隔离（推荐，最省事）**：
+   ```bash
+   xattr -cr /Applications/GProControl.app
+   ```
+
+> 说明：通过浏览器下载每个新版本后首次启动都需按上述方式放行一次；由于安装包使用固定自签名证书，已授予的蓝牙与辅助功能等系统权限在升级后会自动保留，无需重新授权。
 </details>
 
 <details>
