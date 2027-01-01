@@ -59,11 +59,11 @@ struct RemotePanelView: View {
             }
 
             Text(state.online ? "置顶窗口 · 支持方向键 / 回车 / Esc" : "显示器未连接")
-                .font(.system(size: 10.5))
+                .font(.system(size: 11.5))
                 .foregroundStyle(state.online ? Color.secondary : Color.orange)
         }
         .padding(14)
-        .frame(width: 264)
+        .frame(width: 268)
     }
 }
 
@@ -76,9 +76,9 @@ private struct RemoteDpadButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 15, weight: .semibold))
+                .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(.primary)
-                .frame(width: 52, height: 42)
+                .frame(width: 54, height: 44)
                 .background(
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .fill(isHovered && !disabled ? GProTheme.subtleHoverFill : GProTheme.subtleFill)
@@ -104,16 +104,12 @@ private struct RemoteOkButton: View {
     var body: some View {
         Button(action: action) {
             Text("OK")
-                .font(.system(size: 13.5, weight: .bold))
-                .foregroundStyle(Color.accentColor)
-                .frame(width: 58, height: 58)
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(Color.white)
+                .frame(width: 60, height: 60)
                 .background(
                     Circle()
-                        .fill(Color.accentColor.opacity(isHovered && !disabled ? 0.28 : 0.18))
-                )
-                .overlay(
-                    Circle()
-                        .strokeBorder(Color.accentColor.opacity(0.55), lineWidth: 1)
+                        .fill(Color.accentColor.opacity(isHovered && !disabled ? 0.92 : 0.82))
                 )
                 .contentShape(Circle())
         }
@@ -136,14 +132,14 @@ private struct RemoteActionButton: View {
         Button(action: action) {
             VStack(spacing: 4) {
                 Image(systemName: icon)
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(tint ?? .primary)
                 Text(title)
-                    .font(.system(size: 10, weight: .medium))
+                    .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity)
-            .frame(height: 44)
+            .frame(height: 46)
             .background(
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
                     .fill(

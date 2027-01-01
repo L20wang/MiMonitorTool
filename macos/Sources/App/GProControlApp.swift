@@ -51,9 +51,9 @@ final class FloatingWindows {
             self?.settingsWindow?.close()
         })
         let win = NSWindow(contentViewController: host)
-        win.title = "GProControl 设置"
+        win.title = "设置与预设管理 · GProControl"
         win.styleMask = [.titled, .closable, .miniaturizable]
-        win.setContentSize(NSSize(width: 620, height: 590))
+        win.setContentSize(NSSize(width: 580, height: 620))
         win.center()
         win.isReleasedWhenClosed = false
         settingsWindow = win

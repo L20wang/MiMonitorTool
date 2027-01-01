@@ -32,41 +32,36 @@ struct SettingsView: View {
     @State private var pending4kAction: Bool? = nil // true = enable 4K, false = reset 1080p
 
     private let tabs: [GProTabItem] = [
-        GProTabItem(0, title: "连接设置", icon: "wifi"),
-        GProTabItem(1, title: "预设组管理", icon: "sparkles"),
-        GProTabItem(2, title: "联动与系统", icon: "gearshape"),
-        GProTabItem(3, title: "TV 专区", icon: "tv"),
+        GProTabItem(0, title: "连接设置"),
+        GProTabItem(1, title: "预设组管理"),
+        GProTabItem(2, title: "联动与系统"),
+        GProTabItem(3, title: "TV 专区"),
     ]
 
     var body: some View {
         VStack(spacing: 12) {
             GProTabBar(items: tabs, selection: $selectedTab)
 
-            Group {
-                if selectedTab == 1 {
-                    presetsTab
-                } else {
-                    ScrollView(.vertical, showsIndicators: true) {
-                        VStack(alignment: .leading, spacing: 12) {
-                            switch selectedTab {
-                            case 0: connectionTab
-                            case 2: systemTab
-                            default: tvZoneTab
-                            }
-                        }
-                        .padding(.vertical, 2)
-                        .padding(.trailing, 2)
+            ScrollView(.vertical, showsIndicators: true) {
+                VStack(alignment: .leading, spacing: 12) {
+                    switch selectedTab {
+                    case 0: connectionTab
+                    case 1: presetsTab
+                    case 2: systemTab
+                    default: tvZoneTab
                     }
                 }
+                .padding(.vertical, 2)
+                .padding(.trailing, 4)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             if !errorMsg.isEmpty {
                 HStack(spacing: 6) {
                     Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 11))
+                        .font(.system(size: 12))
                     Text(errorMsg)
-                        .font(.system(size: 11.5))
+                        .font(.system(size: 12.5))
                 }
                 .foregroundStyle(.red)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -76,20 +71,20 @@ struct SettingsView: View {
 
             HStack {
                 Text("GProControl v\(state.currentVersion)")
-                    .font(.system(size: 11))
+                    .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                 Spacer()
                 Button("关闭") { onClose() }
                     .keyboardShortcut("w", modifiers: .command)
                 if selectedTab == 0 {
-                    Button("保存并重连") { saveConnection() }
+                    Button("保存连接设置") { saveConnection(closeAfter: true) }
                         .buttonStyle(.borderedProminent)
                         .keyboardShortcut(.defaultAction)
                 }
             }
         }
         .padding(16)
-        .frame(width: 620, height: 590)
+        .frame(width: 580, height: 620)
         .onAppear { syncFromConfig() }
         .onChange(of: state.settingsOpenNonce) { _ in syncFromConfig() }
     }
@@ -122,87 +117,64 @@ struct SettingsView: View {
 
     private var connectionTab: some View {
         VStack(alignment: .leading, spacing: 12) {
-            GProCard {
-                GProSectionHeader("显示器型号", icon: "display")
-                Picker("显示器型号", selection: $modelOverride) {
+            VStack(alignment: .leading, spacing: 5) {
+                Text("显示器型号（支持自动识别或手动指定）")
+                    .font(.system(size: 13, weight: .semibold))
+                Picker("", selection: $modelOverride) {
                     ForEach(MonitorModel.allCases) { m in
                         Text(m.pickerLabel).tag(m)
                     }
                 }
+                .pickerStyle(.menu)
                 .labelsHidden()
+                .frame(maxWidth: .infinity)
                 .onChange(of: modelOverride) { newValue in
                     Config.monitorModelOverride = newValue
                     state.reloadSettings()
                 }
                 Text("当前自动识别：\(state.detectedModelDetail)")
-                    .font(.system(size: 11))
+                    .font(.system(size: 12))
                     .foregroundStyle(.secondary)
             }
 
-            GProCard {
-                GProSectionHeader("连接方式与地址", icon: "network")
-                Picker("连接方式", selection: $mode) {
+            VStack(alignment: .leading, spacing: 5) {
+                Text("连接方式")
+                    .font(.system(size: 13, weight: .semibold))
+                Picker("", selection: $mode) {
                     ForEach(ConnectionMode.allCases) { m in
                         Text(m.label).tag(m)
                     }
                 }
-                .pickerStyle(.segmented)
+                .pickerStyle(.menu)
                 .labelsHidden()
+                .frame(maxWidth: .infinity)
+            }
 
-                if mode == .lan {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("显示器局域网地址").font(.system(size: 11.5, weight: .medium)).foregroundStyle(.secondary)
-                        HStack(spacing: 8) {
-                            TextField("IP 地址或 IP:端口（如 192.168.1.100）", text: $lanAddress)
-                                .textFieldStyle(.roundedBorder)
-                            Button(state.scanningLan ? "搜索中..." : "自动发现") {
-                                state.discoverLanDevices()
-                            }
-                            .disabled(state.scanningLan)
-                        }
-                        if !state.discoveredLan.isEmpty {
-                            HStack(spacing: 6) {
-                                ForEach(state.discoveredLan) { dev in
-                                    GProSmallPillButton("\(dev.model) (\(dev.endpoint))", icon: "checkmark.circle") {
-                                        lanAddress = dev.endpoint
-                                        installIp = dev.ip
-                                        tvAdbAddress = dev.ip
-                                    }
-                                }
-                            }
-                        }
+            if mode == .lan {
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack {
+                        Text("显示器局域网地址")
+                            .font(.system(size: 13, weight: .semibold))
+                        Spacer()
+                        Text("同局域网直连伴侣 App · 默认端口 27892")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
                     }
-                }
-
-                if mode == .lan || mode == .bluetooth {
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text("伴侣 App 配对 Token").font(.system(size: 11.5, weight: .medium)).foregroundStyle(.secondary)
-                        SecureField("在显示器伴侣 App 首页查看，或由下方一键安装自动同步", text: $token)
+                    HStack(spacing: 8) {
+                        TextField("IP 地址或 IP:端口（如 192.168.1.100）", text: $lanAddress)
                             .textFieldStyle(.roundedBorder)
-                    }
-                }
-
-                if mode == .adb {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("显示器无线 ADB 地址").font(.system(size: 11.5, weight: .medium)).foregroundStyle(.secondary)
-                        HStack(spacing: 8) {
-                            TextField("如 192.168.1.100:5555", text: $adbAddress)
-                                .textFieldStyle(.roundedBorder)
-                            Button(state.scanningAdb ? "扫描中..." : "扫描局域网") {
-                                state.scanAdbDevices { first in
-                                    if let first, adbAddress.trimmingCharacters(in: .whitespaces).isEmpty {
-                                        adbAddress = first
-                                    }
-                                }
-                            }
-                            .disabled(state.scanningAdb)
+                        Button(state.scanningLan ? "搜索中..." : "自动发现") {
+                            state.discoverLanDevices()
                         }
-                        if !state.discoveredAdb.isEmpty {
-                            HStack(spacing: 6) {
-                                ForEach(state.discoveredAdb, id: \.self) { addr in
-                                    GProSmallPillButton(addr, icon: "display") {
-                                        adbAddress = addr
-                                    }
+                        .disabled(state.scanningLan)
+                    }
+                    if !state.discoveredLan.isEmpty {
+                        HStack(spacing: 6) {
+                            ForEach(state.discoveredLan) { dev in
+                                GProSmallPillButton("\(dev.model) (\(dev.endpoint))", icon: "checkmark.circle") {
+                                    lanAddress = dev.endpoint
+                                    installIp = dev.ip
+                                    tvAdbAddress = dev.ip
                                 }
                             }
                         }
@@ -211,10 +183,63 @@ struct SettingsView: View {
             }
 
             if mode == .lan || mode == .bluetooth {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("伴侣 App 配对 Token")
+                        .font(.system(size: 13, weight: .semibold))
+                    SecureField("在显示器伴侣 App 首页查看，或由下方一键安装自动同步", text: $token)
+                        .textFieldStyle(.roundedBorder)
+                }
+            }
+
+            if mode == .adb {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("显示器无线 ADB 地址")
+                        .font(.system(size: 13, weight: .semibold))
+                    HStack(spacing: 8) {
+                        TextField("如 192.168.1.100:5555", text: $adbAddress)
+                            .textFieldStyle(.roundedBorder)
+                        Button(state.scanningAdb ? "扫描中..." : "扫描局域网") {
+                            state.scanAdbDevices { first in
+                                if let first, adbAddress.trimmingCharacters(in: .whitespaces).isEmpty {
+                                    adbAddress = first
+                                }
+                            }
+                        }
+                        .disabled(state.scanningAdb)
+                    }
+                    if !state.discoveredAdb.isEmpty {
+                        HStack(spacing: 6) {
+                            ForEach(state.discoveredAdb, id: \.self) { addr in
+                                GProSmallPillButton(addr, icon: "display") {
+                                    adbAddress = addr
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(state.online ? Color.green : Color.orange)
+                    .frame(width: 8, height: 8)
+                Text("连接状态：\(state.statusSummary)")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("应用并重连") {
+                    saveConnection(closeAfter: false)
+                }
+                .buttonStyle(.bordered)
+            }
+            .padding(.vertical, 2)
+
+            if mode == .lan || mode == .bluetooth {
                 GProCard {
-                    GProSectionHeader("首次使用 / 升级：通过 ADB 一键安装显示器伴侣 App", icon: "square.and.arrow.down")
-                    Text("已内置官方 ADB。在显示器「设置 → 关于 → 连续点击产品型号」开启开发者模式并打开「网络 ADB 调试」后，扫描或填入 IP 一键安装并自动配对。")
-                        .font(.system(size: 11))
+                    Text("首次使用 / 升级：通过 ADB 一键安装显示器伴侣 App")
+                        .font(.system(size: 13, weight: .semibold))
+                    Text("已内置官方 ADB。在显示器「设置 → 关于 → 连续点击产品型号」开启开发者模式并打开「网络 ADB 调试」后，扫描或填入 IP 一键安装，将自动推送安装伴侣 App 并同步 Token。")
+                        .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                     HStack(spacing: 8) {
                         TextField("显示器 IP（如 192.168.1.100）", text: $installIp)
@@ -234,10 +259,10 @@ struct SettingsView: View {
                         .disabled(state.installingCompanion || installIp.trimmingCharacters(in: .whitespaces).isEmpty)
                     }
                     if !state.discoveredAdb.isEmpty {
-                        HStack(spacing: 6) {
+                        VStack(alignment: .leading, spacing: 5) {
                             ForEach(state.discoveredAdb, id: \.self) { addr in
                                 let ipOnly = String(addr.split(separator: ":").first ?? "")
-                                GProSmallPillButton("选择 \(addr)", icon: "display") {
+                                GProSmallPillButton("发现设备：\(addr) — 点击填入", icon: "display") {
                                     installIp = ipOnly
                                     tvAdbAddress = addr
                                 }
@@ -246,7 +271,7 @@ struct SettingsView: View {
                     }
                     if !state.installStatus.isEmpty {
                         Text(state.installStatus)
-                            .font(.system(size: 11))
+                            .font(.system(size: 12))
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -254,7 +279,7 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: - Tab 1: Preset Manager
+    // MARK: - Tab 1: Preset Manager (Windows-aligned Top-Bottom Layout)
 
     private var selectedPreset: PresetGroup? {
         state.presets.first(where: { $0.id == selectedPresetId })
@@ -265,51 +290,49 @@ struct SettingsView: View {
     }
 
     private var presetsTab: some View {
-        VStack(alignment: .leading, spacing: 9) {
+        VStack(alignment: .leading, spacing: 10) {
             if state.effectiveModel == .auto {
                 HStack(spacing: 8) {
                     Image(systemName: "info.circle.fill")
                         .foregroundStyle(Color.accentColor)
                     Text("暂未自动识别到显示器型号，建议先连接显示器或在「连接设置」中手动指定型号。")
-                        .font(.system(size: 11))
+                        .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                     Spacer()
                     Button("前往连接设置") { selectedTab = 0 }
-                        .controlSize(.small)
                 }
-                .padding(8)
+                .padding(9)
                 .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.accentColor.opacity(0.08)))
             }
 
-            // 2-row Windows-aligned Toolbar
-            GProCard(padding: 9) {
+            // Row 1 & Row 2 Action Toolbar
+            VStack(alignment: .leading, spacing: 7) {
                 HStack(spacing: 6) {
-                    GProSmallPillButton(showNewPresetRow ? "取消新建" : "快照新建", icon: "plus", prominent: true, disabled: !state.online) {
+                    GProSmallPillButton(showNewPresetRow ? "取消新建" : "+ 快照新建", prominent: true, disabled: !state.online) {
                         withAnimation(.easeInOut(duration: 0.14)) { showNewPresetRow.toggle() }
                     }
-                    GProSmallPillButton("覆盖当前槽位", icon: "camera.metering.center.weighted", disabled: !state.online || selectedPreset == nil) {
+                    GProSmallPillButton("覆盖当前槽位", disabled: !state.online || selectedPreset == nil) {
                         if let p = selectedPreset, state.overwritePresetSlot(id: p.id) {
                             let slotName = state.monitor.effectiveHdr ? "HDR" : "SDR"
                             showPresetFeedback("已用当前显示器状态覆盖「\(p.name)」的 \(slotName) 槽位。")
                         }
                     }
-                    GProSmallPillButton("应用", icon: "play.fill", disabled: !state.online || selectedPreset == nil) {
+                    GProSmallPillButton("应用", disabled: !state.online || selectedPreset == nil) {
                         if let p = selectedPreset { state.applyPreset(id: p.id) }
                     }
-                    GProSmallPillButton("克隆", icon: "doc.on.doc", disabled: selectedPreset == nil) {
+                    GProSmallPillButton("克隆", disabled: selectedPreset == nil) {
                         if let p = selectedPreset, let copy = state.clonePreset(id: p.id) {
                             selectedPresetId = copy.id
                             showPresetFeedback("已克隆为「\(copy.name)」。")
                         }
                     }
-                    GProSmallPillButton("上移", icon: "arrow.up", disabled: (selectedPresetIndex ?? 0) <= 0) {
+                    GProSmallPillButton("↑", disabled: (selectedPresetIndex ?? 0) <= 0) {
                         if let p = selectedPreset { state.movePreset(id: p.id, offset: -1) }
                     }
-                    GProSmallPillButton("下移", icon: "arrow.down", disabled: selectedPresetIndex == nil || (selectedPresetIndex ?? 0) >= state.presets.count - 1) {
+                    GProSmallPillButton("↓", disabled: selectedPresetIndex == nil || (selectedPresetIndex ?? 0) >= state.presets.count - 1) {
                         if let p = selectedPreset { state.movePreset(id: p.id, offset: 1) }
                     }
-                    Spacer(minLength: 2)
-                    GProSmallPillButton("删除", icon: "trash", disabled: selectedPreset == nil) {
+                    GProSmallPillButton("删除", destructive: true, disabled: selectedPreset == nil) {
                         if let p = selectedPreset {
                             let idx = selectedPresetIndex ?? 0
                             state.deletePreset(id: p.id)
@@ -322,13 +345,14 @@ struct SettingsView: View {
                             showPresetFeedback("已删除预设「\(p.name)」。")
                         }
                     }
+                    Spacer(minLength: 0)
                 }
 
                 HStack(spacing: 6) {
-                    GProSmallPillButton("复制分享码", icon: "square.and.arrow.up", disabled: selectedPreset == nil) {
+                    GProSmallPillButton("复制分享码", disabled: selectedPreset == nil) {
                         if let p = selectedPreset { copyShareCode(for: p) }
                     }
-                    GProSmallPillButton("导入分享码", icon: "square.and.arrow.down") {
+                    GProSmallPillButton("导入分享码") {
                         showShareImport.toggle()
                         if showShareImport && shareCodeInput.isEmpty,
                            let clip = NSPasteboard.general.string(forType: .string),
@@ -336,270 +360,495 @@ struct SettingsView: View {
                             shareCodeInput = clip
                         }
                     }
-                    GProSmallPillButton("导出文件", icon: "doc.badge.arrow.up", disabled: state.presets.isEmpty) {
+                    GProSmallPillButton("导出文件", disabled: state.presets.isEmpty) {
                         exportPresetsFile()
                     }
-                    GProSmallPillButton("导入文件", icon: "folder") {
+                    GProSmallPillButton("导入文件") {
                         importPresetsFile()
                     }
                     Spacer()
                 }
+            }
 
-                if showNewPresetRow {
-                    HStack(spacing: 8) {
-                        TextField("输入新预设名称（留空自动命名）", text: $newPresetName)
-                            .textFieldStyle(.roundedBorder)
-                            .controlSize(.small)
-                        Button("保存快照") {
-                            let created = state.captureCurrentAsPreset(name: newPresetName.trimmingCharacters(in: .whitespacesAndNewlines))
-                            selectedPresetId = created.id
-                            newPresetName = ""
-                            showNewPresetRow = false
-                            showPresetFeedback("已新建预设「\(created.name)」。")
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
-                        .disabled(!state.online)
+            if showNewPresetRow {
+                HStack(spacing: 8) {
+                    TextField("输入新预设名称（留空自动命名）", text: $newPresetName)
+                        .textFieldStyle(.roundedBorder)
+                    Button("保存快照") {
+                        let created = state.captureCurrentAsPreset(name: newPresetName.trimmingCharacters(in: .whitespacesAndNewlines))
+                        selectedPresetId = created.id
+                        newPresetName = ""
+                        showNewPresetRow = false
+                        showPresetFeedback("已新建预设「\(created.name)」。")
                     }
-                    .padding(.top, 2)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!state.online)
                 }
+            }
 
-                if showShareImport {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("粘贴预设分享码（支持整段评论，也支持一次粘贴多条 GPROU:... 批量导入）")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                        TextEditor(text: $shareCodeInput)
-                            .font(.system(size: 11, design: .monospaced))
-                            .frame(height: 54)
-                            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.primary.opacity(0.15)))
-                        HStack(spacing: 8) {
-                            Button("确认导入") { importShareCode() }
-                                .buttonStyle(.borderedProminent)
-                                .controlSize(.small)
-                            Button("从剪贴板粘贴") {
-                                if let clip = NSPasteboard.general.string(forType: .string), !clip.isEmpty {
-                                    shareCodeInput = clip
-                                } else {
-                                    showPresetFeedback("剪贴板中没有文本内容。", isWarning: true)
-                                }
+            if showShareImport {
+                GProCard(padding: 10) {
+                    Text("粘贴预设分享码（支持整段评论，也支持一次粘贴多条 GPROU:... 批量导入）")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                    TextEditor(text: $shareCodeInput)
+                        .font(.system(size: 12, design: .monospaced))
+                        .frame(height: 60)
+                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.primary.opacity(0.15)))
+                    HStack(spacing: 8) {
+                        Button("确认导入") { importShareCode() }
+                            .buttonStyle(.borderedProminent)
+                        Button("从剪贴板粘贴") {
+                            if let clip = NSPasteboard.general.string(forType: .string), !clip.isEmpty {
+                                shareCodeInput = clip
+                            } else {
+                                showPresetFeedback("剪贴板中没有文本内容。", isWarning: true)
                             }
-                            .controlSize(.small)
-                            Button("取消") {
-                                shareCodeInput = ""
-                                showShareImport = false
-                            }
-                            .controlSize(.small)
-                            Spacer()
                         }
+                        Button("取消") {
+                            shareCodeInput = ""
+                            showShareImport = false
+                        }
+                        Spacer()
                     }
-                    .padding(.top, 4)
                 }
             }
 
             if !presetFeedback.isEmpty {
                 Text(presetFeedback)
-                    .font(.system(size: 11))
+                    .font(.system(size: 12))
                     .foregroundStyle(presetFeedbackIsError ? .red : (presetFeedbackIsWarning ? .orange : .green))
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 6)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
                     .background(
                         RoundedRectangle(cornerRadius: 7, style: .continuous)
                             .fill((presetFeedbackIsError ? Color.red : (presetFeedbackIsWarning ? Color.orange : Color.green)).opacity(0.10))
                     )
             }
 
-            // Master-Detail Split: Left List + Right Editor
-            HStack(alignment: .top, spacing: 10) {
-                GProCard(padding: 6) {
-                    if state.presets.isEmpty {
-                        VStack(spacing: 6) {
-                            Text("暂无预设")
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(.secondary)
-                            Text("点击上方「快照新建」或「导入分享码」添加。")
-                                .font(.system(size: 10.5))
-                                .foregroundStyle(.secondary)
-                                .multilineTextAlignment(.center)
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .padding(10)
-                    } else {
-                        ScrollView(.vertical, showsIndicators: true) {
-                            VStack(spacing: 4) {
-                                ForEach(state.presets) { preset in
-                                    PresetListRow(
-                                        preset: preset,
-                                        selected: selectedPresetId == preset.id,
-                                        isActive: state.activePresetId == preset.id
-                                    ) {
-                                        selectedPresetId = preset.id
-                                    }
-                                }
+            // Preset List Box (top section, matching Windows)
+            GProCard(padding: 6) {
+                if state.presets.isEmpty {
+                    Text("暂无预设，点击上方「+ 快照新建」或「导入分享码」添加。")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.vertical, 14)
+                } else {
+                    VStack(spacing: 3) {
+                        ForEach(state.presets) { preset in
+                            PresetListRow(
+                                preset: preset,
+                                selected: selectedPresetId == preset.id,
+                                isActive: state.activePresetId == preset.id
+                            ) {
+                                selectedPresetId = preset.id
                             }
                         }
                     }
                 }
-                .frame(width: 176)
-                .frame(maxHeight: .infinity)
-
-                GProCard(padding: 11) {
-                    if let preset = selectedPreset {
-                        ScrollView(.vertical, showsIndicators: true) {
-                            presetDetailEditor(preset)
-                                .padding(.trailing, 2)
-                        }
-                    } else {
-                        VStack {
-                            Spacer()
-                            Text("请在左侧选择一条预设进行编辑")
-                                .font(.system(size: 12))
-                                .foregroundStyle(.secondary)
-                            Spacer()
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .frame(maxHeight: .infinity)
+
+            // Full-width Preset Editor (bottom section, matching Windows)
+            if let preset = selectedPreset {
+                GProCard(padding: 12) {
+                    presetDetailEditor(preset)
+                }
+            }
         }
     }
 
     private func presetDetailEditor(_ preset: PresetGroup) -> some View {
         let isHdrSlot = editingSlotTab == 1
         let slotMap = isHdrSlot ? preset.hdr : preset.sdr
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Text("名称").font(.system(size: 11.5, weight: .medium)).foregroundStyle(.secondary)
-                TextField("预设名称", text: Binding(
-                    get: { preset.name },
-                    set: { newName in
-                        var copy = preset
-                        copy.name = newName
-                        state.updatePreset(copy)
-                    }
-                ))
-                .textFieldStyle(.roundedBorder)
-                .controlSize(.small)
+        let sharedMap = preset.shared
+
+        return VStack(alignment: .leading, spacing: 12) {
+            // Name + Quick Panel Visibility on the same row (matching Windows)
+            VStack(alignment: .leading, spacing: 5) {
+                Text("预设名称").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.secondary)
+                HStack(spacing: 12) {
+                    TextField("预设名称", text: Binding(
+                        get: { preset.name },
+                        set: { newName in
+                            var copy = preset
+                            copy.name = newName
+                            state.updatePreset(copy)
+                        }
+                    ))
+                    .textFieldStyle(.roundedBorder)
+
+                    Toggle("在首页快捷面板显示", isOn: Binding(
+                        get: { preset.showInQuickPanel != false },
+                        set: { show in
+                            var copy = preset
+                            copy.showInQuickPanel = show
+                            state.updatePreset(copy)
+                        }
+                    ))
+                    .font(.system(size: 12.5))
+                    .toggleStyle(.checkbox)
+                    .fixedSize()
+                }
             }
 
-            Toggle("在菜单栏首页「快捷」面板显示", isOn: Binding(
-                get: { preset.showInQuickPanel != false },
-                set: { show in
-                    var copy = preset
-                    copy.showInQuickPanel = show
-                    state.updatePreset(copy)
-                }
-            ))
-            .font(.system(size: 11.5))
-            .toggleStyle(.checkbox)
-
-            VStack(alignment: .leading, spacing: 5) {
-                Text("应用时覆盖的参数分组").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 4) {
+            // 6 Group Checkboxes
+            VStack(alignment: .leading, spacing: 6) {
+                Text("切换该预设时包含的参数大项：")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 6) {
                     Toggle("画面参数", isOn: presetOptionBinding(id: preset.id, keyPath: \.picture, fallback: true))
                     Toggle("320Hz/同步", isOn: presetOptionBinding(id: preset.id, keyPath: \.displaySync, fallback: false))
                     Toggle("游戏工具", isOn: presetOptionBinding(id: preset.id, keyPath: \.gameTools, fallback: false))
-                    Toggle("屏幕灯", isOn: presetOptionBinding(id: preset.id, keyPath: \.screenLight, fallback: false))
+                    Toggle(state.capabilities.hasBackRgbLight ? "氛围灯" : "屏幕灯", isOn: presetOptionBinding(id: preset.id, keyPath: \.screenLight, fallback: false))
                     Toggle("音频设置", isOn: presetOptionBinding(id: preset.id, keyPath: \.audio, fallback: false))
                     Toggle("信号源", isOn: presetOptionBinding(id: preset.id, keyPath: \.inputSource, fallback: false))
                 }
-                .font(.system(size: 11))
+                .font(.system(size: 12.5))
                 .toggleStyle(.checkbox)
             }
 
-            Divider().opacity(0.5)
-
-            GProTabBar(
-                items: [
-                    GProTabItem(0, title: "SDR 画面槽位"),
-                    GProTabItem(1, title: "HDR 画面槽位"),
-                ],
-                selection: $editingSlotTab
-            )
-
-            // Slot Parameters Editor
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    GProMenuPicker(
-                        title: "画面模式",
-                        selection: slotBinding(preset: preset, isHdr: isHdrSlot, key: "picture_mode", defaultValue: isHdrSlot ? 18 : 14),
-                        options: isHdrSlot
-                            ? [(18, "标准 (HDR)"), (16, "游戏 (HDR)"), (17, "电影 (HDR)")]
-                            : [(14, "标准"), (10, "游戏"), (9, "电影")]
+            // 1. Picture Parameters (SDR / HDR Slots)
+            if preset.options.picture {
+                presetSectionBox("画面参数（SDR / HDR 独立槽位）") {
+                    GProTabBar(
+                        items: [
+                            GProTabItem(0, title: "编辑 SDR 画面槽位"),
+                            GProTabItem(1, title: "编辑 HDR 画面槽位"),
+                        ],
+                        selection: $editingSlotTab
                     )
-                    GProMenuPicker(
-                        title: "精密控光",
-                        selection: slotBinding(preset: preset, isHdr: isHdrSlot, key: "local_dimming", defaultValue: isHdrSlot ? 3 : 2),
-                        options: [(0, "关"), (1, "低"), (2, "中"), (3, "高")]
-                    )
+
+                    HStack(spacing: 12) {
+                        GProPickerColumn(
+                            title: "画面模式",
+                            selection: slotBinding(preset: preset, isHdr: isHdrSlot, key: "picture_mode", defaultValue: isHdrSlot ? 18 : 14),
+                            options: isHdrSlot
+                                ? [(18, "标准 (HDR)"), (16, "游戏 (HDR)"), (17, "电影 (HDR)")]
+                                : [(14, "标准"), (10, "游戏"), (9, "电影")]
+                        )
+                        GProPickerColumn(
+                            title: "精密控光",
+                            selection: slotBinding(preset: preset, isHdr: isHdrSlot, key: "local_dimming", defaultValue: isHdrSlot ? 3 : 2),
+                            options: [(0, "关"), (1, "低"), (2, "中"), (3, "高")]
+                        )
+                    }
+
+                    HStack(spacing: 12) {
+                        GProPickerColumn(
+                            title: "色温",
+                            selection: slotBinding(preset: preset, isHdr: isHdrSlot, key: "color_temp", defaultValue: 1),
+                            options: [(0, "冷"), (1, "标准"), (2, "暖"), (8, "原色"), (3, "自定义")]
+                        )
+                        GProPickerColumn(
+                            title: "色域",
+                            selection: slotBinding(preset: preset, isHdr: isHdrSlot, key: "gamut", defaultValue: 0),
+                            options: [(0, "自动"), (3, "sRGB"), (6, "DCI-P3"), (4, "AdobeRGB"), (5, "BT2020"), (7, "BT709")]
+                        )
+                    }
+
+                    HStack(spacing: 12) {
+                        GProPickerColumn(
+                            title: "灰阶响应",
+                            selection: slotBinding(preset: preset, isHdr: isHdrSlot, key: "response_time", defaultValue: 2),
+                            options: [(1, "普通"), (2, "快速"), (3, "高速")]
+                        )
+                        GProPickerColumn(
+                            title: "运动补偿",
+                            selection: slotBinding(preset: preset, isHdr: isHdrSlot, key: "memc", defaultValue: 0),
+                            options: [(0, "关"), (1, "低"), (2, "中"), (3, "高")]
+                        )
+                    }
+
+                    if isHdrSlot {
+                        GProPickerColumn(
+                            title: "HDR 色调映射",
+                            selection: slotBinding(preset: preset, isHdr: true, key: "hdr_tone_mapping", defaultValue: 0),
+                            options: [(0, "HGIG"), (1, "层次"), (2, "动态"), (3, "明亮")]
+                        )
+                    }
+
+                    HStack(spacing: 12) {
+                        GProSwitchColumn(
+                            title: "自动光感",
+                            isOn: slotBoolBinding(preset: preset, isHdr: isHdrSlot, key: "light_sensor", defaultValue: false)
+                        )
+                        if state.capabilities.hasDynamicDefinition {
+                            GProSwitchColumn(
+                                title: "动态清晰度",
+                                isOn: slotBoolBinding(preset: preset, isHdr: isHdrSlot, key: "dynamic_definition", defaultValue: false)
+                            )
+                        } else {
+                            Spacer().frame(maxWidth: .infinity)
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        GProInlineSliderRow(
+                            title: "背光亮度",
+                            value: slotDoubleBinding(preset: preset, isHdr: isHdrSlot, key: "backlight", defaultValue: isHdrSlot ? 100 : 50),
+                            range: 1...100, display: "\(slotMap["backlight"] ?? (isHdrSlot ? 100 : 50))%"
+                        )
+                        GProInlineSliderRow(
+                            title: "黑色级别",
+                            value: slotDoubleBinding(preset: preset, isHdr: isHdrSlot, key: "black_level", defaultValue: 50),
+                            range: 0...100, display: "\(slotMap["black_level"] ?? 50)"
+                        )
+                        GProInlineSliderRow(
+                            title: "对比度",
+                            value: slotDoubleBinding(preset: preset, isHdr: isHdrSlot, key: "contrast", defaultValue: 50),
+                            range: 0...100, display: "\(slotMap["contrast"] ?? 50)"
+                        )
+                        GProInlineSliderRow(
+                            title: "饱和度",
+                            value: slotDoubleBinding(preset: preset, isHdr: isHdrSlot, key: "saturation", defaultValue: 50),
+                            range: 0...100, display: "\(slotMap["saturation"] ?? 50)"
+                        )
+                        GProInlineSliderRow(
+                            title: "色调",
+                            value: slotDoubleBinding(preset: preset, isHdr: isHdrSlot, key: "hue", defaultValue: 50),
+                            range: 0...100, display: "\(slotMap["hue"] ?? 50)"
+                        )
+                        GProInlineSliderRow(
+                            title: "锐度",
+                            value: slotDoubleBinding(preset: preset, isHdr: isHdrSlot, key: "sharpness", defaultValue: 0),
+                            range: 0...100, display: "\(slotMap["sharpness"] ?? 0)"
+                        )
+                    }
                 }
-
-                HStack(spacing: 8) {
-                    GProMenuPicker(
-                        title: "色温",
-                        selection: slotBinding(preset: preset, isHdr: isHdrSlot, key: "color_temp", defaultValue: 1),
-                        options: [(0, "冷"), (1, "标准"), (2, "暖"), (8, "原色"), (3, "自定义")]
-                    )
-                    GProMenuPicker(
-                        title: "色域",
-                        selection: slotBinding(preset: preset, isHdr: isHdrSlot, key: "gamut", defaultValue: 0),
-                        options: [(0, "自动"), (3, "sRGB"), (6, "DCI-P3"), (4, "AdobeRGB"), (5, "BT2020"), (7, "BT709")]
-                    )
-                }
-
-                HStack(spacing: 8) {
-                    GProMenuPicker(
-                        title: "灰阶响应",
-                        selection: slotBinding(preset: preset, isHdr: isHdrSlot, key: "response_time", defaultValue: 2),
-                        options: [(1, "普通"), (2, "快速"), (3, "高速")]
-                    )
-                    GProMenuPicker(
-                        title: "运动补偿",
-                        selection: slotBinding(preset: preset, isHdr: isHdrSlot, key: "memc", defaultValue: 0),
-                        options: [(0, "关"), (1, "低"), (2, "中"), (3, "高")]
-                    )
-                }
-
-                if isHdrSlot {
-                    GProMenuPicker(
-                        title: "HDR 色调映射",
-                        selection: slotBinding(preset: preset, isHdr: true, key: "hdr_tone_mapping", defaultValue: 0),
-                        options: [(0, "HGIG"), (1, "层次"), (2, "动态"), (3, "明亮")]
-                    )
-                }
-
-                GProSliderRow(
-                    title: "背光亮度", icon: "sun.max.fill",
-                    value: slotDoubleBinding(preset: preset, isHdr: isHdrSlot, key: "backlight", defaultValue: isHdrSlot ? 100 : 50),
-                    range: 1...100, display: "\(slotMap["backlight"] ?? (isHdrSlot ? 100 : 50))%"
-                )
-                GProSliderRow(
-                    title: "黑色级别", icon: "circle.lefthalf.filled",
-                    value: slotDoubleBinding(preset: preset, isHdr: isHdrSlot, key: "black_level", defaultValue: 50),
-                    range: 0...100, display: "\(slotMap["black_level"] ?? 50)"
-                )
-                GProSliderRow(
-                    title: "对比度", icon: "circle.righthalf.filled",
-                    value: slotDoubleBinding(preset: preset, isHdr: isHdrSlot, key: "contrast", defaultValue: 50),
-                    range: 0...100, display: "\(slotMap["contrast"] ?? 50)"
-                )
-                GProSliderRow(
-                    title: "饱和度", icon: "paintpalette",
-                    value: slotDoubleBinding(preset: preset, isHdr: isHdrSlot, key: "saturation", defaultValue: 50),
-                    range: 0...100, display: "\(slotMap["saturation"] ?? 50)"
-                )
-                GProSliderRow(
-                    title: "锐度", icon: "sparkles",
-                    value: slotDoubleBinding(preset: preset, isHdr: isHdrSlot, key: "sharpness", defaultValue: 0),
-                    range: 0...100, display: "\(slotMap["sharpness"] ?? 0)"
-                )
             }
-            .disabled(!preset.options.picture)
-            .opacity(preset.options.picture ? 1.0 : 0.45)
+
+            // 2. Display Sync (320Hz / FreeSync Pro)
+            if preset.options.displaySync {
+                presetSectionBox("320Hz / 刷新同步") {
+                    HStack(spacing: 12) {
+                        GProSwitchColumn(
+                            title: "320Hz 竞技模式",
+                            isOn: sharedBoolBinding(preset: preset, key: "mode_320", defaultValue: false)
+                        )
+                        GProSwitchColumn(
+                            title: "FreeSync Pro",
+                            isOn: sharedBoolBinding(preset: preset, key: "freesync", defaultValue: false)
+                        )
+                    }
+                }
+            }
+
+            // 3. Game Tools
+            if preset.options.gameTools {
+                presetSectionBox("游戏工具") {
+                    HStack(spacing: 12) {
+                        GProPickerColumn(
+                            title: "游戏准星",
+                            selection: sharedIntBinding(preset: preset, key: "crosshair", defaultValue: 0),
+                            options: [(0, "关"), (1, "准星 1"), (2, "准星 2"), (3, "准星 3"), (4, "准星 4"), (5, "准星 5")]
+                        )
+                        GProSwitchColumn(
+                            title: "动态准星",
+                            isOn: sharedBoolBinding(preset: preset, key: "dynamic_crosshair", defaultValue: false)
+                        )
+                    }
+
+                    HStack(spacing: 12) {
+                        GProPickerColumn(
+                            title: "狙击镜",
+                            selection: sharedIntBinding(preset: preset, key: "sniper_scope", defaultValue: 0),
+                            options: [(0, "关"), (1, "1.1x"), (3, "1.3x"), (5, "1.5x"), (7, "1.7x"), (10, "2.0x")]
+                        )
+                        GProSwitchColumn(
+                            title: "狙击夜视",
+                            isOn: sharedBoolBinding(preset: preset, key: "sniper_night", defaultValue: false)
+                        )
+                    }
+
+                    HStack(spacing: 12) {
+                        if state.capabilities.fpsBinaryOnly {
+                            GProSwitchColumn(
+                                title: "FPS 帧率显示",
+                                isOn: sharedBoolBinding(preset: preset, key: "fps_counter_legacy", defaultValue: false)
+                            )
+                        } else {
+                            GProPickerColumn(
+                                title: "FPS 计数器",
+                                selection: sharedIntBinding(preset: preset, key: "fps_counter", defaultValue: 0),
+                                options: [(0, "关"), (1, "刷新率"), (2, "柱状图")]
+                            )
+                        }
+                        if state.capabilities.hasGameTimer {
+                            GProPickerColumn(
+                                title: "游戏定时器",
+                                selection: sharedIntBinding(preset: preset, key: "game_timer", defaultValue: 0),
+                                options: [(0, "关"), (60, "1 分钟"), (300, "5 分钟"), (1800, "30 分钟"), (3600, "60 分钟")]
+                            )
+                        } else {
+                            Spacer().frame(maxWidth: .infinity)
+                        }
+                    }
+
+                    if state.capabilities.hasBlackStretch || state.capabilities.hasStopwatch {
+                        HStack(spacing: 12) {
+                            if state.capabilities.hasBlackStretch {
+                                GProPickerColumn(
+                                    title: "暗场增强 Pro",
+                                    selection: sharedIntBinding(preset: preset, key: "black_stretch", defaultValue: 0),
+                                    options: [(0, "关闭"), (1, "低"), (2, "中"), (3, "高")]
+                                )
+                            } else {
+                                Spacer().frame(maxWidth: .infinity)
+                            }
+                            if state.capabilities.hasStopwatch {
+                                GProSwitchColumn(
+                                    title: "屏幕秒表",
+                                    isOn: sharedBoolBinding(preset: preset, key: "stopwatch", defaultValue: false)
+                                )
+                            } else {
+                                Spacer().frame(maxWidth: .infinity)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 4. Screen Light / Back RGB Light
+            if preset.options.screenLight {
+                if state.capabilities.hasBackRgbLight {
+                    presetSectionBox("背部氛围灯") {
+                        let blMode = sharedMap["back_light_mode"] ?? 0
+                        HStack(spacing: 12) {
+                            GProPickerColumn(
+                                title: "氛围灯模式",
+                                selection: sharedIntBinding(preset: preset, key: "back_light_mode", defaultValue: 0),
+                                options: [(0, "关"), (1, "常亮"), (2, "呼吸"), (3, "七彩梦境"), (4, "七彩跑马灯"), (5, "屏幕同色")]
+                            )
+                            if blMode == 1 || blMode == 2 {
+                                GProPickerColumn(
+                                    title: "预设颜色",
+                                    selection: sharedIntBinding(preset: preset, key: "back_light_color", defaultValue: 0),
+                                    options: [
+                                        (0, "深蓝"), (1, "天蓝"), (2, "青色"), (3, "绿色"),
+                                        (4, "浅黄"), (5, "黄色"), (6, "橙黄"), (7, "橙红"),
+                                        (8, "红色"), (9, "玫红"), (10, "粉紫"), (11, "紫色"),
+                                    ]
+                                )
+                            } else {
+                                Spacer().frame(maxWidth: .infinity)
+                            }
+                        }
+                    }
+                } else {
+                    presetSectionBox("屏幕炫彩灯") {
+                        let lm = sharedMap["light_mode"] ?? 4
+                        HStack(spacing: 12) {
+                            GProPickerColumn(
+                                title: "灯效模式",
+                                selection: sharedIntBinding(preset: preset, key: "light_mode", defaultValue: 4),
+                                options: [(0, "照明"), (1, "氛围"), (2, "纯色"), (3, "七彩"), (4, "关")]
+                            )
+                            if lm == 0 {
+                                GProPickerColumn(
+                                    title: "照明色温",
+                                    selection: sharedIntBinding(preset: preset, key: "light_temp", defaultValue: 1),
+                                    options: [(2, "冷白"), (1, "标准"), (0, "暖光")]
+                                )
+                            } else if lm == 2 {
+                                GProPickerColumn(
+                                    title: "纯色预设",
+                                    selection: sharedIntBinding(preset: preset, key: "light_color", defaultValue: 0),
+                                    options: [(0, "青"), (1, "橙"), (2, "绿"), (3, "黄"), (4, "红")]
+                                )
+                            } else {
+                                Spacer().frame(maxWidth: .infinity)
+                            }
+                        }
+                        if lm == 0 || lm == 2 {
+                            let lb = sharedMap["light_brightness"] ?? 9
+                            GProInlineSliderRow(
+                                title: "灯效亮度",
+                                value: Binding(
+                                    get: { Double(lb + 1) },
+                                    set: { newVal in
+                                        var copy = preset
+                                        copy.shared["light_brightness"] = max(0, min(14, Int(newVal.rounded()) - 1))
+                                        state.updatePreset(copy)
+                                    }
+                                ),
+                                range: 1...15,
+                                display: "\(lb + 1)"
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 5. Audio Settings
+            if preset.options.audio {
+                presetSectionBox("音频设置") {
+                    var outputs: [(Int, String)] = [(0, "扬声器")]
+                    let _ = state.capabilities.hasEarc ? outputs.append((8, "HDMI eARC")) : ()
+                    let _ = outputs.append((5, "耳机孔"))
+                    HStack(spacing: 12) {
+                        GProPickerColumn(
+                            title: "声音输出",
+                            selection: sharedIntBinding(preset: preset, key: "sound_output", defaultValue: 0),
+                            options: outputs
+                        )
+                        GProSwitchColumn(
+                            title: "静音",
+                            isOn: sharedBoolBinding(preset: preset, key: "muted", defaultValue: false)
+                        )
+                    }
+                    let vol = sharedMap["volume"] ?? 30
+                    GProInlineSliderRow(
+                        title: "音量",
+                        value: Binding(
+                            get: { Double(vol) },
+                            set: { newVal in
+                                var copy = preset
+                                copy.shared["volume"] = max(0, min(100, Int(newVal.rounded())))
+                                state.updatePreset(copy)
+                            }
+                        ),
+                        range: 0...100,
+                        display: "\(vol)%"
+                    )
+                }
+            }
+
+            // 6. Input Source
+            if preset.options.inputSource {
+                presetSectionBox("信号源") {
+                    let sources = SourceItem.all
+                        .filter { $0.id != 30 || state.capabilities.hasUsbC }
+                        .map { ($0.id, $0.name) }
+                    GProPickerColumn(
+                        title: "目标信号源",
+                        selection: sharedIntBinding(preset: preset, key: "source", defaultValue: 29),
+                        options: sources
+                    )
+                }
+            }
         }
+    }
+
+    private func presetSectionBox<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Text(title)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.primary)
+            content()
+        }
+        .padding(11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(GProTheme.subtleFill)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(GProTheme.subtleBorder, lineWidth: 0.6)
+        )
     }
 
     private func slotBinding(preset: PresetGroup, isHdr: Bool, key: String, defaultValue: Int) -> Binding<Int> {
@@ -612,6 +861,23 @@ struct SettingsView: View {
                     copy.hdrPopulated = true
                 } else {
                     copy.sdr[key] = newVal
+                    copy.sdrPopulated = true
+                }
+                state.updatePreset(copy)
+            }
+        )
+    }
+
+    private func slotBoolBinding(preset: PresetGroup, isHdr: Bool, key: String, defaultValue: Bool) -> Binding<Bool> {
+        Binding(
+            get: { ((isHdr ? preset.hdr[key] : preset.sdr[key]) ?? (defaultValue ? 1 : 0)) != 0 },
+            set: { newVal in
+                var copy = preset
+                if isHdr {
+                    copy.hdr[key] = newVal ? 1 : 0
+                    copy.hdrPopulated = true
+                } else {
+                    copy.sdr[key] = newVal ? 1 : 0
                     copy.sdrPopulated = true
                 }
                 state.updatePreset(copy)
@@ -637,23 +903,48 @@ struct SettingsView: View {
         )
     }
 
+    private func sharedIntBinding(preset: PresetGroup, key: String, defaultValue: Int) -> Binding<Int> {
+        Binding(
+            get: { preset.shared[key] ?? defaultValue },
+            set: { newVal in
+                var copy = preset
+                copy.shared[key] = newVal
+                state.updatePreset(copy)
+            }
+        )
+    }
+
+    private func sharedBoolBinding(preset: PresetGroup, key: String, defaultValue: Bool) -> Binding<Bool> {
+        Binding(
+            get: { (preset.shared[key] ?? (defaultValue ? 1 : 0)) != 0 },
+            set: { newVal in
+                var copy = preset
+                copy.shared[key] = newVal ? 1 : 0
+                state.updatePreset(copy)
+            }
+        )
+    }
+
     // MARK: - Tab 2: Linkage & System
 
     private var systemTab: some View {
         VStack(alignment: .leading, spacing: 12) {
             GProCard {
-                GProSectionHeader("显示与按键联动", icon: "link")
+                Text("显示与按键联动")
+                    .font(.system(size: 13.5, weight: .semibold))
+
                 Toggle("macOS 外接屏切换 SDR / HDR 时自动应用当前预设对应槽位", isOn: Binding(
                     get: { Config.hdrAutoFollowPreset },
                     set: { Config.hdrAutoFollowPreset = $0; state.objectWillChange.send() }
                 ))
-                .font(.system(size: 12))
+                .font(.system(size: 13))
 
                 Divider().opacity(0.45)
 
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("键盘音量键控制模式").font(.system(size: 12, weight: .medium))
-                    Picker("键盘音量键控制模式", selection: Binding(
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("键盘音量键控制模式")
+                        .font(.system(size: 13, weight: .medium))
+                    Picker("", selection: Binding(
                         get: { Config.volumeKeyMode },
                         set: { mode in
                             if !state.setVolumeKeyMode(mode) && mode != .off {
@@ -667,36 +958,40 @@ struct SettingsView: View {
                             Text(m.displayName).tag(m)
                         }
                     }
+                    .pickerStyle(.menu)
                     .labelsHidden()
+                    .frame(maxWidth: .infinity)
                     Text("开启接管后，按住 Option 键可临时调节 Mac 系统音量。")
-                        .font(.system(size: 11))
+                        .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                 }
             }
 
             GProCard {
-                GProSectionHeader("系统与更新", icon: "arrow.triangle.2.circlepath")
+                Text("系统与更新")
+                    .font(.system(size: 13.5, weight: .semibold))
+
                 Toggle("登录时自动启动 GProControl", isOn: Binding(
                     get: { state.launchAtLogin },
                     set: { state.setLaunchAtLogin($0) }
                 ))
-                .font(.system(size: 12))
+                .font(.system(size: 13))
 
                 Toggle("启动时自动检查新版本（仅正式版）", isOn: Binding(
                     get: { Config.autoCheckUpdates },
                     set: { Config.autoCheckUpdates = $0; state.objectWillChange.send() }
                 ))
-                .font(.system(size: 12))
+                .font(.system(size: 13))
 
                 Divider().opacity(0.45)
 
                 HStack(spacing: 8) {
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: 3) {
                         Text("当前版本 v\(state.currentVersion)")
-                            .font(.system(size: 12.5, weight: .medium))
+                            .font(.system(size: 13, weight: .medium))
                         if !state.updateMessage.isEmpty {
                             Text(state.updateMessage)
-                                .font(.system(size: 11))
+                                .font(.system(size: 12))
                                 .foregroundStyle(state.updateStatus == .failed ? .red : .secondary)
                         }
                     }
@@ -716,19 +1011,22 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: - Tab 3: TV Zone
+    // MARK: - Tab 3: TV Zone (Aligned with Windows order: ADB -> 4K UI -> Third-Party APK)
 
     private var tvZoneTab: some View {
         VStack(alignment: .leading, spacing: 12) {
             GProCard {
-                GProSectionHeader("TV 系统 ADB 连接", icon: "cable.connector.horizontal") {
+                HStack {
+                    Text("TV 系统 ADB 连接")
+                        .font(.system(size: 13.5, weight: .semibold))
+                    Spacer()
                     GProStatusPill(
                         text: state.tvAdbOnline ? "已连接" : "未检测",
                         highlighted: state.tvAdbOnline
                     )
                 }
                 Text("TV 专区功能通过无线 ADB 直接与显示器 Android 系统通信，需先在显示器开启「网络 ADB 调试」。")
-                    .font(.system(size: 11))
+                    .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                 HStack(spacing: 8) {
                     TextField("显示器 IP 或 IP:5555（如 192.168.1.100）", text: $tvAdbAddress)
@@ -758,58 +1056,23 @@ struct SettingsView: View {
                 }
                 if !state.tvAdbStatus.isEmpty {
                     Text(state.tvAdbStatus)
-                        .font(.system(size: 11))
+                        .font(.system(size: 12))
                         .foregroundStyle(state.tvAdbOnline ? .green : .secondary)
                 }
             }
 
+            // Section A: 4K UI Mode (Matches Windows order!)
             GProCard {
-                GProSectionHeader("安装第三方 APK 到显示器", icon: "shippingbox")
-                VStack(spacing: 8) {
-                    Image(systemName: isDropTargeted ? "arrow.down.circle.fill" : "arrow.down.doc")
-                        .font(.system(size: 22))
-                        .foregroundStyle(isDropTargeted ? Color.accentColor : .secondary)
-                    Text(isDropTargeted ? "松开即可通过 ADB 安装此 APK" : "将 .apk 文件拖拽到此处，或点击下方按钮选择安装包")
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(isDropTargeted ? Color.accentColor : .primary)
-                    Button("选择 .apk 文件...") {
-                        pickApkFile()
-                    }
-                    .controlSize(.small)
-                    .disabled(state.tvAdbBusy)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 14)
-                .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(isDropTargeted ? Color.accentColor.opacity(0.12) : GProTheme.subtleFill)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(
-                            isDropTargeted ? Color.accentColor : GProTheme.cardBorder,
-                            style: StrokeStyle(lineWidth: isDropTargeted ? 1.5 : 1, dash: [5, 4])
-                        )
-                )
-                .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
-                    handleApkDrop(providers)
-                }
-
-                if !state.tvApkStatus.isEmpty {
-                    Text(state.tvApkStatus)
-                        .font(.system(size: 11))
-                        .foregroundStyle(state.tvApkStatusIsError ? .red : .green)
-                }
-            }
-
-            GProCard {
-                GProSectionHeader("4K UI 模式", icon: "4k.tv") {
+                HStack {
+                    Text("4K UI 模式")
+                        .font(.system(size: 13.5, weight: .semibold))
+                    Spacer()
                     Text(state.tv4kStateText)
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(.secondary)
                 }
                 Text("实验性功能：设为 3840×2160 / DPI 640，会显著增加 TV 系统负载，可能导致卡顿、黑屏或死机（需重启）。")
-                    .font(.system(size: 11))
+                    .font(.system(size: 12))
                     .foregroundStyle(.secondary)
 
                 HStack(spacing: 8) {
@@ -831,7 +1094,7 @@ struct SettingsView: View {
                         Text(enable4k
                              ? "风险提示与免责声明：开启 4K UI 属于实验性修改，可能因芯片/内存负载过高导致系统卡顿、应用异常、黑屏或死机（异常时需断电重启或通过「恢复 1080p」还原）。继续操作即表示你已明确知晓风险并自行承担后果，是否继续并重启显示器？"
                              : "将把显示器系统 UI 恢复为默认 1080p 分辨率与密度，并立即重启显示器，是否继续？")
-                            .font(.system(size: 11))
+                            .font(.system(size: 12))
                             .foregroundStyle(.orange)
                         HStack(spacing: 8) {
                             Button(enable4k ? "我已知晓风险，确认开启并重启" : "确认恢复并重启") {
@@ -841,11 +1104,9 @@ struct SettingsView: View {
                             }
                             .buttonStyle(.borderedProminent)
                             .tint(.orange)
-                            .controlSize(.small)
                             Button("取消") {
                                 pending4kAction = nil
                             }
-                            .controlSize(.small)
                             Spacer()
                         }
                     }
@@ -862,8 +1123,48 @@ struct SettingsView: View {
 
                 if !state.tv4kStatus.isEmpty {
                     Text(state.tv4kStatus)
-                        .font(.system(size: 11))
+                        .font(.system(size: 12))
                         .foregroundStyle(state.tv4kStatusIsError ? .red : .secondary)
+                }
+            }
+
+            // Section B: Third-Party APK Install (Matches Windows order!)
+            GProCard {
+                Text("安装第三方 TV 应用（APK）")
+                    .font(.system(size: 13.5, weight: .semibold))
+                VStack(spacing: 8) {
+                    Image(systemName: isDropTargeted ? "arrow.down.circle.fill" : "arrow.down.doc")
+                        .font(.system(size: 24))
+                        .foregroundStyle(isDropTargeted ? Color.accentColor : .secondary)
+                    Text(isDropTargeted ? "松开即可通过 ADB 安装此 APK" : "将 .apk 文件拖拽到此处，或点击下方按钮选择安装包")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(isDropTargeted ? Color.accentColor : .primary)
+                    Button("选择 .apk 文件...") {
+                        pickApkFile()
+                    }
+                    .disabled(state.tvAdbBusy)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 14)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(isDropTargeted ? Color.accentColor.opacity(0.12) : GProTheme.subtleFill)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(
+                            isDropTargeted ? Color.accentColor : GProTheme.cardBorder,
+                            style: StrokeStyle(lineWidth: isDropTargeted ? 1.5 : 1, dash: [5, 4])
+                        )
+                )
+                .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
+                    handleApkDrop(providers)
+                }
+
+                if !state.tvApkStatus.isEmpty {
+                    Text(state.tvApkStatus)
+                        .font(.system(size: 12))
+                        .foregroundStyle(state.tvApkStatusIsError ? .red : .green)
                 }
             }
         }
@@ -1018,7 +1319,7 @@ struct SettingsView: View {
         }
     }
 
-    private func saveConnection() {
+    private func saveConnection(closeAfter: Bool) {
         errorMsg = ""
         switch mode {
         case .lan:
@@ -1049,7 +1350,7 @@ struct SettingsView: View {
             Config.connectionMode = .adb
         }
         state.reconnect()
-        onClose()
+        if closeAfter { onClose() }
     }
 }
 
@@ -1062,21 +1363,26 @@ private struct PresetListRow: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 7) {
+            HStack(spacing: 8) {
+                RoundedRectangle(cornerRadius: 2)
+                    .fill(selected ? Color.accentColor : Color.clear)
+                    .frame(width: 3, height: 16)
                 Image(systemName: GProPresetIcons.sfSymbol(for: preset))
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(selected ? Color.accentColor : .secondary)
-                    .frame(width: 15)
+                    .frame(width: 18)
                 Text(preset.name)
-                    .font(.system(size: 12, weight: selected ? .semibold : .regular))
-                    .foregroundStyle(selected ? Color.accentColor : .primary)
+                    .font(.system(size: 13, weight: selected ? .semibold : .regular))
+                    .foregroundStyle(.primary)
                     .lineLimit(1)
-                Spacer(minLength: 2)
+                Spacer(minLength: 4)
                 if isActive {
-                    Circle()
-                        .fill(Color.green)
-                        .frame(width: 6, height: 6)
-                        .help("当前激活预设")
+                    Text("当前")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Color.accentColor)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(Color.accentColor.opacity(0.14)))
                 }
             }
             .padding(.horizontal, 8)
@@ -1084,11 +1390,7 @@ private struct PresetListRow: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(selected ? GProTheme.activeFill : (isHovered ? GProTheme.subtleHoverFill : Color.clear))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .strokeBorder(selected ? GProTheme.activeBorder : Color.clear, lineWidth: 0.8)
+                    .fill(selected ? Color.accentColor.opacity(0.13) : (isHovered ? GProTheme.subtleHoverFill : Color.clear))
             )
             .contentShape(Rectangle())
         }
