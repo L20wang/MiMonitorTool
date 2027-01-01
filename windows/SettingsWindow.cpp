@@ -1610,7 +1610,7 @@ StackPanel SettingsWindow::BuildTvTab()
     adbCard.Child(adbBox);
     tab.Children().Append(adbCard);
 
-    // 2. Maintenance Card: 4K UI + Install Third-Party APK
+    // 2. Maintenance Card: 4K UI Mode
     Border maintCard;
     maintCard.Background(cardBg);
     maintCard.BorderBrush(cardBorder);
@@ -1756,40 +1756,101 @@ StackPanel SettingsWindow::BuildTvTab()
     ui4kBox.Children().Append(m_tv4kStatusText);
 
     maintBody.Children().Append(ui4kBox);
+    maintCard.Child(maintBody);
+    tab.Children().Append(maintCard);
 
-    Border divider;
-    divider.Height(1);
-    divider.Background(cardBorder);
-    maintBody.Children().Append(divider);
+    // 3. Install Third-Party APK Card (dashed dropzone; click anywhere or drag-and-drop)
+    Border apkCard;
+    apkCard.Background(cardBg);
+    apkCard.BorderBrush(cardBorder);
+    apkCard.BorderThickness(Thickness{ 1, 1, 1, 1 });
+    apkCard.CornerRadius(CornerRadius{ 8, 8, 8, 8 });
+    apkCard.Padding(Thickness{ 12, 10, 12, 10 });
 
-    // Section B: Install Third-Party APK (click + drag-and-drop)
-    m_tvApkDropZone = Border();
+    StackPanel apkCardBody;
+    apkCardBody.Spacing(10);
+
+    StackPanel apkHeader;
+    apkHeader.Orientation(Orientation::Horizontal);
+    apkHeader.Spacing(8);
+
+    FontIcon apkHeaderIcon;
+    apkHeaderIcon.Glyph(L"\uE7B8");
+    apkHeaderIcon.FontSize(14);
+    apkHeaderIcon.Foreground(secondaryBrush);
+    apkHeaderIcon.VerticalAlignment(VerticalAlignment::Center);
+    apkHeader.Children().Append(apkHeaderIcon);
+
+    TextBlock apkTitle;
+    apkTitle.Text(L"安装第三方 APK 到显示器");
+    apkTitle.FontSize(13);
+    apkTitle.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
+    apkTitle.VerticalAlignment(VerticalAlignment::Center);
+    apkHeader.Children().Append(apkTitle);
+    apkCardBody.Children().Append(apkHeader);
+
+    m_tvApkDropZone = Grid();
     m_tvApkDropZone.AllowDrop(true);
-    m_tvApkDropZone.CornerRadius(CornerRadius{ 6, 6, 6, 6 });
-    m_tvApkDropZone.Padding(Thickness{ 6, 4, 6, 4 });
-    m_tvApkDropZone.Margin(Thickness{ -6, -4, -6, -4 });
-    m_tvApkDropZone.BorderThickness(Thickness{ 1, 1, 1, 1 });
-    m_tvApkDropZone.BorderBrush(Ui::Brush(Ui::Rgba(0, 0, 0, 0)));
     m_tvApkDropZone.Background(Ui::Brush(Ui::Rgba(0, 0, 0, 0)));
+    m_tvApkDropZone.MinHeight(124);
 
-    auto setDropHighlight = [this](bool active) {
-        if (!m_tvApkDropZone) return;
-        if (active)
-        {
-            auto pal = Ui::Palette(m_root && m_root.ActualTheme() == ElementTheme::Dark);
-            m_tvApkDropZone.BorderBrush(Ui::Brush(pal.Accent));
-            m_tvApkDropZone.Background(Ui::Brush(pal.AccentFill));
-            if (m_tvApkHintText) m_tvApkHintText.Text(L"松开鼠标，立即通过 ADB 安装拖入的 APK");
-        }
-        else
-        {
-            m_tvApkDropZone.BorderBrush(Ui::Brush(Ui::Rgba(0, 0, 0, 0)));
-            m_tvApkDropZone.Background(Ui::Brush(Ui::Rgba(0, 0, 0, 0)));
-            if (m_tvApkHintText) m_tvApkHintText.Text(L"点击选择，或直接将 .apk 文件拖入此处安装（支持多选）");
-        }
-    };
+    m_tvApkDropOutline = winrt::Microsoft::UI::Xaml::Shapes::Rectangle();
+    m_tvApkDropOutline.RadiusX(8);
+    m_tvApkDropOutline.RadiusY(8);
+    m_tvApkDropOutline.StrokeThickness(1.5);
+    DoubleCollection dashes;
+    dashes.Append(4.0);
+    dashes.Append(3.0);
+    m_tvApkDropOutline.StrokeDashArray(dashes);
+    m_tvApkDropOutline.IsHitTestVisible(false);
+    m_tvApkDropOutline.HorizontalAlignment(HorizontalAlignment::Stretch);
+    m_tvApkDropOutline.VerticalAlignment(VerticalAlignment::Stretch);
+    m_tvApkDropZone.Children().Append(m_tvApkDropOutline);
 
-    m_tvApkDropZone.DragOver([this, setDropHighlight](auto const&, DragEventArgs const& e) {
+    StackPanel apkDropContent;
+    apkDropContent.Spacing(8);
+    apkDropContent.Padding(Thickness{ 16, 18, 16, 18 });
+    apkDropContent.HorizontalAlignment(HorizontalAlignment::Center);
+    apkDropContent.VerticalAlignment(VerticalAlignment::Center);
+
+    m_tvApkDropIcon = FontIcon();
+    m_tvApkDropIcon.Glyph(L"\uE896");
+    m_tvApkDropIcon.FontSize(26);
+    m_tvApkDropIcon.HorizontalAlignment(HorizontalAlignment::Center);
+    apkDropContent.Children().Append(m_tvApkDropIcon);
+
+    m_tvApkHintText = TextBlock();
+    m_tvApkHintText.Text(L"将 .apk 文件拖拽到此处，或点击此处选择安装包（支持多选）");
+    m_tvApkHintText.FontSize(12.5);
+    m_tvApkHintText.TextWrapping(TextWrapping::Wrap);
+    m_tvApkHintText.TextAlignment(TextAlignment::Center);
+    m_tvApkHintText.HorizontalAlignment(HorizontalAlignment::Center);
+    apkDropContent.Children().Append(m_tvApkHintText);
+
+    m_tvInstallApkBtn = Button();
+    m_tvInstallApkBtn.Content(box_value(L"选择 .apk 文件…"));
+    m_tvInstallApkBtn.HorizontalAlignment(HorizontalAlignment::Center);
+    m_tvInstallApkBtn.Margin(Thickness{ 0, 2, 0, 0 });
+    m_tvInstallApkBtn.Click([this](auto const&, auto const&) { PickAndInstallTvApks(); });
+    m_tvInstallApkBtn.Tapped([](auto const&, TappedRoutedEventArgs const& e) { e.Handled(true); });
+    apkDropContent.Children().Append(m_tvInstallApkBtn);
+
+    m_tvApkDropZone.Children().Append(apkDropContent);
+
+    m_tvApkDropZone.PointerEntered([this](auto const&, PointerRoutedEventArgs const&) {
+        m_tvApkHovered = true;
+        UpdateApkDropZoneVisual();
+    });
+    m_tvApkDropZone.PointerExited([this](auto const&, PointerRoutedEventArgs const&) {
+        m_tvApkHovered = false;
+        UpdateApkDropZoneVisual();
+    });
+    m_tvApkDropZone.Tapped([this](auto const&, TappedRoutedEventArgs const& e) {
+        if (e.Handled() || m_tvBusy) return;
+        e.Handled(true);
+        PickAndInstallTvApks();
+    });
+    m_tvApkDropZone.DragOver([this](auto const&, DragEventArgs const& e) {
         using namespace winrt::Windows::ApplicationModel::DataTransfer;
         if (m_tvBusy)
         {
@@ -1801,18 +1862,21 @@ StackPanel SettingsWindow::BuildTvTab()
             e.AcceptedOperation(DataPackageOperation::Copy);
             e.DragUIOverride().Caption(L"安装 APK 到显示器");
             e.DragUIOverride().IsCaptionVisible(true);
-            setDropHighlight(true);
+            m_tvApkDragging = true;
+            UpdateApkDropZoneVisual();
         }
     });
-    m_tvApkDropZone.DragLeave([setDropHighlight](auto const&, DragEventArgs const&) {
-        setDropHighlight(false);
+    m_tvApkDropZone.DragLeave([this](auto const&, DragEventArgs const&) {
+        m_tvApkDragging = false;
+        UpdateApkDropZoneVisual();
     });
-    m_tvApkDropZone.Drop([this, setDropHighlight](auto const&, DragEventArgs const& e) {
+    m_tvApkDropZone.Drop([this](auto const&, DragEventArgs const& e) {
         using namespace winrt::Windows::ApplicationModel::DataTransfer;
         using namespace winrt::Windows::Foundation;
         using namespace winrt::Windows::Foundation::Collections;
         using namespace winrt::Windows::Storage;
-        setDropHighlight(false);
+        m_tvApkDragging = false;
+        UpdateApkDropZoneVisual();
         if (m_tvBusy)
         {
             SetTvInlineStatus(m_tvApkStatusText, L"当前有正在执行的 TV 操作，请稍候完成后再拖入。", 2);
@@ -1854,51 +1918,18 @@ StackPanel SettingsWindow::BuildTvTab()
         });
     });
 
-    StackPanel apkBox;
-    apkBox.Spacing(6);
-
-    Grid apkRow;
-    apkRow.ColumnSpacing(10);
-    AddCol(apkRow, GridUnitType::Star, 1);
-    AddCol(apkRow, GridUnitType::Auto, 0);
-
-    StackPanel apkLeft;
-    apkLeft.Spacing(2);
-
-    TextBlock apkTitle;
-    apkTitle.Text(L"安装第三方 TV 应用（APK）");
-    apkTitle.FontSize(12.5);
-    apkTitle.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
-    apkLeft.Children().Append(apkTitle);
-
-    m_tvApkHintText = TextBlock();
-    m_tvApkHintText.Text(L"点击选择，或直接将 .apk 文件拖入此处安装（支持多选）");
-    m_tvApkHintText.FontSize(12);
-    m_tvApkHintText.TextWrapping(TextWrapping::Wrap);
-    m_tvApkHintText.Foreground(secondaryBrush);
-    apkLeft.Children().Append(m_tvApkHintText);
-    apkRow.Children().Append(apkLeft);
-
-    m_tvInstallApkBtn = Button();
-    m_tvInstallApkBtn.Content(box_value(L"选择 APK 安装…"));
-    m_tvInstallApkBtn.VerticalAlignment(VerticalAlignment::Center);
-    m_tvInstallApkBtn.Click([this](auto const&, auto const&) { PickAndInstallTvApks(); });
-    Grid::SetColumn(m_tvInstallApkBtn, 1);
-    apkRow.Children().Append(m_tvInstallApkBtn);
-    apkBox.Children().Append(apkRow);
+    UpdateApkDropZoneVisual();
+    apkCardBody.Children().Append(m_tvApkDropZone);
 
     m_tvApkStatusText = TextBlock();
     m_tvApkStatusText.FontSize(12);
     m_tvApkStatusText.TextWrapping(TextWrapping::Wrap);
     m_tvApkStatusText.Foreground(secondaryBrush);
     m_tvApkStatusText.Visibility(Visibility::Collapsed);
-    apkBox.Children().Append(m_tvApkStatusText);
+    apkCardBody.Children().Append(m_tvApkStatusText);
 
-    m_tvApkDropZone.Child(apkBox);
-    maintBody.Children().Append(m_tvApkDropZone);
-
-    maintCard.Child(maintBody);
-    tab.Children().Append(maintCard);
+    apkCard.Child(apkCardBody);
+    tab.Children().Append(apkCard);
 
     return tab;
 }
@@ -1941,6 +1972,37 @@ void SettingsWindow::SetTvBusy(bool busy)
     if (m_tvReset1080Btn) m_tvReset1080Btn.IsEnabled(!busy);
     if (m_tvInstallApkBtn) m_tvInstallApkBtn.IsEnabled(!busy);
     if (m_tv4kConfirmOkBtn) m_tv4kConfirmOkBtn.IsEnabled(!busy);
+    if (m_tvApkDropZone) m_tvApkDropZone.Opacity(busy ? 0.6 : 1.0);
+    UpdateApkDropZoneVisual();
+}
+
+void SettingsWindow::UpdateApkDropZoneVisual()
+{
+    if (!m_tvApkDropOutline) return;
+    bool dark = m_root && m_root.ActualTheme() == ElementTheme::Dark;
+    auto pal = Ui::Palette(dark);
+
+    if (m_tvApkDragging)
+    {
+        m_tvApkDropOutline.Stroke(Ui::Brush(pal.Accent));
+        m_tvApkDropOutline.Fill(Ui::Brush(pal.AccentFill));
+        if (m_tvApkDropIcon) m_tvApkDropIcon.Foreground(Ui::Brush(pal.Accent));
+        if (m_tvApkHintText) m_tvApkHintText.Text(L"松开鼠标，立即通过 ADB 安装拖入的 APK");
+    }
+    else if (m_tvApkHovered && !m_tvBusy)
+    {
+        m_tvApkDropOutline.Stroke(Ui::Brush(pal.Accent));
+        m_tvApkDropOutline.Fill(Ui::Brush(dark ? Ui::Rgba(0x16, 0xFF, 0xFF, 0xFF) : Ui::Rgba(0x0E, 0x00, 0x00, 0x00)));
+        if (m_tvApkDropIcon) m_tvApkDropIcon.Foreground(Ui::Brush(pal.PrimaryText));
+        if (m_tvApkHintText) m_tvApkHintText.Text(L"将 .apk 文件拖拽到此处，或点击此处选择安装包（支持多选）");
+    }
+    else
+    {
+        m_tvApkDropOutline.Stroke(Ui::Brush(dark ? Ui::Rgba(0x40, 0xFF, 0xFF, 0xFF) : Ui::Rgba(0x28, 0x00, 0x00, 0x00)));
+        m_tvApkDropOutline.Fill(Ui::Brush(dark ? Ui::Rgba(0x0C, 0xFF, 0xFF, 0xFF) : Ui::Rgba(0x07, 0x00, 0x00, 0x00)));
+        if (m_tvApkDropIcon) m_tvApkDropIcon.Foreground(Ui::Brush(pal.SecondaryText));
+        if (m_tvApkHintText) m_tvApkHintText.Text(L"将 .apk 文件拖拽到此处，或点击此处选择安装包（支持多选）");
+    }
 }
 
 void SettingsWindow::SetTvInlineStatus(TextBlock const& target, std::wstring const& text, int severity)
@@ -2235,6 +2297,7 @@ void SettingsWindow::ApplyTheme()
     m_root.Background(Ui::Brush(Ui::Rgba(0, 0, 0, 0)));
     BOOL dark = m_root.ActualTheme() == ElementTheme::Dark;
     DwmSetWindowAttribute(m_hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
+    UpdateApkDropZoneVisual();
 }
 
 void SettingsWindow::ClearError()
