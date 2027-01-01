@@ -4,6 +4,7 @@
 
 #include "BleProtocolCore.h"
 #include "MonitorTypes.h"
+#include "MonitorMic.h"
 
 // IPC protocol between lightweight Win32 TrayHost process and disposable WinUI 3 UI process.
 namespace TrayProtocol
@@ -84,6 +85,8 @@ namespace TrayProtocol
     {
         GPro::MonitorState monitor{};
         bool online{};
+        GPro::MicStatus micStatus{};
+        int micPeak{};
         bool adbMissing{};
         bool configured{};
         bool bluetooth{};

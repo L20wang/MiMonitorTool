@@ -26,6 +26,7 @@ namespace
     constexpr UINT_PTR HdrPollTimer          = 6;
     constexpr UINT_PTR UpdateCheckTimer      = 7;
     constexpr UINT_PTR SystemBrightnessTimer = 8;
+    constexpr UINT_PTR MicTimer = 9;
     constexpr ULONGLONG UiStartupTimeoutMs = 15000;
 
     struct CallbackQueue
@@ -112,6 +113,7 @@ namespace
 
             state->DeviceChanged();
             Log::Line(L"GProControl tray host installed");
+            ConfigureMic();
 
             if (PreviewEnabled(L"GPRO_NO_AUTO_HIDE")) Show(View::Panel);
             if (PreviewEnabled(L"GPRO_PREVIEW_SETTINGS")) Show(View::Settings);
@@ -220,6 +222,16 @@ namespace
                 case UpdateCheckTimer:
                     KillTimer(hwnd, UpdateCheckTimer);
                     if (Config::AutoCheckUpdates()) host.state->CheckForUpdates(false);
+                    return 0;
+                case MicTimer:
+                    host.mic.SetGain(Config::MicGain());
+                    if (host.lastMicStatus != host.mic.Status())
+                    {
+                        host.lastMicStatus = host.mic.Status();
+                        host.Changed();
+                    }
+                    else if (host.lastMicStatus == GPro::MicStatus::Active && host.endpoint)
+                        host.QueuePublish();
                     return 0;
                 case SystemBrightnessTimer:
                     KillTimer(hwnd, SystemBrightnessTimer);
@@ -349,6 +361,7 @@ namespace
             case Command::CyclePreset: state->CyclePreset(); break;
             case Command::RestoreBaseline: state->RestoreBaseline(); break;
             case Command::ReloadSettings:
+                ConfigureMic();
                 state->ReloadSettings();
                 SyncSystemBrightnessListener();
                 break;
@@ -456,6 +469,19 @@ namespace
                 state->SetBacklight(*pending);
         }
 
+        void ConfigureMic()
+        {
+            auto address = Config::MicAddress();
+            mic.Configure(address.value_or(L""), Config::MicGain());
+            if (address) SetTimer(tray.Window(), MicTimer, 400, nullptr);
+            else
+            {
+                KillTimer(tray.Window(), MicTimer);
+                lastMicStatus = GPro::MicStatus::Off;
+                Changed();
+            }
+        }
+
         void Changed()
         {
             keys.SetCapture(captureMode != VolumeKeyMode::Off && state->CanCaptureVolumeKeys());
@@ -496,6 +522,9 @@ namespace
                 tooltip += Config::DeviceAddress().value_or(L"");
                 if (snap.online) tooltip += L" · " + state->CurrentSourceName();
             }
+            tray.SetMicActive(lastMicStatus == GPro::MicStatus::Active);
+            if (lastMicStatus == GPro::MicStatus::Active)
+                tooltip = L"麦克风拾音中 · " + tooltip;
             tray.SetVisualState(visual, tooltip);
             QueuePublish();
         }
@@ -528,6 +557,8 @@ namespace
         bool SendSnapshot()
         {
             auto snap = state->Snapshot();
+            snap.micStatus = lastMicStatus;
+            snap.micPeak = mic.Peak();
             if (!SendCopyData(SnapshotId, &snap, sizeof(snap))) return false;
             auto presetsJson = state->PresetsJson();
             if (!presetsJson.empty() && presetsJson != lastSentPresetsJson)
@@ -606,6 +637,8 @@ namespace
         }
 
         TrayIcon tray;
+        GPro::MonitorMic mic;
+        GPro::MicStatus lastMicStatus{ GPro::MicStatus::Off };
         HotkeyManager hotkeys;
         std::shared_ptr<CallbackQueue> callbacks = std::make_shared<CallbackQueue>();
         std::shared_ptr<AppState> state;

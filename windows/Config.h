@@ -32,6 +32,11 @@ namespace Config
     int VolumeKeyCaptureMode(); // 0=Off, 1=Direct (Alt->System), 2=AltForMonitor (Direct->System)
     bool SetVolumeKeyCaptureMode(int mode);
 
+    std::optional<std::wstring> MicAddress();
+    bool SetMicAddress(std::optional<std::wstring> const& address);
+    int MicGain();
+    bool SetMicGain(int db);
+
     bool SyncSystemBrightness();
     bool SetSyncSystemBrightness(bool enabled);
 

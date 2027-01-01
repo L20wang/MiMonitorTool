@@ -1,5 +1,6 @@
 #include "../BleProtocolCore.h"
 #include "../MonitorTypes.h"
+#include "../MonitorMic.h"
 #include "../PanelPlacement.h"
 #include "../PresetEngine.h"
 #include "../SystemBrightnessPolicy.h"
@@ -1101,10 +1102,26 @@ static int TestPresetFailedDecode()
     return 0;
 }
 
+static int TestMicGain()
+{
+    int16_t pcm[] = { -32768, -100, 0, 100, 32767 };
+    CHECK(ApplyMicGain(pcm, 5, 0) == 32768);
+    CHECK(pcm[0] == -32768 && pcm[4] == 32767);
+    int peak = ApplyMicGain(pcm, 5, 20);
+    CHECK(peak > 32000 && peak < 32767);
+    CHECK(pcm[0] == -peak && pcm[1] == -1000 && pcm[2] == 0 && pcm[3] == 1000 && pcm[4] == peak);
+    int16_t voice[] = { 1000, -1000 };
+    CHECK(ApplyMicGain(voice, 2, 15) == 5623 && voice[1] == -5623);
+    CHECK(ApplyMicGain(pcm, 5, -12) < 8300);
+    CHECK(ApplyMicGain(pcm, 0, 24) == 0);
+    return 0;
+}
+
 int main()
 {
     if (TestMonitorMappings() != 0) return 1;
     if (TestPresetEngine() != 0) return 1;
+    if (TestMicGain() != 0) return 1;
     if (TestBleProtocol() != 0) return 1;
     if (TestVolumeAndPlacement() != 0) return 1;
     if (TestMonitorModelDetection() != 0) return 1;

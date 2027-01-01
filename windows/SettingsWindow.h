@@ -234,6 +234,11 @@ private:
     winrt::Microsoft::UI::Xaml::Controls::ComboBox m_monitorModelCombo{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::TextBlock m_detectedModelText{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ComboBox m_hdrDisplayCombo{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_micAuto{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::Slider m_micGain{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::TextBlock m_micStatus{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::TextBox m_micAddress{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::ProgressBar m_micLevel{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_hdrAutoPresetSwitch{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ComboBox m_volumeKeyModeCombo{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_syncSystemBrightnessSwitch{ nullptr };

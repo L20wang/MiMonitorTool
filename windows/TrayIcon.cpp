@@ -216,6 +216,14 @@ HICON TrayIcon::RenderIcon() const
         }
     }
 
+    if (m_micActive)
+    {
+        Gdiplus::Graphics graphics(&bitmap);
+        graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+        Gdiplus::SolidBrush dot(Gdiplus::Color(255, 247, 116, 42));
+        graphics.FillEllipse(&dot, s * 0.63f, s * 0.55f, s * 0.35f, s * 0.35f);
+    }
+
     HBITMAP colorBitmap = CopyToDib(bitmap, size);
     if (!colorBitmap) return nullptr;
     HBITMAP maskBitmap = CreateBitmap(size, size, 1, 1, nullptr);

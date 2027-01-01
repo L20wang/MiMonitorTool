@@ -42,6 +42,7 @@ public:
         std::function<void(std::string const&)> onPresetSelect);
     void Remove();
     void SetVisualState(TrayVisualState state, std::wstring const& tooltip);
+    void SetMicActive(bool active) { m_micActive = active; }
     void SetPresetMenuEntries(std::vector<TrayPresetMenuEntry> entries);
     HWND Window() const { return m_window; }
     static bool GetIconRect(HWND window, RECT& rect);
@@ -60,6 +61,7 @@ private:
     TrayVisualState m_state{ TrayVisualState::NotConfigured };
     std::wstring m_tooltip{ L"GProControl" };
     bool m_installed{ false };
+    bool m_micActive{ false };
     bool m_darkTaskbar{ false };
     std::vector<TrayPresetMenuEntry> m_presetEntries;
     std::function<void()> m_onActivate;

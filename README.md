@@ -161,6 +161,22 @@
 
 ---
 
+## Windows 显示器麦克风（实验性）
+
+在「设置 → 联动与系统 → 显示器麦克风」确认网络 ADB 地址，开启按需拾音。功能默认关闭，独立记住授权地址，换设备前请先关闭。仅在可信局域网使用，并在显示器上确认 ADB 调试授权。只支持具备可用内置麦克风的 MiTV 系列固件，部分系统可能禁止后台录音。
+
+1. 从 [VB-Audio](https://vb-audio.com/Cable/) 安装标准 VB-CABLE。程序不会安装驱动、改名或修改默认音频设备。请避免向这条虚拟线同时播放其他声音。
+2. 在 GProControl.exe 旁创建 `Mic` 文件夹。放入 [scrcpy 5.2 官方发行版](https://github.com/Genymobile/scrcpy/releases/tag/v5.2) 的 `scrcpy-server-v5.2` 和带 WDM-KS 的 PortAudio v19 x64 库 `libportaudio64bit.dll`。后者可从 [sounddevice 0.5.6](https://pypi.org/project/sounddevice/0.5.6/#files) 的 win_amd64 wheel 中解压，位于 `_sounddevice_data/portaudio-binaries/`。请用 Get-FileHash 核对 SHA-256。两项组件均不随程序分发。
+
+   | 文件 | 测试版本的 SHA-256 |
+   | --- | --- |
+   | scrcpy-server-v5.2 | `24C077CB675B72ADFA759E9D46A561585201A999FBA172E196DE85C71AAE7E56` |
+   | libportaudio64bit.dll | `EC080194F01E4095C7FB43DBD7ED05AF922C5B34295056A9FF56782741D65481` |
+
+3. 在通话软件中选择 CABLE Output 录音端。首次使用要等待 ADB 连接。正常说话时根据电平调节增益，较轻的声音可先尝试 +12 dB。增强时会对大音量峰值软限幅，底噪也可能被放大。
+
+录音端有活动客户端时，托盘进程经 ADB 将显示器麦克风的 48 kHz 双声道 PCM 送入虚拟声卡。音频只在内存缓存。托盘橙点表示正在拾音。录音预览、常驻监听等也会触发拾音，关闭设置窗口后按需功能仍有效。停止使用录音端、静音该端点、关闭功能或退出程序可停止拾音。停止后程序清理该会话的端口转发和临时服务文件。
+
 ## 开发者构建指南
 
 <details>

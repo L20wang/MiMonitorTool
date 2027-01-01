@@ -196,6 +196,15 @@ bool Config::SetVolumeKeyCaptureMode(int mode)
     return WriteDword(L"CaptureVolumeKeys", static_cast<DWORD>(clamped));
 }
 
+std::optional<std::wstring> Config::MicAddress()
+{
+    auto value = ReadString(L"MicAddress");
+    return value ? Normalize(*value) : std::nullopt;
+}
+bool Config::SetMicAddress(std::optional<std::wstring> const& address) { return WriteString(L"MicAddress", address); }
+int Config::MicGain() { return static_cast<int>(std::min<DWORD>(36, ReadDword(L"MicGain").value_or(12))) - 12; }
+bool Config::SetMicGain(int db) { return WriteDword(L"MicGain", std::clamp(db, -12, 24) + 12); }
+
 bool Config::SyncSystemBrightness() { return ReadDword(L"SyncSystemBrightness").value_or(0) != 0; }
 bool Config::SetSyncSystemBrightness(bool enabled) { return WriteDword(L"SyncSystemBrightness", enabled ? 1 : 0); }
 

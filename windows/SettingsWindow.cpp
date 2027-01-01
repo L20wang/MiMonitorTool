@@ -1471,6 +1471,53 @@ StackPanel SettingsWindow::BuildSystemTab()
         if (OnReloadSettings) OnReloadSettings();
     });
 
+    StackPanel micBody{ nullptr };
+    tab.Children().Append(makeCard(L"显示器麦克风（实验性）", micBody));
+    TextBlock micHint;
+    micHint.Text(L"需网络 ADB、VB-CABLE、scrcpy-server 和 PortAudio。使用虚拟录音端时托盘亮橙点，关闭开关可停止拾音。仅在可信网络使用。");
+    micHint.TextWrapping(TextWrapping::Wrap);
+    micHint.Foreground(secondaryBrush);
+    micHint.FontSize(12);
+    micBody.Children().Append(micHint);
+    m_micAddress = TextBox();
+    m_micAddress.Header(box_value(L"显示器 ADB 地址（更换显示器前请关闭拾音）"));
+    m_micAddress.PlaceholderText(L"IPv4 或 IPv4:端口");
+    micBody.Children().Append(m_micAddress);
+    micBody.Children().Append(makeSwitchRow(L"录音应用使用虚拟麦克风时自动拾音", m_micAuto));
+    m_micStatus = TextBlock();
+    m_micStatus.TextWrapping(TextWrapping::Wrap);
+    m_micStatus.FontSize(12);
+    m_micStatus.Foreground(secondaryBrush);
+    micBody.Children().Append(m_micStatus);
+    m_micLevel = ProgressBar();
+    m_micLevel.Maximum(100);
+    micBody.Children().Append(m_micLevel);
+    m_micGain = Slider();
+    m_micGain.Minimum(-12);
+    m_micGain.Maximum(24);
+    m_micGain.StepFrequency(1);
+    micBody.Children().Append(m_micGain);
+    m_micAuto.Toggled([this](auto const&, auto const&) {
+        if (m_syncingSystem) return;
+        bool on = m_micAuto.IsOn();
+        auto address = Config::Normalize(std::wstring(m_micAddress.Text()));
+        if ((on && !address) || !Config::SetMicAddress(on ? address : std::nullopt))
+        {
+            m_syncingSystem = true;
+            m_micAuto.IsOn(Config::MicAddress().has_value());
+            m_syncingSystem = false;
+            m_micStatus.Text(L"请检查显示器 IPv4 地址及端口。");
+            return;
+        }
+        m_micAddress.IsEnabled(!on);
+        if (OnReloadSettings) OnReloadSettings();
+    });
+    m_micGain.ValueChanged([this](auto const&, auto const&) {
+        int gain = static_cast<int>(m_micGain.Value());
+        m_micGain.Header(box_value(L"麦克风增益  " + std::to_wstring(gain) + L" dB"));
+        if (!m_syncingSystem) Config::SetMicGain(gain);
+    });
+
     // Card 2: App & System
     StackPanel sysBody{ nullptr };
     tab.Children().Append(makeCard(L"应用与系统", sysBody));
@@ -2312,6 +2359,12 @@ void SettingsWindow::ApplyState(
         (m_lastSnapshot.hasDynamicDefinition != state.hasDynamicDefinition) ||
         (m_lastSnapshot.hasBlackStretch != state.hasBlackStretch);
     m_lastSnapshot = state;
+    if (m_micStatus)
+    {
+        m_micStatus.Text(GPro::MicDescription(state.micStatus));
+        double level = 100.0 + 33.0 * std::log10(std::max(1, state.micPeak) / 32768.0);
+        m_micLevel.Value(std::clamp(level, 0.0, 100.0));
+    }
     if (capsChanged)
     {
         UpdateEditorCapabilityVisibility();
@@ -3064,6 +3117,16 @@ void SettingsWindow::SyncSystemSwitches()
     {
         m_detectedModelText.Text(hstring(L"当前自动识别：" + std::wstring(m_lastSnapshot.detectedModelDetail)));
     }
+    auto mic = Config::MicAddress();
+    auto lan = Config::LanAddress().value_or(L"");
+    auto suggested = Config::Mode() == Config::ConnectionMode::Lan
+        ? lan.substr(0, lan.find(L':')) : Config::DeviceAddress().value_or(L"");
+    m_micAddress.Text(mic.value_or(suggested));
+    m_micAuto.IsOn(mic.has_value());
+    m_micAddress.IsEnabled(!mic);
+    m_micGain.Value(Config::MicGain());
+    m_micGain.Header(box_value(L"麦克风增益  " + std::to_wstring(Config::MicGain()) + L" dB"));
+    m_micStatus.Text(GPro::MicDescription(m_lastSnapshot.micStatus));
     m_hdrAutoPresetSwitch.IsOn(Config::HdrAutoFollowPreset());
     m_volumeKeyModeCombo.SelectedIndex(Config::VolumeKeyCaptureMode());
     if (m_syncSystemBrightnessSwitch)
