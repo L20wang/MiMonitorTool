@@ -237,10 +237,10 @@ g++ -std=c++17 -O2 -Wall -Wextra \
 
 ## 致谢
 
-本项目底层寄存器、设备控制工具及架构设计参考并致谢以下开源项目（均采用 MIT 协议）：
-- [YiHoooong/Mimonitor_Toolbox](https://github.com/YiHoooong/Mimonitor_Toolbox)
-- [HanHan666666/redmi-g-pro-27u-monitorswitch](https://github.com/HanHan666666/redmi-g-pro-27u-monitorswitch)
+本项目底层寄存器、设备控制工具及架构设计参考并致谢以下开源项目：
+- [YiHoooong/Mimonitor_Toolbox](https://github.com/YiHoooong/Mimonitor_Toolbox)（GPL-3.0）
+- [HanHan666666/redmi-g-pro-27u-monitorswitch](https://github.com/HanHan666666/redmi-g-pro-27u-monitorswitch)（MIT）
 
 ## 开源协议
 
-本项目采用 [Apache License 2.0](LICENSE) 开源协议；第三方组件版权声明与致谢清单请参见 [NOTICE](NOTICE)。
+本项目采用 [GNU General Public License v3.0 (GPL-3.0)](LICENSE) 开源协议；第三方组件版权声明与致谢清单请参见 [NOTICE](NOTICE)。
