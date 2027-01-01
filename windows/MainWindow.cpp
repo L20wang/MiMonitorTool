@@ -666,8 +666,8 @@ StackPanel MainWindow::BuildPictureTab()
         TextBlock lbl;
         lbl.Text(title);
         lbl.FontSize(12);
-        lbl.Foreground(Brush(UiTheme::TextMuted));
         lbl.VerticalAlignment(VerticalAlignment::Center);
+        m_secondaryTexts.push_back(lbl);
         row.Children().Append(lbl);
 
         s = Slider();
@@ -702,7 +702,7 @@ StackPanel MainWindow::BuildPictureTab()
             if (static_cast<int>(std::lround(s.Value())) != cur) s.Value(cur);
         };
 
-        s.ValueChanged([commitRgb, box](auto const&, Controls::Primitives::RangeBaseValueChangedEventArgs const& e) {
+        s.ValueChanged([commitRgb, box](auto const&, auto const& e) {
             int v = std::clamp(static_cast<int>(std::lround(e.NewValue())), 524, 1524);
             if (box.FocusState() == FocusState::Unfocused) {
                 auto txt = std::to_wstring(v);
@@ -711,7 +711,7 @@ StackPanel MainWindow::BuildPictureTab()
             commitRgb();
         });
         box.LostFocus([commitBox](auto const&, auto const&) { commitBox(); });
-        box.KeyDown([commitBox](auto const&, Input::KeyRoutedEventArgs const& e) {
+        box.KeyDown([commitBox](auto const&, auto const& e) {
             if (e.Key() == winrt::Windows::System::VirtualKey::Enter) {
                 commitBox();
                 e.Handled(true);
