@@ -115,6 +115,7 @@ struct GProNativePopUp<SelectionValue: Hashable>: NSViewRepresentable {
         let btn = NSPopUpButton(frame: .zero, pullsDown: false)
         btn.controlSize = .regular
         btn.font = .systemFont(ofSize: 13)
+        btn.focusRingType = .none
         btn.target = context.coordinator
         btn.action = #selector(Coordinator.selectionChanged(_:))
         btn.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -287,6 +288,7 @@ struct GProNativeSegmented<SelectionValue: Hashable>: NSViewRepresentable {
         ctrl.segmentDistribution = .fillEqually
         ctrl.controlSize = .regular
         ctrl.font = .systemFont(ofSize: 13)
+        ctrl.focusRingType = .none
         for i in 0..<ctrl.segmentCount {
             ctrl.setWidth(0, forSegment: i)
         }
