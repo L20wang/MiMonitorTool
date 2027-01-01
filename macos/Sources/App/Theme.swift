@@ -188,7 +188,7 @@ struct GProPickerColumn: View {
                 .lineLimit(1)
             GProNativePopUp(selection: $selection, options: options, disabled: disabled)
                 .frame(maxWidth: .infinity)
-                .frame(height: 28)
+                .frame(height: 25)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .opacity(disabled ? 0.5 : 1.0)
@@ -196,7 +196,7 @@ struct GProPickerColumn: View {
 }
 
 /// Apple HIG macOS Control Center / System Settings switch tile:
-/// Leading label + trailing mini switch (no redundant "开/关" text per HIG toggles.md).
+/// Leading label + trailing mini switch, 25pt height matching regular NSPopUpButton bezel.
 struct GProSwitchRowTile: View {
     let title: String
     @Binding var isOn: Bool
@@ -224,7 +224,7 @@ struct GProSwitchRowTile: View {
         }
         .padding(.horizontal, 10)
         .frame(maxWidth: .infinity)
-        .frame(height: 28)
+        .frame(height: 25)
         .background(
             RoundedRectangle(cornerRadius: GProTheme.controlCornerRadius, style: .continuous)
                 .fill(GProTheme.subtleFill)
@@ -237,8 +237,35 @@ struct GProSwitchRowTile: View {
     }
 }
 
-/// Native AppKit NSSegmentedControl wrapped for SwiftUI with .fillEqually so every
-/// segmented control stretches 100% edge-to-edge with equal segment widths.
+/// Container NSView that suppresses horizontal intrinsicContentSize so SwiftUI stretches
+/// the pinned NSSegmentedControl 100% edge-to-edge.
+final class FullWidthSegmentedContainer: NSView {
+    let control: NSSegmentedControl
+
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: NSView.noIntrinsicMetric, height: 26)
+    }
+
+    init(control: NSSegmentedControl) {
+        self.control = control
+        super.init(frame: .zero)
+        control.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(control)
+        NSLayoutConstraint.activate([
+            control.leadingAnchor.constraint(equalTo: leadingAnchor),
+            control.trailingAnchor.constraint(equalTo: trailingAnchor),
+            control.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+}
+
+/// Native AppKit NSSegmentedControl wrapped for SwiftUI with .fillEqually inside a full-width
+/// Auto Layout container so every segmented control stretches 100% edge-to-edge.
 struct GProNativeSegmented<SelectionValue: Hashable>: NSViewRepresentable {
     @Binding var selection: SelectionValue
     let options: [(SelectionValue, String)]
@@ -248,38 +275,46 @@ struct GProNativeSegmented<SelectionValue: Hashable>: NSViewRepresentable {
         Coordinator(self)
     }
 
-    func makeNSView(context: Context) -> NSSegmentedControl {
-        let ctrl = NSSegmentedControl(labels: options.map(\.1), trackingMode: .selectOne, target: context.coordinator, action: #selector(Coordinator.selectionChanged(_:)))
+    func makeNSView(context: Context) -> FullWidthSegmentedContainer {
+        let ctrl = NSSegmentedControl(
+            labels: options.map(\.1),
+            trackingMode: .selectOne,
+            target: context.coordinator,
+            action: #selector(Coordinator.selectionChanged(_:))
+        )
         ctrl.segmentDistribution = .fillEqually
         ctrl.controlSize = .regular
         ctrl.font = .systemFont(ofSize: 13)
-        ctrl.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        ctrl.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        for i in 0..<ctrl.segmentCount {
+            ctrl.setWidth(0, forSegment: i)
+        }
         syncSelection(ctrl)
-        return ctrl
+        return FullWidthSegmentedContainer(control: ctrl)
     }
 
-    func updateNSView(_ nsView: NSSegmentedControl, context: Context) {
+    func updateNSView(_ container: FullWidthSegmentedContainer, context: Context) {
         context.coordinator.parent = self
-        nsView.isEnabled = !disabled
+        let ctrl = container.control
+        ctrl.isEnabled = !disabled
         let newLabels = options.map(\.1)
-        var needsRebuild = nsView.segmentCount != newLabels.count
+        var needsRebuild = ctrl.segmentCount != newLabels.count
         if !needsRebuild {
             for (i, label) in newLabels.enumerated() {
-                if nsView.label(forSegment: i) != label {
+                if ctrl.label(forSegment: i) != label {
                     needsRebuild = true
                     break
                 }
             }
         }
         if needsRebuild {
-            nsView.segmentCount = newLabels.count
+            ctrl.segmentCount = newLabels.count
             for (i, label) in newLabels.enumerated() {
-                nsView.setLabel(label, forSegment: i)
+                ctrl.setLabel(label, forSegment: i)
+                ctrl.setWidth(0, forSegment: i)
             }
-            nsView.segmentDistribution = .fillEqually
+            ctrl.segmentDistribution = .fillEqually
         }
-        syncSelection(nsView)
+        syncSelection(ctrl)
     }
 
     private func syncSelection(_ ctrl: NSSegmentedControl) {
@@ -325,7 +360,7 @@ struct GProSegmentedControl: View {
     var body: some View {
         GProNativeSegmented(selection: $selection, options: options, disabled: disabled)
             .frame(maxWidth: .infinity)
-            .frame(height: 28)
+            .frame(height: 26)
             .opacity(disabled ? 0.5 : 1.0)
     }
 }
