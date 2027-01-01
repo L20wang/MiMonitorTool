@@ -14,22 +14,46 @@ namespace GPro
         MonitorModel model;
         std::map<std::string, int> picture;
 
-        // Android reports elapsed time within the same boot, independent of PC clock/time zone.
-        static bool RecentlyWoke(std::wstring_view line)
+        // Compare Android's wake timestamp with the one sampled when the preset
+        // matched. The age alone could describe a wake before the preset was applied.
+        struct WakeReading
         {
-            auto start = line.find(L"mLastWakeTime=");
-            if (start == line.npos) return false;
-            start = line.find(L'(', start);
-            if (start == line.npos) return false;
-            auto end = line.find(L" ms ago)", ++start);
-            if (end == line.npos || end == start || end - start > 5) return false;
-            int ms = 0;
-            for (auto c : line.substr(start, end - start))
+            uint64_t stamp, age;
+            bool NewWake(std::optional<uint64_t> previous) const
             {
-                if (c < L'0' || c > L'9') return false;
-                ms = 10 * ms + (c - L'0');
+                return stamp != 0 && stamp != previous && age <= (previous ? 30000u : 12000u);
             }
-            return ms <= 12000;
+        };
+
+        static std::optional<WakeReading> ReadWake(std::wstring_view line)
+        {
+            constexpr std::wstring_view key = L"mLastWakeTime=";
+            auto pos = line.find(key);
+            if (pos == line.npos) return std::nullopt;
+            line.remove_prefix(pos + key.size());
+            auto number = [&](std::wstring_view suffix, uint64_t& value) {
+                auto count = line.find_first_not_of(L"0123456789");
+                if (!count || count > 18 || line.substr(count, suffix.size()) != suffix) return false;
+                for (auto c : line.substr(0, count)) value = value * 10 + (c - L'0');
+                line.remove_prefix(count + suffix.size());
+                return true;
+            };
+            WakeReading result{};
+            if (!number(L" (", result.stamp) || !number(L" ms ago)", result.age)) return std::nullopt;
+            return result;
+        }
+
+        enum class Observation { Wait, Matched, Game, Changed };
+        Observation Observe(Ble::Response const& r) const
+        {
+            if (!r.ok || r.screenOff != false || !r.source || !r.pictureMode) return Observation::Wait;
+            if (*r.source != source) return Observation::Changed;
+            // During suspend the TV temporarily reports an unclassified mode
+            // (e.g. 7), then Standard, then Game. Never consume a wake on that first frame.
+            if (!PrimaryPictureMode(*r.pictureMode) || IsHdrPictureMode(*r.pictureMode) != hdr ||
+                r.isHdr != hdr) return Observation::Wait;
+            if (*r.pictureMode == picture.at("picture_mode")) return Observation::Matched;
+            return *r.pictureMode == (hdr ? 16 : 10) ? Observation::Game : Observation::Changed;
         }
 
         // The active preset ID alone does not prove it was applied on this input.

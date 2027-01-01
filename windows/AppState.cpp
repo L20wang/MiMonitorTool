@@ -766,6 +766,15 @@ void AppState::RememberPicture(Ble::Response const& reply)
 {
     if (reply.command != Ble::Command::FullState || !reply.ok || reply.screenOff != false ||
         m_displayId.empty() || !m_lastWindowsHdr || !Config::KeepFreeSyncPicture()) return;
+    if (m_wakePreset && m_wakePreset->preset == m_presets.ActivePresetId() &&
+        m_wakePreset->display == m_displayId && m_wakePreset->plan.model == m_effectiveModel)
+    {
+        // Opening the panel during the handshake also issues FULLSTATE. It
+        // must not replace the pre-sleep reference before a wake can be verified.
+        auto observed = m_wakePreset->plan.Observe(reply);
+        using Observation = GPro::FreeSyncPicture::Observation;
+        if (observed == Observation::Wait || observed == Observation::Game) return;
+    }
     m_wakePreset.reset();
     auto const* preset = m_presets.FindById(m_presets.ActivePresetId());
     if (!preset) return;
@@ -773,6 +782,7 @@ void AppState::RememberPicture(Ble::Response const& reply)
     if (!plan) return;
     m_wakePreset = std::make_shared<WakePreset>(WakePreset{ std::move(*plan), m_displayId, preset->id });
     Log::Line(L"FreeSync: verified active preset for wake recovery");
+    if (m_lan) ReadWakeTime(m_wakePreset, true);
 }
 
 void AppState::CheckPictureAfterWake()
@@ -789,8 +799,57 @@ void AppState::CheckPictureAfterWake()
     Log::Line(L"FreeSync: checking verified preset after display wake or reconnect");
 }
 
-// A short TV suspend can leave both HDMI and the TCP socket connected. A
-// delayed STATE reply is a hint to check, never permission to write by itself.
+// Only use a preconfigured ADB connection on this LAN companion's host.
+// Record one baseline and sample again on a game transition, not on every tick.
+void AppState::ReadWakeTime(std::shared_ptr<WakePreset> const& saved, bool baseline)
+{
+    auto address = Config::Normalize(Config::DeviceAddress().value_or(L""));
+    auto lan = Config::LanAddress().value_or(L"");
+    if (!address || address->substr(0, address->find(L':')) != lan.substr(0, lan.find(L':')))
+    {
+        if (!baseline)
+        {
+            Log::Line(L"FreeSync: game transition without a matching ADB host, no wake confirmed");
+            m_wakePreset.reset();
+        }
+        return;
+    }
+    saved->probing = true;
+    auto self = shared_from_this();
+    std::thread([self, saved, baseline, address = *address] {
+        auto result = Adb::ShellOn(address, L"dumpsys power | grep 'mLastWakeTime='", 2500);
+        auto wake = result ? GPro::FreeSyncPicture::ReadWake(*result) : std::nullopt;
+        self->Post([self, saved, baseline, wake] {
+            saved->probing = false;
+            if (saved != self->m_wakePreset || self->m_pictureCheck) return;
+            if (baseline)
+            {
+                if (wake) saved->lastWake = wake->stamp;
+                Log::Line(wake ? L"FreeSync: Android wake baseline " + std::to_wstring(wake->stamp)
+                               : L"FreeSync: Android wake baseline unavailable");
+                return;
+            }
+            if (wake && wake->NewWake(saved->lastWake))
+            {
+                Log::Line(L"FreeSync: Android wake confirmed " + std::to_wstring(wake->stamp) +
+                          L", age " + std::to_wstring(wake->age) + L" ms");
+                self->CheckPictureAfterWake();
+                return;
+            }
+            // A game frame can arrive before Android publishes its new wake time.
+            if (++saved->powerRetries < 4)
+            {
+                Log::Line(wake ? L"FreeSync: waiting for a new Android wake timestamp"
+                               : L"FreeSync: Android power query failed, retrying");
+                return;
+            }
+            Log::Line(L"FreeSync: no fresh wake after retries, leaving game mode unchanged");
+            self->m_wakePreset.reset();
+        });
+    }).detach();
+}
+
+// A short TV suspend can leave both HDMI and the TCP socket connected.
 void AppState::ProbePictureWake()
 {
     auto saved = m_wakePreset;
@@ -805,35 +864,27 @@ void AppState::ProbePictureWake()
         saved->probing = false;
         if (saved != m_wakePreset || m_pictureCheck || !reply || !reply->ok) return;
         if (reply->screenOff == true) { saved->screenOff = true; return; }
+        using Observation = GPro::FreeSyncPicture::Observation;
+        auto observed = saved->plan.Observe(*reply);
+        if (observed == Observation::Wait)
+        {
+            if (!std::exchange(saved->transient, true))
+                Log::Line(L"FreeSync: retaining preset during transient mode " +
+                          std::to_wstring(reply->pictureMode.value_or(-1)));
+            return;
+        }
+        saved->transient = false;
+        if (observed == Observation::Changed)
+        {
+            Log::Line(L"FreeSync: source or picture mode changed, disarming wake recovery");
+            m_wakePreset.reset();
+            return;
+        }
+        if (observed == Observation::Matched) saved->powerRetries = 0;
         if (std::exchange(saved->screenOff, false) ||
             std::chrono::steady_clock::now() - sent >= std::chrono::seconds(2))
             CheckPictureAfterWake();
-        else if (reply->source && reply->source != saved->plan.source)
-            m_wakePreset.reset();
-        else if (reply->pictureMode && reply->pictureMode != saved->plan.picture.at("picture_mode"))
-        {
-            // A very short suspend can fall entirely between probes. Only query
-            // an already configured, connected ADB endpoint on the same host.
-            auto address = Config::Normalize(Config::DeviceAddress().value_or(L""));
-            auto lan = Config::LanAddress().value_or(L"");
-            if (!address || address->substr(0, address->find(L':')) != lan.substr(0, lan.find(L':')))
-            {
-                m_wakePreset.reset();
-                return;
-            }
-            saved->probing = true;
-            auto self = shared_from_this();
-            std::thread([self, saved, address = *address] {
-                auto result = Adb::ShellOn(address, L"dumpsys power | grep 'mLastWakeTime='", 2000);
-                bool woke = result && GPro::FreeSyncPicture::RecentlyWoke(*result);
-                self->Post([self, saved, woke] {
-                    saved->probing = false;
-                    if (saved != self->m_wakePreset || self->m_pictureCheck) return;
-                    if (woke) self->CheckPictureAfterWake();
-                    else self->m_wakePreset.reset();
-                });
-            }).detach();
-        }
+        else if (observed == Observation::Game) ReadWakeTime(saved, false);
     });
 }
 
@@ -882,6 +933,11 @@ void AppState::TickFreeSyncPicture()
         {
             m_pictureCheck.reset();
             return;
+        }
+        if (check->wake && check->plan.Observe(*reply) == GPro::FreeSyncPicture::Observation::Wait)
+        {
+            check->cleanReads = 0;
+            return; // No write until the firmware has finished changing slots.
         }
         auto delta = check->plan.Difference(*reply);
         if (!delta || (check->wake && reply->isHdr != check->plan.hdr))

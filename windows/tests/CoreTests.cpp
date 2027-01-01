@@ -1104,13 +1104,18 @@ static int TestPresetFailedDecode()
 
 static int TestWakePicture()
 {
-    CHECK(FreeSyncPicture::RecentlyWoke(L"  mLastWakeTime=14578246 (1234 ms ago)\r\n"));
-    CHECK(FreeSyncPicture::RecentlyWoke(L"mLastWakeTime=235 (12000 ms ago)"));
-    CHECK(!FreeSyncPicture::RecentlyWoke(L"mLastWakeTime=235 (12001 ms ago)"));
-    CHECK(!FreeSyncPicture::RecentlyWoke(L"mLastSleepTime=235 (2134 ms ago)"));
-    CHECK(!FreeSyncPicture::RecentlyWoke(L"mLastWakeTime=235 (-1 ms ago)"));
-    CHECK(!FreeSyncPicture::RecentlyWoke(L"mLastWakeTime=235 ( ms ago)"));
-    CHECK(!FreeSyncPicture::RecentlyWoke(L""));
+    auto before = FreeSyncPicture::ReadWake(L"  mLastWakeTime=14578246 (405960 ms ago)\r\n");
+    auto after = FreeSyncPicture::ReadWake(L"mLastWakeTime=15134511 (26059 ms ago)");
+    CHECK(before && before->stamp == 14578246 && before->age == 405960);
+    CHECK(after && after->NewWake(before->stamp) && !after->NewWake(after->stamp));
+    CHECK(!after->NewWake(std::nullopt) && !before->NewWake(123));
+    CHECK(FreeSyncPicture::ReadWake(L"mLastWakeTime=235 (12000 ms ago)")->NewWake(std::nullopt));
+    CHECK(!FreeSyncPicture::ReadWake(L"mLastWakeTime=235 (12001 ms ago)")->NewWake(std::nullopt));
+    CHECK(!FreeSyncPicture::ReadWake(L"mLastSleepTime=235 (2134 ms ago)"));
+    CHECK(!FreeSyncPicture::ReadWake(L"mLastWakeTime=235 (-1 ms ago)"));
+    CHECK(!FreeSyncPicture::ReadWake(L"mLastWakeTime=235 ( ms ago)"));
+    CHECK(!FreeSyncPicture::ReadWake(L"mLastWakeTime=99999999999999999999999 (1 ms ago)"));
+    CHECK(!FreeSyncPicture::ReadWake(L""));
     auto model = MonitorModel::RedmiGPro27U_2026;
     PresetGroup preset;
     preset.options.displaySync = true;
@@ -1122,6 +1127,26 @@ static int TestWakePicture()
     auto verify = [&] { return FreeSyncPicture::VerifiedPreset(*r, preset, model, true); };
     auto plan = verify();
     CHECK(plan && plan->source == 23 && plan->picture.size() == 8);
+    using Observation = FreeSyncPicture::Observation;
+    auto frame = *r;
+    frame.command = Ble::Command::State;
+    frame.pictureMode = 7;
+    frame.isHdr = false;
+    CHECK(plan->Observe(frame) == Observation::Wait);
+    frame.pictureMode = 18;
+    CHECK(plan->Observe(frame) == Observation::Wait);
+    frame.isHdr = true;
+    CHECK(plan->Observe(frame) == Observation::Matched);
+    frame.pictureMode = 16;
+    CHECK(plan->Observe(frame) == Observation::Game);
+    frame.screenOff = true;
+    CHECK(plan->Observe(frame) == Observation::Wait);
+    frame.screenOff = false;
+    frame.source = 29;
+    CHECK(plan->Observe(frame) == Observation::Changed);
+    frame.source = 23;
+    frame.pictureMode = 17;
+    CHECK(plan->Observe(frame) == Observation::Changed);
     CHECK(!plan->picture.count("source") && !plan->picture.count("freesync") && !plan->picture.count("volume"));
     CHECK(!plan->GameFallback(*r));
     preset.options.inputSource = true;

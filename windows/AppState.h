@@ -139,7 +139,11 @@ private:
         std::string preset;
         bool probing{ false };
         bool screenOff{ false };
+        bool transient{ false };
+        std::optional<uint64_t> lastWake;
+        int powerRetries{ 0 };
     };
+    void ReadWakeTime(std::shared_ptr<WakePreset> const& saved, bool baseline);
     std::shared_ptr<WakePreset> m_wakePreset;
     std::wstring m_displayId;
     struct PictureCheck
