@@ -4,14 +4,28 @@ cd "$(dirname "$0")/.."
 
 VERSION="${RELEASE_VERSION:-$(tr -d '\r\n' < windows/VERSION.txt)}"
 APP="macos/build/GProControl.app"
-rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+BIN_DIR="macos/build/bin"
+rm -rf "$APP" "$BIN_DIR"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$BIN_DIR"
 
 swiftc -O -swift-version 5 -parse-as-library \
   -target arm64-apple-macos13.0 \
   macos/Sources/Core/*.swift \
   macos/Sources/App/*.swift \
-  -o "$APP/Contents/MacOS/GProControl"
+  -o "$BIN_DIR/GProControl-arm64"
+
+swiftc -O -swift-version 5 -parse-as-library \
+  -target x86_64-apple-macos13.0 \
+  macos/Sources/Core/*.swift \
+  macos/Sources/App/*.swift \
+  -o "$BIN_DIR/GProControl-x86_64"
+
+lipo -create \
+  "$BIN_DIR/GProControl-arm64" \
+  "$BIN_DIR/GProControl-x86_64" \
+  -output "$APP/Contents/MacOS/GProControl"
+rm -rf "$BIN_DIR"
+lipo -info "$APP/Contents/MacOS/GProControl"
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

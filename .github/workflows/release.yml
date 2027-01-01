@@ -310,7 +310,7 @@ jobs:
           echo "CODESIGN_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
           echo "CODESIGN_KEYCHAIN=$KEYCHAIN_PATH" >> "$GITHUB_ENV"
 
-      - name: Build GProControl.app (macOS arm64)
+      - name: Build GProControl.app (macOS Universal arm64 + x86_64)
         env:
           RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
         run: ./macos/build.sh
@@ -328,7 +328,7 @@ jobs:
           RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           mkdir -p macos/dist
-          ditto -c -k --sequesterRsrc --keepParent macos/build/GProControl.app "macos/dist/GProControl-${RELEASE_VERSION}-macOS-arm64.zip"
+          ditto -c -k --sequesterRsrc --keepParent macos/build/GProControl.app "macos/dist/GProControl-${RELEASE_VERSION}-macOS-universal.zip"
 
           DMG_STAGE="$RUNNER_TEMP/dmg-stage"
           rm -rf "$DMG_STAGE"
@@ -338,7 +338,7 @@ jobs:
           hdiutil create -volname "GProControl ${RELEASE_VERSION}" \
             -srcfolder "$DMG_STAGE" \
             -ov -format UDZO \
-            "macos/dist/GProControl-${RELEASE_VERSION}-macOS-arm64.dmg"
+            "macos/dist/GProControl-${RELEASE_VERSION}-macOS-universal.dmg"
           rm -rf "$DMG_STAGE"
 
       - name: Upload macOS release binaries
@@ -346,8 +346,8 @@ jobs:
         with:
           name: release-macos
           path: |
-            macos/dist/GProControl-*-macOS-arm64.dmg
-            macos/dist/GProControl-*-macOS-arm64.zip
+            macos/dist/GProControl-*-macOS-universal.dmg
+            macos/dist/GProControl-*-macOS-universal.zip
           if-no-files-found: error
           retention-days: 7
 
@@ -396,8 +396,8 @@ jobs:
         run: |
           SETUP_EXE="GProControl-${VERSION}-Windows-x64-Setup.exe"
           PORTABLE_ZIP="GProControl-${VERSION}-Windows-x64.zip"
-          MACOS_DMG="GProControl-${VERSION}-macOS-arm64.dmg"
-          MACOS_ZIP="GProControl-${VERSION}-macOS-arm64.zip"
+          MACOS_DMG="GProControl-${VERSION}-macOS-universal.dmg"
+          MACOS_ZIP="GProControl-${VERSION}-macOS-universal.zip"
           APK_FILE="GProControlBLE-${VERSION}.apk"
           SHA_BLOCK="$(cat dist/SHA256SUMS.txt)"
 
@@ -406,8 +406,8 @@ jobs:
           if [[ -f "dist/${MACOS_DMG}" && -f "dist/${MACOS_ZIP}" ]]; then
             ASSETS+=("dist/${MACOS_DMG}" "dist/${MACOS_ZIP}")
             MACOS_ROWS=$(cat <<MROW
-          | \`${MACOS_DMG}\` | macOS 13+ (Apple Silicon) | **推荐**：标准磁盘镜像，双击打开将 \`GProControl.app\` 拖入 \`Applications\`（已内置伴侣 APK） |
-          | \`${MACOS_ZIP}\` | macOS 13+ (Apple Silicon) | 便携压缩包（同样内置伴侣 APK），解压后拖入「应用程序」 |
+          | \`${MACOS_DMG}\` | macOS 13+ (Apple Silicon / Intel) | **推荐**：通用标准磁盘镜像，双击打开将 \`GProControl.app\` 拖入 \`Applications\`（已内置伴侣 APK） |
+          | \`${MACOS_ZIP}\` | macOS 13+ (Apple Silicon / Intel) | 通用便携压缩包（同样内置伴侣 APK），解压后拖入「应用程序」 |
           MROW
           )
           elif [[ "$SKIP_MACOS" != "true" ]]; then

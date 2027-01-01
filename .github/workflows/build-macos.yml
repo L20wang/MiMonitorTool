@@ -1,4 +1,4 @@
-name: Build macOS (SwiftUI arm64)
+name: Build macOS (SwiftUI Universal)
 
 on:
   push:
@@ -45,14 +45,14 @@ jobs:
           chmod +x "$DIR/platform-tools/adb"
           echo "BUNDLED_ADB_PATH=$DIR/platform-tools/adb" >> "$GITHUB_ENV"
 
-      - name: Build GProControl.app (macOS arm64)
+      - name: Build GProControl.app (macOS Universal arm64 + x86_64)
         run: ./macos/build.sh
 
       - name: Package macOS ZIP and DMG
         run: |
           VERSION="$(tr -d '\r\n' < windows/VERSION.txt)"
           mkdir -p macos/dist
-          ditto -c -k --sequesterRsrc --keepParent macos/build/GProControl.app "macos/dist/GProControl-${VERSION}-macOS-arm64.zip"
+          ditto -c -k --sequesterRsrc --keepParent macos/build/GProControl.app "macos/dist/GProControl-${VERSION}-macOS-universal.zip"
 
           DMG_STAGE="$RUNNER_TEMP/dmg-stage"
           rm -rf "$DMG_STAGE"
@@ -62,13 +62,13 @@ jobs:
           hdiutil create -volname "GProControl ${VERSION}" \
             -srcfolder "$DMG_STAGE" \
             -ov -format UDZO \
-            "macos/dist/GProControl-${VERSION}-macOS-arm64.dmg"
+            "macos/dist/GProControl-${VERSION}-macOS-universal.dmg"
           rm -rf "$DMG_STAGE"
 
       - name: Upload macOS artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: GProControl-macOS-arm64
+          name: GProControl-macOS-universal
           path: macos/dist/*
           if-no-files-found: error
           retention-days: 14
