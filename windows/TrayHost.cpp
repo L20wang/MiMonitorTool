@@ -473,7 +473,7 @@ namespace
         {
             auto address = Config::MicAddress();
             mic.Configure(address.value_or(L""), Config::MicGain());
-            if (address) SetTimer(tray.Window(), MicTimer, 400, nullptr);
+            if (address) SetTimer(tray.Window(), MicTimer, 120, nullptr);
             else
             {
                 KillTimer(tray.Window(), MicTimer);

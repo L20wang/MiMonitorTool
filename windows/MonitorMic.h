@@ -16,7 +16,7 @@ namespace GPro
         {
         case MicStatus::Standby: return L"待机，应用使用 VB-CABLE 录音端时自动拾音";
         case MicStatus::NoCable: return L"未找到可用的 VB-CABLE 录音端，请检查驱动";
-        case MicStatus::NoTools: return L"请按说明安装 scrcpy-server 和 PortAudio 组件";
+        case MicStatus::NoTools: return L"请检查麦克风服务文件和 PortAudio 组件";
         case MicStatus::NoAdb: return L"请检查网络 ADB 地址和显示器调试授权";
         case MicStatus::Connecting: return L"正在连接显示器麦克风…";
         case MicStatus::Active: return L"正在使用显示器麦克风 · 48 kHz";

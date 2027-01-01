@@ -1474,7 +1474,7 @@ StackPanel SettingsWindow::BuildSystemTab()
     StackPanel micBody{ nullptr };
     tab.Children().Append(makeCard(L"显示器麦克风（实验性）", micBody));
     TextBlock micHint;
-    micHint.Text(L"需网络 ADB、VB-CABLE、scrcpy-server 和 PortAudio。使用虚拟录音端时托盘亮橙点，关闭开关可停止拾音。仅在可信网络使用。");
+    micHint.Text(L"需网络 ADB、VB-CABLE 和 PortAudio。待机时只保持连接，使用录音端时才拾音并显示托盘橙点。仅在可信网络使用。");
     micHint.TextWrapping(TextWrapping::Wrap);
     micHint.Foreground(secondaryBrush);
     micHint.FontSize(12);

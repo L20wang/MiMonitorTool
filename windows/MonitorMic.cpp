@@ -7,6 +7,9 @@
 #include <mmdeviceapi.h>
 #include <functiondiscoverykeys_devpkey.h>
 #include <array>
+#include <wincrypt.h>
+
+#pragma comment(lib, "crypt32.lib")
 
 namespace
 {
@@ -15,33 +18,52 @@ namespace
 
     // Ignore muted endpoints and look for active capture clients. Never
     // open a capture stream here: it would count as a client of our own.
-    enum class Demand { Missing, Idle, Recording };
-    Demand CableDemand()
+    // Cache the endpoint, but always enumerate current sessions. Rebuild
+    // after device invalidation, audio service restart or address changes.
+    struct CableMonitor
     {
-        winrt::com_ptr<IMMDeviceEnumerator> devices;
-        winrt::check_hresult(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr,
-            CLSCTX_INPROC_SERVER, IID_PPV_ARGS(devices.put())));
-        winrt::com_ptr<IMMDeviceCollection> list;
-        winrt::check_hresult(devices->EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE, list.put()));
-        UINT count = 0;
-        winrt::check_hresult(list->GetCount(&count));
-        for (UINT i = 0; i < count; ++i)
+        winrt::com_ptr<IMMDevice> endpoint;
+        winrt::com_ptr<IAudioEndpointVolume> volume;
+        winrt::com_ptr<IAudioSessionManager2> manager;
+
+        CableMonitor()
         {
-            winrt::com_ptr<IMMDevice> input;
-            winrt::com_ptr<IPropertyStore> props;
-            if (FAILED(list->Item(i, input.put())) || FAILED(input->OpenPropertyStore(STGM_READ, props.put()))) continue;
-            PROPVARIANT value{};
-            if (FAILED(props->GetValue(PKEY_DeviceInterface_FriendlyName, &value))) continue;
-            bool matches = value.vt == VT_LPWSTR && value.pwszVal &&
-                           _wcsicmp(value.pwszVal, L"VB-Audio Virtual Cable") == 0;
-            PropVariantClear(&value);
-            if (!matches) continue;
-            winrt::com_ptr<IAudioEndpointVolume> volume;
+            winrt::com_ptr<IMMDeviceEnumerator> devices;
+            winrt::check_hresult(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr,
+                CLSCTX_INPROC_SERVER, IID_PPV_ARGS(devices.put())));
+            winrt::com_ptr<IMMDeviceCollection> list;
+            winrt::check_hresult(devices->EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE, list.put()));
+            UINT count = 0;
+            winrt::check_hresult(list->GetCount(&count));
+            for (UINT i = 0; i < count; ++i)
+            {
+                winrt::com_ptr<IMMDevice> input;
+                winrt::com_ptr<IPropertyStore> props;
+                if (FAILED(list->Item(i, input.put())) || FAILED(input->OpenPropertyStore(STGM_READ, props.put()))) continue;
+                PROPVARIANT value{};
+                if (FAILED(props->GetValue(PKEY_DeviceInterface_FriendlyName, &value))) continue;
+                bool matches = value.vt == VT_LPWSTR && value.pwszVal &&
+                               _wcsicmp(value.pwszVal, L"VB-Audio Virtual Cable") == 0;
+                PropVariantClear(&value);
+                if (!matches) continue;
+                endpoint = std::move(input);
+                winrt::check_hresult(endpoint->Activate(__uuidof(IAudioEndpointVolume),
+                    CLSCTX_ALL, nullptr, volume.put_void()));
+                winrt::check_hresult(endpoint->Activate(__uuidof(IAudioSessionManager2),
+                    CLSCTX_ALL, nullptr, manager.put_void()));
+                return;
+            }
+            throw MicStatus::NoCable;
+        }
+
+        bool Recording() const
+        {
+            DWORD deviceState{};
+            winrt::check_hresult(endpoint->GetState(&deviceState));
+            if (deviceState != DEVICE_STATE_ACTIVE) throw MicStatus::NoCable;
             BOOL muted = TRUE;
-            if (FAILED(input->Activate(__uuidof(IAudioEndpointVolume), CLSCTX_ALL, nullptr, volume.put_void())) ||
-                FAILED(volume->GetMute(&muted)) || muted) return Demand::Idle;
-            winrt::com_ptr<IAudioSessionManager2> manager;
-            winrt::check_hresult(input->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr, manager.put_void()));
+            winrt::check_hresult(volume->GetMute(&muted));
+            if (muted) return false;
             winrt::com_ptr<IAudioSessionEnumerator> sessions;
             winrt::check_hresult(manager->GetSessionEnumerator(sessions.put()));
             int n = 0;
@@ -52,12 +74,11 @@ namespace
                 AudioSessionState state{};
                 if (SUCCEEDED(sessions->GetSession(j, session.put())) &&
                     SUCCEEDED(session->GetState(&state)) && state == AudioSessionStateActive)
-                    return Demand::Recording;
+                    return true;
             }
-            return Demand::Idle;
+            return false;
         }
-        return Demand::Missing;
-    }
+    };
 
     // Minimal PortAudio v19 ABI, loaded only on demand from the app directory.
     // WDM-KS addresses the cable pin without selecting a Windows speaker.
@@ -102,7 +123,7 @@ namespace
             std::fill_n(dest, samples, int16_t{});
             std::unique_lock<std::mutex> guard(self.lock, std::try_to_lock);
             if (!guard) return 0;
-            if (!self.primed && self.size < 5760) return 0; // 60 ms jitter buffer
+            if (!self.primed && self.size < 2880) return 0; // 30 ms jitter buffer
             self.primed = self.size >= samples;
             size_t n = std::min(samples, self.size);
             for (size_t i = 0; i < n; ++i) dest[i] = self.buffer[(self.start + i) % self.buffer.size()];
@@ -153,68 +174,132 @@ namespace
         }
     };
 
+    // One private, non-PTY ADB pipe. No TCP listener or audio device is
+    // opened in standby. The remote recorder also has a fail-closed lease.
     struct Capture
     {
-        std::wstring address, path, port;
-        winrt::handle process;
-        SOCKET audio{ INVALID_SOCKET };
+        winrt::handle process, input, output;
+        std::wstring address, path;
 
         ~Capture()
         {
-            if (audio != INVALID_SOCKET) closesocket(audio);
-            if (process && WaitForSingleObject(process.get(), 800) == WAIT_TIMEOUT)
+            input.close();
+            output.close();
+            if (process && WaitForSingleObject(process.get(), 500) == WAIT_TIMEOUT)
                 TerminateProcess(process.get(), 1);
-            if (!port.empty()) Adb::ExecOn(address, { L"forward", L"--remove", L"tcp:" + port }, 2000);
             if (!path.empty()) Adb::ShellOn(address, L"rm -f " + path, 2000);
         }
 
-        void Connect(std::wstring const& server, std::function<bool()> const& wanted)
+        void Send(char command)
+        {
+            DWORD written{};
+            if (!WriteFile(input.get(), &command, 1, &written, nullptr) || written != 1)
+                throw MicStatus::NoAdb;
+        }
+
+        bool Available(DWORD bytes)
+        {
+            DWORD count{};
+            if (!PeekNamedPipe(output.get(), nullptr, 0, nullptr, &count, nullptr)) throw MicStatus::NoAdb;
+            return count >= bytes;
+        }
+
+        void Read(char* dst, DWORD length)
+        {
+            while (length)
+            {
+                DWORD n{};
+                if (!ReadFile(output.get(), dst, length, &n, nullptr) || !n) throw MicStatus::NoAdb;
+                dst += n;
+                length -= n;
+            }
+        }
+
+        void Expect(char const* tag)
+        {
+            char header[4];
+            Read(header, 4);
+            if (memcmp(header, tag, 4) != 0) throw MicStatus::Failed;
+        }
+
+        void Connect(std::wstring const& server, std::function<bool()> const& enabled)
         {
             auto adb = Adb::Binary();
             if (!adb || !Adb::ConnectTo(address)) throw MicStatus::NoAdb;
             auto model = Adb::ShellOn(address, L"getprop ro.product.model");
             if (!model || model->find(L"MiTV") != 0) throw MicStatus::NoAdb;
-            if (!wanted()) return;
+            if (!enabled()) return;
             GUID guid{};
             winrt::check_hresult(CoCreateGuid(&guid));
-            wchar_t id[9]{};
-            swprintf_s(id, L"%08x", static_cast<unsigned>(guid.Data1 & 0x7fffffff));
-            path = L"/data/local/tmp/gpro-mic-" + std::wstring(id) + L".jar";
+            path = L"/data/local/tmp/gpro-mic-" + std::to_wstring(guid.Data1) + L".jar";
             if (!Adb::PushTo(address, server, path)) throw MicStatus::NoAdb;
-            auto result = Adb::ExecOn(address, { L"forward", L"tcp:0", L"localabstract:scrcpy_" + std::wstring(id) });
-            if (!result || result->exitCode != 0) throw MicStatus::NoAdb;
-            auto number = Util::ParseInt(result->output);
-            if (!number || *number <= 0 || *number > 65535) throw MicStatus::NoAdb;
-            port = std::to_wstring(*number);
-            if (!wanted()) return;
-            // address is the normalized IPv4:port explicitly enabled in Settings.
-            auto command = L"\"" + *adb + L"\" -s " + address + L" shell CLASSPATH=" + path +
-                L" app_process / com.genymobile.scrcpy.Server 5.2 scid=" + id +
-                L" tunnel_forward=true video=false audio=true audio_source=mic audio_codec=raw"
-                L" control=false raw_stream=true send_dummy_byte=true cleanup=false power_on=false log_level=error";
+            if (!enabled()) return;
+
+            SECURITY_ATTRIBUTES security{ sizeof(security), nullptr, TRUE };
+            winrt::handle reader, writer;
+            if (!CreatePipe(reader.put(), input.put(), &security, 0) ||
+                !SetHandleInformation(input.get(), HANDLE_FLAG_INHERIT, 0) ||
+                !CreatePipe(output.put(), writer.put(), &security, 65536) ||
+                !SetHandleInformation(output.get(), HANDLE_FLAG_INHERIT, 0))
+                throw MicStatus::Failed;
+            winrt::handle errors{ CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                               &security, OPEN_EXISTING, 0, nullptr) };
+            if (!errors) throw MicStatus::Failed;
             STARTUPINFOW si{ sizeof(si) };
+            si.dwFlags = STARTF_USESTDHANDLES;
+            si.hStdInput = reader.get();
+            si.hStdOutput = writer.get();
+            si.hStdError = errors.get();
             PROCESS_INFORMATION pi{};
-            if (!CreateProcessW(adb->c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
+            auto command = L"\"" + *adb + L"\" -s " + address + L" shell -T CLASSPATH=" + path +
+                L" app_process / MonitorMicServer";
+            if (!CreateProcessW(adb->c_str(), command.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW,
                                 nullptr, nullptr, &si, &pi)) throw MicStatus::NoAdb;
             CloseHandle(pi.hThread);
             process.attach(pi.hProcess);
-            sockaddr_in endpoint{};
-            endpoint.sin_family = AF_INET;
-            endpoint.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-            endpoint.sin_port = htons(static_cast<unsigned short>(*number));
-            auto until = Clock::now() + std::chrono::seconds(8);
-            while (Clock::now() < until && wanted())
+            writer.close();
+            reader.close();
+            auto until = Clock::now() + std::chrono::seconds(6);
+            while (!Available(4))
             {
-                if (WaitForSingleObject(process.get(), 120) != WAIT_TIMEOUT) throw MicStatus::Failed;
-                audio = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-                if (audio == INVALID_SOCKET) throw MicStatus::Failed;
-                DWORD ms = 400;
-                setsockopt(audio, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<char*>(&ms), sizeof(ms));
-                char dummy;
-                if (connect(audio, reinterpret_cast<sockaddr*>(&endpoint), sizeof(endpoint)) == 0 &&
-                    recv(audio, &dummy, 1, 0) == 1 && dummy == 0) return;
-                closesocket(audio);
-                audio = INVALID_SOCKET;
+                if (!enabled()) return;
+                if (Clock::now() >= until || WaitForSingleObject(process.get(), 10) != WAIT_TIMEOUT)
+                    throw MicStatus::NoAdb;
+            }
+            Expect("RDY1");
+            // ART has mapped the dex. Don't leave files behind after a disconnect.
+            if (Adb::ShellOn(address, L"rm -f " + path, 2000)) path.clear();
+        }
+
+        void Receive(std::array<int16_t, 960>& block)
+        {
+            Expect("PCM1");
+            char payload[2560];
+            Read(payload, sizeof(payload));
+            DWORD bytes = sizeof(block);
+            if (!CryptStringToBinaryA(payload, sizeof(payload), CRYPT_STRING_BASE64 | CRYPT_STRING_STRICT,
+                reinterpret_cast<BYTE*>(block.data()), &bytes, nullptr, nullptr) || bytes != sizeof(block))
+                throw MicStatus::Failed;
+        }
+
+        void WaitForStop()
+        {
+            auto until = Clock::now() + std::chrono::seconds(1);
+            // Discard trailing packets. Do not let a new client hear a previous session.
+            while (Clock::now() < until)
+            {
+                if (!Available(4)) { Sleep(4); continue; }
+                char tag[4];
+                Read(tag, 4);
+                if (memcmp(tag, "END1", 4) == 0) return;
+                if (memcmp(tag, "PCM1", 4) != 0) throw MicStatus::Failed;
+                while (!Available(2560))
+                {
+                    if (Clock::now() >= until) throw MicStatus::Failed;
+                    Sleep(4);
+                }
+                char discard[2560];
+                Read(discard, sizeof(discard));
             }
             throw MicStatus::Failed;
         }
@@ -244,10 +329,8 @@ void MonitorMic::Configure(std::wstring const& address, int db)
 void MonitorMic::Run()
 {
     auto hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-    WSADATA data{};
-    if (FAILED(hr) || WSAStartup(MAKEWORD(2, 2), &data))
+    if (FAILED(hr))
     {
-        if (SUCCEEDED(hr)) CoUninitialize();
         m_status = MicStatus::Failed;
         return;
     }
@@ -267,9 +350,7 @@ void MonitorMic::Run()
             if (address.empty()) m_status = MicStatus::Off;
             else
             {
-                auto demand = CableDemand();
-                if (demand == Demand::Missing) throw MicStatus::NoCable;
-                if (demand == Demand::Recording) Stream(address, ticket);
+                Stream(address, ticket);
                 m_status = MicStatus::Standby;
             }
         }
@@ -278,45 +359,64 @@ void MonitorMic::Run()
         m_peak = 0;
         while (delay-- && !m_quit && ticket == m_ticket) Sleep(100);
     }
-    WSACleanup();
     CoUninitialize();
 }
 
 void MonitorMic::Stream(std::wstring const& address, uint64_t ticket)
 {
-    auto dir = Util::JoinPath(Util::ExeDirectory(), L"Mic");
-    auto server = Util::JoinPath(dir, L"scrcpy-server-v5.2");
-    if (!Util::FileExists(server)) throw MicStatus::NoTools;
+    auto dir = Util::ExeDirectory();
+    auto server = Util::JoinPath(dir, L"MonitorMicServer.jar");
+    auto dll = Util::JoinPath(dir, L"Mic\\libportaudio64bit.dll");
+    if (!Util::FileExists(server) || !Util::FileExists(dll)) throw MicStatus::NoTools;
+    auto enabled = [&] { return !m_quit && ticket == m_ticket; };
+    CableMonitor monitor;
     m_status = MicStatus::Connecting;
-    Cable cable;
-    cable.Open(Util::JoinPath(dir, L"libportaudio64bit.dll"));
-    auto wanted = [&] { return !m_quit && ticket == m_ticket && CableDemand() == Demand::Recording; };
     Capture capture;
     capture.address = address;
-    capture.Connect(server, wanted);
-    if (capture.audio == INVALID_SOCKET || !wanted()) return;
-    std::array<int16_t, 1920> block{}; // 20 ms of stereo, 48 kHz
-    size_t filled = 0;
-    auto checkAt = Clock::now();
-    auto lastData = checkAt;
-    while (!m_quit && ticket == m_ticket)
+    capture.Connect(server, enabled);
+    while (enabled())
     {
-        if (Clock::now() >= checkAt)
+        m_status = MicStatus::Standby;
+        if (!monitor.Recording())
         {
-            if (!wanted()) return;
-            checkAt = Clock::now() + std::chrono::milliseconds(350);
+            if (WaitForSingleObject(capture.process.get(), 30) != WAIT_TIMEOUT) throw MicStatus::NoAdb;
+            continue;
         }
-        int n = recv(capture.audio, reinterpret_cast<char*>(block.data()) + filled,
-                     static_cast<int>(sizeof(block) - filled), 0);
-        if (n < 0 && WSAGetLastError() == WSAETIMEDOUT &&
-            Clock::now() - lastData < std::chrono::seconds(3)) continue;
-        if (n <= 0) throw MicStatus::Failed;
-        lastData = Clock::now();
-        filled += n;
-        if (filled != sizeof(block)) continue;
-        filled = 0;
-        m_peak = ApplyMicGain(block.data(), block.size(), m_gain);
-        cable.Write(block.data(), block.size());
-        m_status = MicStatus::Active;
+        if (!enabled()) break;
+        m_status = MicStatus::Connecting;
+        capture.Send('S');
+        {
+            // Open WDM-KS in parallel with AudioRecord startup. Closing the
+            // cable before waiting for END1 also drops any buffered samples.
+            Cable cable;
+            cable.Open(dll);
+            std::array<int16_t, 960> block{};
+            auto checkAt = Clock::now();
+            auto lastData = checkAt;
+            while (enabled())
+            {
+                auto now = Clock::now();
+                if (now >= checkAt)
+                {
+                    if (!monitor.Recording()) break;
+                    capture.Send('+');
+                    checkAt = now + std::chrono::milliseconds(100);
+                }
+                if (!capture.Available(2564))
+                {
+                    if (now - lastData > std::chrono::seconds(1)) throw MicStatus::Failed;
+                    Sleep(3);
+                    continue;
+                }
+                capture.Receive(block);
+                lastData = Clock::now();
+                m_peak = ApplyMicGain(block.data(), block.size(), m_gain);
+                cable.Write(block.data(), block.size());
+                m_status = MicStatus::Active;
+            }
+            capture.Send('X');
+        }
+        m_peak = 0;
+        capture.WaitForStop();
     }
 }

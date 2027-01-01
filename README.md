@@ -166,16 +166,15 @@
 在「设置 → 联动与系统 → 显示器麦克风」确认网络 ADB 地址，开启按需拾音。功能默认关闭，独立记住授权地址，换设备前请先关闭。仅在可信局域网使用，并在显示器上确认 ADB 调试授权。只支持具备可用内置麦克风的 MiTV 系列固件，部分系统可能禁止后台录音。
 
 1. 从 [VB-Audio](https://vb-audio.com/Cable/) 安装标准 VB-CABLE。程序不会安装驱动、改名或修改默认音频设备。请避免向这条虚拟线同时播放其他声音。
-2. 在 GProControl.exe 旁创建 `Mic` 文件夹。放入 [scrcpy 5.2 官方发行版](https://github.com/Genymobile/scrcpy/releases/tag/v5.2) 的 `scrcpy-server-v5.2` 和带 WDM-KS 的 PortAudio v19 x64 库 `libportaudio64bit.dll`。后者可从 [sounddevice 0.5.6](https://pypi.org/project/sounddevice/0.5.6/#files) 的 win_amd64 wheel 中解压，位于 `_sounddevice_data/portaudio-binaries/`。请用 Get-FileHash 核对 SHA-256。两项组件均不随程序分发。
-
-   | 文件 | 测试版本的 SHA-256 |
-   | --- | --- |
-   | scrcpy-server-v5.2 | `24C077CB675B72ADFA759E9D46A561585201A999FBA172E196DE85C71AAE7E56` |
-   | libportaudio64bit.dll | `EC080194F01E4095C7FB43DBD7ED05AF922C5B34295056A9FF56782741D65481` |
+2. 确认 `GProControl.exe` 旁有随程序构建的 `MonitorMicServer.jar`。另建 `Mic` 文件夹，放入支持 WDM-KS 的 PortAudio v19 x64 库 `libportaudio64bit.dll`。此库需自行安装，可从 [sounddevice 0.5.6](https://pypi.org/project/sounddevice/0.5.6/#files) 的 win_amd64 wheel 内 `_sounddevice_data/portaudio-binaries/` 解压。用 Get-FileHash 核对该版本的 SHA-256 为 `EC080194F01E4095C7FB43DBD7ED05AF922C5B34295056A9FF56782741D65481`。
 
 3. 在通话软件中选择 CABLE Output 录音端。首次使用要等待 ADB 连接。正常说话时根据电平调节增益，较轻的声音可先尝试 +12 dB。增强时会对大音量峰值软限幅，底噪也可能被放大。
 
-录音端有活动客户端时，托盘进程经 ADB 将显示器麦克风的 48 kHz 双声道 PCM 送入虚拟声卡。音频只在内存缓存。托盘橙点表示正在拾音。录音预览、常驻监听等也会触发拾音，关闭设置窗口后按需功能仍有效。停止使用录音端、静音该端点、关闭功能或退出程序可停止拾音。停止后程序清理该会话的端口转发和临时服务文件。
+打开按需拾音后，托盘进程会通过 ADB 在显示器上预先启动辅助进程，保持专用的标准输入输出通道。待机时不打开麦克风，也不创建端口转发。只有 VB-CABLE 录音端有活动会话且未静音时，才采集 48 kHz 双声道 PCM 并送入虚拟声卡。音频只在内存中缓存。录音预览和常驻监听也会触发拾音。托盘橙点表示正在拾音。
+
+当最后一个客户端停止录音或该录音端静音时，显示器释放麦克风并恢复待机。应用内静音可能仍占用录音端。关闭设置窗口后按需拾音仍有效，关闭功能或退出托盘会断开辅助进程。拾音期间若约 1.1 秒没有收到心跳，辅助进程会自行退出。刚启动或网络重连时需要额外等待。
+
+如需重建显示器端组件，请安装 JDK 21、Android SDK Platform 35 和 Build Tools 36.0.0，设置 `JAVA_HOME` 与 `ANDROID_HOME`，在仓库根目录用 PowerShell 运行 `./windows/tools/Build-MonitorMicServer.ps1`。源码见 [MonitorMicServer.java](windows/tools/MonitorMicServer.java)，要求 Android 10 或更高版本。
 
 ## 开发者构建指南
 
