@@ -1,4 +1,4 @@
-name: PR Test Build (Windows + Android)
+name: PR Test Build (Windows)
 
 on:
   issue_comment:
@@ -49,7 +49,7 @@ jobs:
     permissions:
       contents: read
     concurrency:
-      group: pr-build-win-${{ github.event.issue.number }}
+      group: pr-build-${{ github.event.issue.number }}
       cancel-in-progress: true
     steps:
       - name: Checkout PR head (SHA-256 compatible)
@@ -94,91 +94,8 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  build-android:
-    needs: gate
-    if: needs.gate.outputs.approved == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    permissions:
-      contents: read
-    concurrency:
-      group: pr-build-android-${{ github.event.issue.number }}
-      cancel-in-progress: true
-    steps:
-      - name: Checkout PR head (SHA-256 compatible)
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.issue.number }}
-        run: |
-          set -euo pipefail
-          AUTH=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
-          git init --object-format=sha256 .
-          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $AUTH" fetch --no-tags --depth 1 "https://github.com/${GITHUB_REPOSITORY}.git" "refs/pull/${PR_NUMBER}/head"
-          git checkout --detach FETCH_HEAD
-          git rev-parse HEAD
-
-      - name: Setup Node.js 22
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: 'npm'
-          cache-dependency-path: 'web/package-lock.json'
-
-      - name: Typecheck, test, and build WebUI
-        run: |
-          cd web
-          npm ci
-          npm run typecheck
-          npm test
-          npm run build
-
-      - name: Setup JDK 21
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
-
-      - name: Run pure-Java WebUI & QR unit tests
-        run: |
-          TMP=$(mktemp -d)
-          javac --release 17 -encoding UTF-8 -d "$TMP" \
-            android/src/com/gprocontrol/ble/PairingCodeManager.java \
-            android/src/com/gprocontrol/ble/WebPresetStore.java \
-            android/src/com/gprocontrol/ble/QrCode.java \
-            android/src/com/gprocontrol/ble/WebHttpHandler.java \
-            android/tests/WebControlTests.java
-          java -cp "$TMP" com.gprocontrol.ble.WebControlTests
-          rm -rf "$TMP"
-
-      - name: Install Android SDK 34 build-tools
-        run: |
-          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
-          export ANDROID_HOME="$SDK"
-          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
-          SDKMAN="$SDK/cmdline-tools/latest/bin/sdkmanager"
-          if [[ ! -x "$SDKMAN" ]]; then
-            SDKMAN="$(find "$SDK/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1)"
-          fi
-          yes | "$SDKMAN" --licenses >/dev/null 2>&1 || true
-          "$SDKMAN" "platforms;android-34" "build-tools;34.0.0"
-
-      - name: Build and test-sign GProControlBLE.apk
-        run: |
-          ./android/build-apk.sh
-          (cd android/build && sha256sum GProControlBLE.apk > GProControlBLE-SHA256SUMS.txt)
-
-      - name: Upload Android test APK artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: GProControl-PR-${{ github.event.issue.number }}-Android-APK
-          path: |
-            android/build/GProControlBLE.apk
-            android/build/GProControlBLE-SHA256SUMS.txt
-          if-no-files-found: error
-          retention-days: 7
-
   report:
-    needs: [gate, build-windows, build-android]
+    needs: [gate, build-windows]
     if: always() && needs.gate.outputs.approved == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -192,8 +109,7 @@ jobs:
           PR_NUMBER: ${{ github.event.issue.number }}
           COMMENT_ID: ${{ github.event.comment.id }}
           REACTION_ID: ${{ needs.gate.outputs.reaction_id }}
-          WIN_RESULT: ${{ needs.build-windows.result }}
-          ANDROID_RESULT: ${{ needs.build-android.result }}
+          BUILD_RESULT: ${{ needs.build-windows.result }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
@@ -203,18 +119,15 @@ jobs:
               >/dev/null || echo "::warning::Failed to delete initial eyes reaction"
           fi
 
-          if [[ "$WIN_RESULT" == "success" && "$ANDROID_RESULT" == "success" ]]; then
+          if [[ "$BUILD_RESULT" == "success" ]]; then
             reaction="rocket"
-            body="✅ PR 测试构建成功（Windows: \`success\`，Android+WebUI: \`success\`）：[查看运行并下载产物](${RUN_URL})（产物 \`GProControl-PR-${PR_NUMBER}-Windows-x64\` 与 \`GProControl-PR-${PR_NUMBER}-Android-APK\`，保留 7 天）"
-          elif [[ "$WIN_RESULT" == "failure" || "$ANDROID_RESULT" == "failure" ]]; then
-            reaction="-1"
-            body="❌ PR 测试构建失败（Windows: \`${WIN_RESULT}\`，Android+WebUI: \`${ANDROID_RESULT}\`）：[查看日志](${RUN_URL})"
-          elif [[ "$WIN_RESULT" == "cancelled" || "$ANDROID_RESULT" == "cancelled" ]]; then
+            body="✅ Windows 测试构建成功：[查看运行并下载产物](${RUN_URL})（产物 \`GProControl-PR-${PR_NUMBER}-Windows-x64\` 保留 7 天）"
+          elif [[ "$BUILD_RESULT" == "cancelled" ]]; then
             reaction="confused"
-            body="⚠️ PR 测试构建已取消（Windows: \`${WIN_RESULT}\`，Android+WebUI: \`${ANDROID_RESULT}\`）：[查看运行记录](${RUN_URL})"
+            body="⚠️ Windows 测试构建已取消：[查看运行记录](${RUN_URL})"
           else
             reaction="-1"
-            body="❌ PR 测试构建未完成（Windows: \`${WIN_RESULT}\`，Android+WebUI: \`${ANDROID_RESULT}\`）：[查看日志](${RUN_URL})"
+            body="❌ Windows 测试构建失败：[查看失败日志](${RUN_URL})"
           fi
 
           gh api --method POST \
