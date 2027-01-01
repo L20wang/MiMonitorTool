@@ -1,4 +1,5 @@
 #include "../BleProtocolCore.h"
+#include "../DolbyEdid.h"
 #include "../MonitorTypes.h"
 #include "../PanelPlacement.h"
 #include "../PresetEngine.h"
@@ -27,6 +28,66 @@ static int g_passed = 0;
     } \
     ++g_passed; \
 } while (0)
+
+static int TestDolbyEdid()
+{
+    using Dolby::Inspect;
+    using Dolby::State;
+    Dolby::Bytes edid(384);
+    auto checksum = [](Dolby::Bytes& data, size_t offset) {
+        uint8_t sum = 0;
+        for (size_t i = 0; i < 127; ++i) sum += data[offset + i];
+        data[offset + 127] = static_cast<uint8_t>(0 - sum);
+    };
+    std::fill_n(edid.begin() + 1, 6, 0xff);
+    edid[126] = 1;
+    checksum(edid, 0);
+    // HDMI Forum extension count, an unrelated data block, then Dolby V2.
+    uint8_t cta[]{ 2, 3, 22, 0, 0xe2, 0x78, 2, 0x42, 0x10, 0x61,
+                   0xeb, 1, 0x46, 0xd0, 0, 0x4d, 0x0a, 0x9e, 0x58, 0x98, 0xaa, 0x5c };
+    std::copy_n(cta, sizeof(cta), edid.begin() + 128);
+    checksum(edid, 128);
+    edid[256] = 2;
+    edid[257] = 3;
+    edid[258] = 4;
+    checksum(edid, 256);
+
+    auto result = Inspect(edid);
+    CHECK(result.state == State::Available);
+    CHECK(result.block == 1 && result.replacement.size() == 128);
+    auto patched = edid;
+    patched[128 + 17] = 0x9f;
+    checksum(patched, 128);
+    CHECK(std::equal(result.replacement.begin(), result.replacement.end(), patched.begin() + 128));
+    CHECK(Inspect(patched).state == State::Native);
+    CHECK(Inspect(patched).replacement.empty());
+
+    auto invalid = edid;
+    invalid.resize(256);
+    CHECK(Inspect(invalid).state == State::Unsupported);
+    invalid = edid;
+    ++invalid[383];
+    CHECK(Inspect(invalid).state == State::Unsupported);
+    invalid = edid;
+    std::copy_n(edid.begin() + 128, 128, invalid.begin() + 256);
+    CHECK(Inspect(invalid).state == State::Unsupported);
+    for (auto change : { std::pair<int, int>{2, 21}, {2, 128}, {10, 0xea},
+                         {12, 0x45}, {15, 0x2d}, {17, 0x9c}, {17, 0x9d} })
+    {
+        invalid = edid;
+        invalid[128 + change.first] = static_cast<uint8_t>(change.second);
+        checksum(invalid, 128);
+        CHECK(Inspect(invalid).state == State::Unsupported);
+    }
+    edid[126] = 2;
+    checksum(edid, 0);
+    std::swap_ranges(edid.begin() + 128, edid.begin() + 256, edid.begin() + 256);
+    edid[256 + 5] = 0x0f;
+    checksum(edid, 256);
+    CHECK(Inspect(edid).block == 2);
+    CHECK(Inspect({}).state == State::Unsupported);
+    return 0;
+}
 
 static int TestMonitorMappings()
 {
@@ -1103,6 +1164,7 @@ static int TestPresetFailedDecode()
 
 int main()
 {
+    if (TestDolbyEdid() != 0) return 1;
     if (TestMonitorMappings() != 0) return 1;
     if (TestPresetEngine() != 0) return 1;
     if (TestBleProtocol() != 0) return 1;

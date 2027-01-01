@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "App.h"
 #include "Crash.h"
+#include "DolbyVision.h"
 #include "Log.h"
 #include "TrayIcon.h"
 #include <string_view>
@@ -26,6 +27,12 @@ int APIENTRY wWinMain(HINSTANCE, HINSTANCE, LPWSTR arguments, int)
 {
     Crash::Install();
     std::wstring_view command(arguments);
+    constexpr std::wstring_view enable = L"--lldv-enable ";
+    constexpr std::wstring_view restore = L"--lldv-restore ";
+    if (command.substr(0, enable.size()) == enable)
+        return Dolby::Change(std::wstring(command.substr(enable.size())), true);
+    if (command.substr(0, restore.size()) == restore)
+        return Dolby::Change(std::wstring(command.substr(restore.size())), false);
     if (command.substr(0, 5) != L"--ui ") return RunTray();
 
     HWND tray = FindWindowW(kTrayWindowClass, nullptr);

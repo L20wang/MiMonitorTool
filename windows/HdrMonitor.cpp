@@ -45,6 +45,7 @@ namespace
         std::wstring friendlyName;
         int refreshHz{ 0 };
         bool isInternal{ false };
+        bool hdmi{ false };
     };
 
     struct DisplayConfigMetaMaps
@@ -93,6 +94,7 @@ namespace
             {
                 meta.friendlyName = TrimWide(tgt.monitorFriendlyDeviceName);
                 meta.isInternal = IsInternalOutputTech(tgt.outputTechnology);
+                meta.hdmi = tgt.outputTechnology == DISPLAYCONFIG_OUTPUT_TECHNOLOGY_HDMI;
                 if (tgt.monitorDevicePath[0] != L'\0')
                     devicePathLower = ToLowerWide(tgt.monitorDevicePath);
             }
@@ -147,6 +149,7 @@ std::vector<HdrMonitor::DisplayInfo> HdrMonitor::EnumerateDisplays()
             {
                 info.friendlyName = it->second.friendlyName;
                 info.refreshHz = it->second.refreshHz;
+                info.hdmi = it->second.hdmi;
                 isInternal = it->second.isInternal;
             }
             else if (auto it2 = metaMaps.byGdiName.find(info.deviceName); it2 != metaMaps.byGdiName.end())

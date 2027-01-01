@@ -15,6 +15,7 @@
 
 #include "Adb.h"
 #include "Config.h"
+#include "DolbyVision.h"
 #include "Log.h"
 #include "NetworkScan.h"
 #include "Startup.h"
@@ -1425,6 +1426,7 @@ StackPanel SettingsWindow::BuildSystemTab()
         if (idx <= 0) Config::SetHdrTargetDisplayId(L"");
         else if (idx - 1 < static_cast<int>(m_displays.size()))
             Config::SetHdrTargetDisplayId(m_displays[idx - 1].deviceId);
+        RefreshDolby();
         if (OnReloadSettings) OnReloadSettings();
     });
     linkBody.Children().Append(m_hdrDisplayCombo);
@@ -1470,6 +1472,36 @@ StackPanel SettingsWindow::BuildSystemTab()
         Config::SetSyncSystemBrightness(m_syncSystemBrightnessSwitch.IsOn());
         if (OnReloadSettings) OnReloadSettings();
     });
+
+    StackPanel dvBody{ nullptr };
+    tab.Children().Append(makeCard(L"Dolby Vision HDR（实验性）", dvBody));
+    m_dolbyStatus = TextBlock();
+    m_dolbyStatus.TextWrapping(TextWrapping::Wrap);
+    dvBody.Children().Append(m_dolbyStatus);
+    StackPanel actions;
+    actions.Orientation(Orientation::Horizontal);
+    actions.Spacing(8);
+    m_dolbyChange = Button();
+    m_dolbyChange.Content(box_value(L"启用 LLDV-HDMI 声明"));
+    m_dolbyChange.Click([this](auto const&, auto const&) { ChangeDolby(); });
+    actions.Children().Append(m_dolbyChange);
+    Button refresh;
+    refresh.Content(box_value(L"刷新信号"));
+    refresh.Click([this](auto const&, auto const&) { RefreshDisplaysList(); });
+    actions.Children().Append(refresh);
+    Button hdr;
+    hdr.Content(box_value(L"Windows HDR 设置"));
+    hdr.Click([this](auto const&, auto const&) {
+        ShellExecuteW(m_hwnd, L"open", L"ms-settings:display-advancedcolor", nullptr, nullptr, SW_SHOWNORMAL);
+    });
+    actions.Children().Append(hdr);
+    dvBody.Children().Append(actions);
+    TextBlock dvHint;
+    dvHint.FontSize(12);
+    dvHint.Foreground(secondaryBrush);
+    dvHint.TextWrapping(TextWrapping::Wrap);
+    dvHint.Text(L"仅修改 Windows 读取的 HDMI 能力声明。实际输出取决于显卡、驱动和片源，请在播放时刷新并核对显示器信号提示。");
+    dvBody.Children().Append(dvHint);
 
     // Card 2: App & System
     StackPanel sysBody{ nullptr };
@@ -3046,6 +3078,84 @@ void SettingsWindow::RefreshDisplaysList()
     }
     m_hdrDisplayCombo.SelectedIndex(sel);
     m_syncingSystem = false;
+    RefreshDolby();
+}
+
+void SettingsWindow::RefreshDolby()
+{
+    if (!m_dolbyStatus) return;
+    m_dolbyChange.IsEnabled(false);
+    m_dolbyTarget.clear();
+    auto display = HdrMonitor::ResolveTargetDisplay(m_displays, Config::HdrTargetDisplayId());
+    if (!display)
+    {
+        m_dolbyStatus.Text(L"请先选择已连接的 HDR 检测目标显示器。");
+        return;
+    }
+
+    auto state = Dolby::Query(*display);
+    m_dolbyTarget = display->deviceId;
+    m_dolbyRestore = state == Dolby::State::Managed;
+    m_dolbyChange.IsEnabled(m_dolbyRestore || state == Dolby::State::Available);
+    m_dolbyChange.Content(box_value(m_dolbyRestore ? L"撤销本程序的声明" : L"启用 LLDV-HDMI 声明"));
+    auto text = display->productCode + L" · Windows 当前信号为 " + Dolby::Signal(display->deviceId) + L"\n";
+    switch (state)
+    {
+    case Dolby::State::Available: text += L"显示器已声明标准和低延迟杜比视界，可尝试增加 LLDV-HDMI。"; break;
+    case Dolby::State::Native: text += L"显示器已经声明 LLDV-HDMI，无需覆盖。"; break;
+    case Dolby::State::Managed: text += L"本程序已保存覆盖记录，可在此撤销。"; break;
+    case Dolby::State::Conflict: text += L"已有其他 EDID 覆盖或记录不一致，为避免冲突已禁止更改。"; break;
+    default: text += L"仅支持通过 HDMI 直连、具有兼容 Dolby Vision V2 数据的 27U 2026（XMI3009）。"; break;
+    }
+    m_dolbyStatus.Text(text);
+}
+
+void SettingsWindow::ChangeDolby()
+{
+    auto target = HdrMonitor::ResolveTargetDisplay(HdrMonitor::EnumerateDisplays(), Config::HdrTargetDisplayId());
+    bool restore = m_dolbyRestore;
+    if (!target || target->deviceId != m_dolbyTarget ||
+        Dolby::Query(*target) != (restore ? Dolby::State::Managed : Dolby::State::Available))
+    {
+        RefreshDisplaysList();
+        return;
+    }
+    auto prompt = target->label + L"\n\n" + (restore
+        ? L"要撤销本程序为这台显示器写入的 EDID 覆盖吗？"
+        : L"要在 Windows 中增加 LLDV-HDMI 能力声明吗？这不保证杜比视界输出，可能导致黑屏或显示模式丢失。请先准备备用显示接口或安全模式恢复方式。")
+        + L"\n\n需要管理员权限。请稍后手动重启电脑使更改生效。";
+    if (MessageBoxW(m_hwnd, prompt.c_str(), L"Dolby Vision HDR", MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING) != IDYES)
+        return;
+
+    wchar_t exe[MAX_PATH]{};
+    auto len = GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    if (!len || len >= MAX_PATH)
+    {
+        MessageBoxW(m_hwnd, L"无法确定程序路径，未更改设置。", L"Dolby Vision HDR", MB_OK | MB_ICONWARNING);
+        return;
+    }
+    auto args = (restore ? L"--lldv-restore " : L"--lldv-enable ") + target->deviceId;
+    SHELLEXECUTEINFOW info{ sizeof(info) };
+    info.hwnd = m_hwnd;
+    info.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI;
+    info.lpVerb = L"runas";
+    info.lpFile = exe;
+    info.lpParameters = args.c_str();
+    info.nShow = SW_HIDE;
+    DWORD code = ERROR_GEN_FAILURE;
+    if (!ShellExecuteExW(&info)) code = GetLastError();
+    else if (info.hProcess)
+    {
+        winrt::handle helper{ info.hProcess };
+        if (WaitForSingleObject(helper.get(), 5000) == WAIT_OBJECT_0)
+            GetExitCodeProcess(helper.get(), &code);
+        else code = ERROR_TIMEOUT;
+    }
+    RefreshDisplaysList();
+    if (code == ERROR_CANCELLED) return;
+    auto result = code ? L"未能确认更改。请刷新检查覆盖状态。错误码 " + std::to_wstring(code) :
+        std::wstring(restore ? L"已撤销覆盖，请手动重启电脑。" : L"已写入覆盖，请手动重启电脑。播放杜比视界视频时再刷新信号。");
+    MessageBoxW(m_hwnd, result.c_str(), L"Dolby Vision HDR", MB_OK | (code ? MB_ICONWARNING : MB_ICONINFORMATION));
 }
 
 void SettingsWindow::SyncSystemSwitches()

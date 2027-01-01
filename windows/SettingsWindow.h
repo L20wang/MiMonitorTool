@@ -59,6 +59,8 @@ private:
     void ChangeMode();
     void SaveConnection(bool close = true);
     void SyncSystemSwitches();
+    void RefreshDolby();
+    void ChangeDolby();
     void PrefillTvAdbAddress();
     std::optional<std::wstring> ResolveTvAdbAddress();
     void SetTvBusy(bool busy);
@@ -234,6 +236,10 @@ private:
     winrt::Microsoft::UI::Xaml::Controls::ComboBox m_monitorModelCombo{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::TextBlock m_detectedModelText{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ComboBox m_hdrDisplayCombo{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::TextBlock m_dolbyStatus{ nullptr };
+    winrt::Microsoft::UI::Xaml::Controls::Button m_dolbyChange{ nullptr };
+    std::wstring m_dolbyTarget;
+    bool m_dolbyRestore{ false };
     winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_hdrAutoPresetSwitch{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ComboBox m_volumeKeyModeCombo{ nullptr };
     winrt::Microsoft::UI::Xaml::Controls::ToggleSwitch m_syncSystemBrightnessSwitch{ nullptr };

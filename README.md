@@ -161,6 +161,19 @@
 
 ---
 
+## Windows Dolby Vision HDR（实验性）
+
+在「设置 → 联动与系统」选择 HDR 检测目标显示器，打开「Dolby Vision HDR」。播放时点「刷新信号」可查看 Windows 当前报告的信号格式。请同时核对显示器自身的杜比视界提示、画面和声音。Windows 可能无法识别播放器的专用输出路径。
+
+建议先用原始配置测试。若 27U 2026（XMI3009）通过 HDMI 连接，且 EDID 已包含标准和低延迟杜比视界的 V2 声明，可选「启用 LLDV-HDMI 声明」。程序校验 EDID 后，仅在 Windows 为该设备覆盖一个 128 字节的 CTA 扩展块，增加一个接口标志并修正校验和。默认不写入，遇到已有第三方覆盖时拒绝操作。不会修改显示器固件、画面预设或自动重启。
+
+**覆盖可能导致黑屏或可用分辨率、刷新率减少。** 请先准备备用显示输出或确认能够进入安全模式，再确认提示并授权管理员操作。手动重启后检查「Windows HDR 设置」和实际播放效果。此功能无法授予 Windows 杜比认证，驱动可能忽略覆盖，播放器、内容和硬件也必须支持输出。尚未在 27U 上验证原生杜比视界播放。
+
+- 正常撤销时，接回原接口，选择同一显示器，点击「撤销本程序的声明」并手动重启。卸载前请先撤销。
+- 若黑屏，可用另一台显示器或安全模式恢复。用注册表编辑器在 `HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Enum\DISPLAY\XMI3009` 下找到带有 `GProControl.LLDV.OriginalV1` 的设备实例的 `Device Parameters`，先导出备份。该值保存原始 EDID。只移除 `EDID_OVERRIDE` 中与此次修改对应的数字值（从 0 开始计数，27U 实测为 `1`），再移除上述备份值并重启。不要删除原始 `EDID`、其他覆盖或整个设备键。若不能确认对应关系，请保留备份并寻求帮助。
+
+参考 [DVFW](https://github.com/balu100/dolby-vision-for-windows)、[同型号设备的 EDID 处理](https://github.com/Packeting1/MiTV-Beekeeper-Tools/blob/HEAD/modules/magisk/src/_shared/edid/gen_edid.py) 和 [微软的 EDID 块覆盖规范](https://learn.microsoft.com/windows-hardware/drivers/display/overriding-monitor-edids)。
+
 ## 开发者构建指南
 
 <details>

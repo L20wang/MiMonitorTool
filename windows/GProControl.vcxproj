@@ -124,6 +124,8 @@
     <ClInclude Include="Crash.h" />
     <ClInclude Include="Device.h" />
     <ClInclude Include="HdrMonitor.h" />
+    <ClInclude Include="DolbyEdid.h" />
+    <ClInclude Include="DolbyVision.h" />
     <ClInclude Include="Hotkeys.h" />
     <ClInclude Include="Log.h" />
     <ClInclude Include="MainWindow.h" />
@@ -169,6 +171,7 @@
     <ClCompile Include="Crash.cpp" />
     <ClCompile Include="Device.cpp" />
     <ClCompile Include="HdrMonitor.cpp" />
+    <ClCompile Include="DolbyVision.cpp" />
     <ClCompile Include="Hotkeys.cpp" />
     <ClCompile Include="NetworkScan.cpp" />
     <ClCompile Include="Startup.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>

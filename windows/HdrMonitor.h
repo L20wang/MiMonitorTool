@@ -16,6 +16,7 @@ namespace HdrMonitor
         int width{ 0 };            // Active pixel width, e.g. 3840
         int height{ 0 };           // Active pixel height, e.g. 2160
         int refreshHz{ 0 };        // Rounded vertical refresh rate in Hz, e.g. 160 / 320
+        bool hdmi{ false };
     };
 
     std::vector<DisplayInfo> EnumerateDisplays();
