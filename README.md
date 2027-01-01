@@ -159,6 +159,21 @@
 由于 macOS 版采用免费持久自签名证书（未经 Apple 付费公证），首次打开时请右键点击 `GProControl.app` 选择「打开」（或在「系统设置 → 隐私与安全性」点击「仍要打开」）。放行一次后即可正常使用，且因签名证书固定，后续升级版本不会丢失蓝牙与辅助功能权限。
 </details>
 
+<details>
+<summary><b>Q6：切换 FreeSync 或显示器待机唤醒后，画面模式突然变成「游戏模式」、锐度/色域变化，或 Windows 色彩模式跳变怎么办？</b></summary>
+
+1. **为什么画面模式和锐度/色域会变（显示器固件行为）**：
+   - 小米/红米显示器固件会**按画面模式独立记忆**锐度、色域、色温、黑色级别、对比度等参数。
+   - 部分机型固件（如 Redmi G Pro 27U 2026）在开启 FreeSync 或从待机唤醒后，会自动切到「游戏模式」，从而加载游戏模式自身记忆的出厂参数（例如默认锐度 25 与不同色域）。
+   - **处理方式**：
+     - 如果希望在游戏模式下去掉高锐化，只需在游戏模式下将锐度调为 `0` 一次，显示器固件便会记住该设置；
+     - 如果希望在开启 FreeSync 时保持「标准模式」，直接在控制面板切回「标准模式」（固件会自动恢复标准模式记忆的参数），或新建一个包含 FreeSync 与标准模式的**预设组**一键切换（软件会先等链路握手稳定后再下发画面参数）；
+     - 单独切换 FreeSync / 320Hz 后，软件会在链路稳定后自动回读并刷新界面，如实反映显示器当前的真实模式与参数，不会在后台强制覆盖你的手动或遥控器操作。
+2. **为什么切换 FreeSync / 320Hz 时 Windows HDR 或 SDR 自动色彩管理（ACM）可能变化**：
+   - 切换 FreeSync / 320Hz 会更换显示器 EDID 并触发热插拔重连，而 Windows 会按不同 EDID 分别记忆「使用 HDR」与 Win11 24H2+「自动色彩管理（WCG/ACM）」开关。
+   - Windows 端 GProControl 在通过软件切换 FreeSync / 320Hz 或应用预设时，会在链路重连稳定后自动保持切换前的系统色彩状态（`SDR` / `SDR ACM` / `HDR`），或按预设的「系统 HDR」配置同步到新 EDID。
+</details>
+
 ---
 
 ## 开发者构建指南
@@ -237,10 +252,10 @@ g++ -std=c++17 -O2 -Wall -Wextra \
 
 ## 致谢
 
-本项目底层寄存器、设备控制工具及架构设计参考并致谢以下开源项目（均采用 MIT 协议）：
-- [YiHoooong/Mimonitor_Toolbox](https://github.com/YiHoooong/Mimonitor_Toolbox)
-- [HanHan666666/redmi-g-pro-27u-monitorswitch](https://github.com/HanHan666666/redmi-g-pro-27u-monitorswitch)
+本项目底层寄存器、设备控制工具及架构设计参考并致谢以下开源项目：
+- [YiHoooong/Mimonitor_Toolbox](https://github.com/YiHoooong/Mimonitor_Toolbox)（GPL-3.0）
+- [HanHan666666/redmi-g-pro-27u-monitorswitch](https://github.com/HanHan666666/redmi-g-pro-27u-monitorswitch)（MIT）
 
 ## 开源协议
 
-本项目采用 [Apache License 2.0](LICENSE) 开源协议；第三方组件版权声明与致谢清单请参见 [NOTICE](NOTICE)。
+本项目采用 [GNU General Public License v3.0 (GPL-3.0)](LICENSE) 开源协议；第三方组件版权声明与致谢清单请参见 [NOTICE](NOTICE)。

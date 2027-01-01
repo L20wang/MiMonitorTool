@@ -39,7 +39,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <dict>
     <key>CFBundleName</key><string>GProControl</string>
     <key>CFBundleDisplayName</key><string>GProControl</string>
-    <key>CFBundleIdentifier</key><string>com.lingjiameng.gprocontrol</string>
+    <key>CFBundleIdentifier</key><string>com.gprocontrol.app</string>
     <key>CFBundleExecutable</key><string>GProControl</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>${VERSION}</string>

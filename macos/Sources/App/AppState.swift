@@ -536,12 +536,31 @@ final class AppState: ObservableObject {
         }
 
         let debouncedKeys: Set<String> = ["black_level", "contrast", "saturation", "hue", "sharpness"]
+        let schedulePostRefresh: () -> Void = { [weak self] in
+            guard let self else { return }
+            if key == "picture_mode" {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+                    self?.refresh(full: true)
+                }
+            } else if key == "freesync" || key == "mode_320" {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+                    self?.refresh(full: true)
+                }
+            }
+        }
         let dispatchSend: () -> Void = { [weak self] in
             guard let self else { return }
             if self.mode == .adb {
-                DispatchQueue.global(qos: .userInitiated).async { _ = Device.setParamAdb(key, value: value) }
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let ok = Device.setParamAdb(key, value: value)
+                    if ok {
+                        DispatchQueue.main.async { schedulePostRefresh() }
+                    }
+                }
             } else {
-                self.sendCompanion(.set(key, value))
+                self.sendCompanion(.set(key, value)) { reply in
+                    if reply?.ok == true { schedulePostRefresh() }
+                }
             }
         }
         if debouncedKeys.contains(key) {
@@ -637,6 +656,34 @@ final class AppState: ObservableObject {
         presetStore.save(to: Config.presetsFileURL())
 
         let payload = preset.composePayload(isHdr: isHdr, model: effectiveModel)
+
+        var linkPayload: [String: Int] = [:]
+        var remainingPayload: [String: Int] = [:]
+        var willChangeLink = false
+        for (k, v) in payload {
+            if k == "source" || k == "mode_320" || k == "freesync" {
+                linkPayload[k] = v
+                let differs = !monitor.fullStateLoaded
+                    || (k == "source" && v != monitor.source)
+                    || (k == "mode_320" && v != monitor.mode320)
+                    || (k == "freesync" && v != monitor.freesync)
+                if differs { willChangeLink = true }
+            } else {
+                remainingPayload[k] = v
+            }
+        }
+
+        if willChangeLink && !remainingPayload.isEmpty && mode != .adb,
+           let linkJson = PresetStore.encodePayloadJson(linkPayload) {
+            hud.show(title: "预设组 · \(preset.name)", subtitle: "正在切换刷新率/同步模式，随后应用画面参数…")
+            sendCompanion(.preset(linkJson)) { [weak self] _ in
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) { [weak self] in
+                    self?.applyPresetPayload(remainingPayload, presetName: preset.name, isHdr: isHdr, showHud: true)
+                }
+            }
+            return
+        }
+
         applyPresetPayload(payload, presetName: preset.name, isHdr: isHdr, showHud: true)
     }
 
