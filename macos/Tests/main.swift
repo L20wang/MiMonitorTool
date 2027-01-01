@@ -42,6 +42,20 @@ check(MonitorMappings.parseOsMajorVersion("OS12.1.0") == 12, "parseOsMajorVersio
 check(MonitorMappings.parseOsMajorVersion("14") == 0, "parseOsMajorVersion non-OS")
 check(MonitorMappings.parseOsMajorVersion("") == 0, "parseOsMajorVersion empty")
 
+do {
+    var state = MonitorState()
+    state.pictureScenario = 0
+    state.pictureMode = 17
+    check(state.effectiveHdr, "custom HDR movie")
+    state.pictureMode = 14
+    check(!state.effectiveHdr, "custom SDR standard")
+    state.pictureScenario = 17
+    check(state.effectiveHdr, "explicit HDR scene")
+    state.pictureScenario = 14
+    state.pictureMode = 17
+    check(!state.effectiveHdr, "explicit SDR scene")
+}
+
 // 2. Endpoint normalization
 check(Config.normalizeLan("192.168.1.100") == "192.168.1.100:27892", "normalizeLan default port")
 check(Config.normalizeLan("192.168.1.100:27892") == "192.168.1.100:27892", "normalizeLan explicit port")
