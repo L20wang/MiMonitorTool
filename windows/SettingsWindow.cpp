@@ -32,6 +32,32 @@ using namespace winrt::Microsoft::UI::Xaml::Media;
 
 namespace
 {
+    void HideTextBoxDeleteButton(DependencyObject const& node)
+    {
+        if (!node) return;
+        int count = VisualTreeHelper::GetChildrenCount(node);
+        for (int i = 0; i < count; ++i)
+        {
+            auto child = VisualTreeHelper::GetChild(node, i);
+            if (auto fe = child.try_as<FrameworkElement>(); fe && fe.Name() == L"DeleteButton")
+            {
+                fe.Width(0);
+                fe.MinWidth(0);
+                fe.MaxWidth(0);
+                fe.Margin(ThicknessHelper::FromLengths(0, 0, 0, 0));
+                fe.Opacity(0);
+                fe.IsHitTestVisible(false);
+                if (auto ctrl = child.try_as<Control>())
+                {
+                    ctrl.Padding(ThicknessHelper::FromLengths(0, 0, 0, 0));
+                    ctrl.IsTabStop(false);
+                }
+                return;
+            }
+            HideTextBoxDeleteButton(child);
+        }
+    }
+
     constexpr uint32_t kModChoices[] = {
         0,
         GPro::kModControl | GPro::kModAlt,
@@ -1204,7 +1230,7 @@ StackPanel SettingsWindow::BuildPresetsTab()
         row.ColumnSpacing(8);
         AddCol(row, GridUnitType::Pixel, 56);
         AddCol(row, GridUnitType::Star, 1);
-        AddCol(row, GridUnitType::Pixel, 64);
+        AddCol(row, GridUnitType::Pixel, 52);
 
         TextBlock lbl;
         lbl.Text(title);
@@ -1223,10 +1249,24 @@ StackPanel SettingsWindow::BuildPresetsTab()
         box.Text(L"1024");
         box.FontSize(12);
         box.MaxLength(4);
-        box.TextAlignment(TextAlignment::Right);
-        box.Padding(ThicknessHelper::FromLengths(6, 4, 6, 4));
+        box.MinWidth(0);
+        box.TextAlignment(TextAlignment::Center);
+        box.Padding(ThicknessHelper::FromLengths(4, 4, 4, 4));
         box.MinHeight(28);
         box.VerticalAlignment(VerticalAlignment::Center);
+        box.Loaded([](IInspectable const& sender, RoutedEventArgs const&) {
+            HideTextBoxDeleteButton(sender.try_as<DependencyObject>());
+        });
+        box.BeforeTextChanging([](TextBox const&, TextBoxBeforeTextChangingEventArgs const& e) {
+            for (wchar_t ch : e.NewText())
+            {
+                if (ch < L'0' || ch > L'9')
+                {
+                    e.Cancel(true);
+                    return;
+                }
+            }
+        });
         Grid::SetColumn(box, 2);
         row.Children().Append(box);
 
