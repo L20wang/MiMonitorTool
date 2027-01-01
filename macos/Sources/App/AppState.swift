@@ -66,6 +66,7 @@ final class AppState: ObservableObject {
     private let lanClient = LanClient()
     private let bleClient = BleClient()
     private let presetStore = PresetStore()
+    private let hotkeyManager = PresetHotkeyManager()
     private let volumeInterceptor = VolumeKeyInterceptor()
     private var volumeAccelerator = VolumeStepAccelerator()
     private let hud = VolumeHUD()
@@ -103,6 +104,18 @@ final class AppState: ObservableObject {
         }
         presets = presetStore.presets
         activePresetId = presetStore.activePresetId
+
+        hotkeyManager.onTrigger = { [weak self] presetId in
+            Task { @MainActor in
+                guard let self else { return }
+                guard self.online else {
+                    self.hud.show(title: "无法切换预设", subtitle: "显示器未连接")
+                    return
+                }
+                self.applyPreset(id: presetId)
+            }
+        }
+        hotkeyManager.sync(presets: presets)
 
         lanClient.onStatus = { [weak self] status in
             Task { @MainActor in self?.handleTransportStatus(status, isLan: true) }
@@ -812,6 +825,7 @@ final class AppState: ObservableObject {
         presets = presetStore.presets
         presetsAreUnsavedDefaults = false
         presetStore.save(to: Config.presetsFileURL())
+        hotkeyManager.sync(presets: presets)
     }
 
     func updatePresetOptions(id: String, options: PresetOptions) {
@@ -840,6 +854,7 @@ final class AppState: ObservableObject {
             activePresetId = presetStore.activePresetId
             presetsAreUnsavedDefaults = false
             presetStore.save(to: Config.presetsFileURL())
+            hotkeyManager.sync(presets: presets)
         }
         return result
     }
@@ -851,6 +866,7 @@ final class AppState: ObservableObject {
             activePresetId = presetStore.activePresetId
             presetsAreUnsavedDefaults = false
             presetStore.save(to: Config.presetsFileURL())
+            hotkeyManager.sync(presets: presets)
         }
         return result
     }
@@ -861,6 +877,7 @@ final class AppState: ObservableObject {
         activePresetId = presetStore.activePresetId
         presetsAreUnsavedDefaults = false
         presetStore.save(to: Config.presetsFileURL())
+        hotkeyManager.sync(presets: presets)
     }
 
     // MARK: - TV Zone (ADB Maintenance: 4K UI & Third-Party APK)

@@ -567,6 +567,47 @@ struct SettingsView: View {
                 }
             }
 
+            // Global Hotkey (Carbon RegisterEventHotKey, no Accessibility permission required)
+            HStack(spacing: 12) {
+                GProPickerColumn(
+                    title: "全局快捷键修饰键",
+                    selection: Binding(
+                        get: { Int(preset.hotkey?.modifiers ?? 0) },
+                        set: { newMod in
+                            var copy = preset
+                            let mod = UInt32(max(0, newMod))
+                            if mod == 0 {
+                                copy.hotkey = nil
+                            } else {
+                                let existingVk = copy.hotkey?.vk ?? 0
+                                copy.hotkey = HotkeyBinding(modifiers: mod, vk: existingVk)
+                            }
+                            state.updatePreset(copy)
+                        }
+                    ),
+                    options: PresetHotkeyHelper.modifierOptions
+                )
+                GProPickerColumn(
+                    title: "快捷键按键",
+                    selection: Binding(
+                        get: { Int(preset.hotkey?.vk ?? 0) },
+                        set: { newVk in
+                            var copy = preset
+                            let vk = UInt32(max(0, newVk))
+                            if vk == 0 {
+                                copy.hotkey = nil
+                            } else {
+                                let existingMod = copy.hotkey?.modifiers ?? 0
+                                let effectiveMod = existingMod != 0 ? existingMod : (PresetHotkeyHelper.modControl | PresetHotkeyHelper.modAlt)
+                                copy.hotkey = HotkeyBinding(modifiers: effectiveMod, vk: vk)
+                            }
+                            state.updatePreset(copy)
+                        }
+                    ),
+                    options: PresetHotkeyHelper.keyOptions
+                )
+            }
+
             // 6 Group Checkboxes
             VStack(alignment: .leading, spacing: 6) {
                 Text("切换该预设时包含的参数大项：")
@@ -1472,6 +1513,18 @@ private struct PresetListRow: View {
                     .font(.system(size: 13, weight: selected ? .semibold : .regular))
                     .foregroundStyle(selected ? Color.white : .primary)
                     .lineLimit(1)
+                let hkText = PresetHotkeyHelper.formatDisplay(preset.hotkey)
+                if !hkText.isEmpty {
+                    Text(hkText)
+                        .font(.system(size: 11, weight: .medium).monospaced())
+                        .foregroundStyle(selected ? Color.white.opacity(0.85) : .secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1.5)
+                        .background(
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .fill(selected ? Color.white.opacity(0.18) : Color.primary.opacity(0.06))
+                        )
+                }
                 Spacer(minLength: 4)
                 if isActive {
                     Text("当前")

@@ -237,9 +237,117 @@ struct GProSwitchRowTile: View {
     }
 }
 
-/// Pure SwiftUI Apple-style full-width equal-segment control.
-/// Deterministic edge-to-edge layout across all macOS versions & MenuBarExtra popovers,
-/// adapting automatically to Light and Dark appearance.
+/// Container NSView that suppresses horizontal intrinsicContentSize so SwiftUI stretches
+/// the pinned NSSegmentedControl 100% edge-to-edge.
+final class FullWidthSegmentedContainer: NSView {
+    let control: NSSegmentedControl
+
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: NSView.noIntrinsicMetric, height: 24)
+    }
+
+    init(control: NSSegmentedControl) {
+        self.control = control
+        super.init(frame: .zero)
+        control.translatesAutoresizingMaskIntoConstraints = false
+        control.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        control.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        addSubview(control)
+        NSLayoutConstraint.activate([
+            control.leadingAnchor.constraint(equalTo: leadingAnchor),
+            control.trailingAnchor.constraint(equalTo: trailingAnchor),
+            control.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+}
+
+/// Native AppKit NSSegmentedControl wrapped for SwiftUI with .fillEqually inside a full-width
+/// Auto Layout container so every segmented control stretches 100% edge-to-edge.
+struct GProNativeSegmented<SelectionValue: Hashable>: NSViewRepresentable {
+    @Binding var selection: SelectionValue
+    let options: [(SelectionValue, String)]
+    var disabled: Bool = false
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(self)
+    }
+
+    func makeNSView(context: Context) -> FullWidthSegmentedContainer {
+        let ctrl = NSSegmentedControl(
+            labels: options.map(\.1),
+            trackingMode: .selectOne,
+            target: context.coordinator,
+            action: #selector(Coordinator.selectionChanged(_:))
+        )
+        ctrl.segmentDistribution = .fillEqually
+        ctrl.controlSize = .regular
+        ctrl.font = .systemFont(ofSize: 13)
+        for i in 0..<ctrl.segmentCount {
+            ctrl.setWidth(0, forSegment: i)
+        }
+        syncSelection(ctrl)
+        return FullWidthSegmentedContainer(control: ctrl)
+    }
+
+    func updateNSView(_ container: FullWidthSegmentedContainer, context: Context) {
+        context.coordinator.parent = self
+        let ctrl = container.control
+        ctrl.isEnabled = !disabled
+        let newLabels = options.map(\.1)
+        var needsRebuild = ctrl.segmentCount != newLabels.count
+        if !needsRebuild {
+            for (i, label) in newLabels.enumerated() {
+                if ctrl.label(forSegment: i) != label {
+                    needsRebuild = true
+                    break
+                }
+            }
+        }
+        if needsRebuild {
+            ctrl.segmentCount = newLabels.count
+            for (i, label) in newLabels.enumerated() {
+                ctrl.setLabel(label, forSegment: i)
+                ctrl.setWidth(0, forSegment: i)
+            }
+            ctrl.segmentDistribution = .fillEqually
+        }
+        syncSelection(ctrl)
+    }
+
+    private func syncSelection(_ ctrl: NSSegmentedControl) {
+        if let idx = options.firstIndex(where: { $0.0 == selection }) {
+            if ctrl.selectedSegment != idx {
+                ctrl.selectedSegment = idx
+            }
+        } else if ctrl.selectedSegment != -1 {
+            ctrl.selectedSegment = -1
+        }
+    }
+
+    final class Coordinator: NSObject {
+        var parent: GProNativeSegmented
+
+        init(_ parent: GProNativeSegmented) {
+            self.parent = parent
+        }
+
+        @objc func selectionChanged(_ sender: NSSegmentedControl) {
+            let idx = sender.selectedSegment
+            guard idx >= 0 && idx < parent.options.count else { return }
+            let newValue = parent.options[idx].0
+            if parent.selection != newValue {
+                parent.selection = newValue
+            }
+        }
+    }
+}
+
+/// Native macOS full-width equal-segment control for mutually exclusive inline options.
 struct GProSegmentedControl: View {
     @Binding var selection: Int
     let options: [(Int, String)]
@@ -252,63 +360,10 @@ struct GProSegmentedControl: View {
     }
 
     var body: some View {
-        HStack(spacing: 2) {
-            ForEach(options, id: \.0) { val, title in
-                GProSegmentItem(title: title, selected: selection == val, disabled: disabled) {
-                    withAnimation(.easeInOut(duration: 0.14)) {
-                        selection = val
-                    }
-                }
-            }
-        }
-        .padding(2)
-        .frame(maxWidth: .infinity)
-        .background(
-            RoundedRectangle(cornerRadius: 7.5, style: .continuous)
-                .fill(Color.primary.opacity(0.08))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 7.5, style: .continuous)
-                .strokeBorder(GProTheme.hairlineBorder.opacity(0.45), lineWidth: 0.5)
-        )
-        .opacity(disabled ? 0.5 : 1.0)
-    }
-}
-
-private struct GProSegmentItem: View {
-    let title: String
-    let selected: Bool
-    let disabled: Bool
-    let action: () -> Void
-    @State private var isHovered = false
-
-    var body: some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: 13, weight: selected ? .semibold : .regular))
-                .foregroundStyle(selected ? Color.primary : Color.secondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.85)
-                .frame(maxWidth: .infinity)
-                .frame(height: 24)
-                .background(
-                    RoundedRectangle(cornerRadius: 5.5, style: .continuous)
-                        .fill(
-                            selected
-                                ? Color(nsColor: .controlBackgroundColor)
-                                : (isHovered && !disabled ? Color.primary.opacity(0.05) : Color.clear)
-                        )
-                        .shadow(color: selected ? Color.black.opacity(0.14) : Color.clear, radius: 1.2, y: 0.5)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 5.5, style: .continuous)
-                        .strokeBorder(selected ? GProTheme.hairlineBorder.opacity(0.55) : Color.clear, lineWidth: 0.5)
-                )
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(disabled)
-        .onHover { isHovered = $0 }
+        GProNativeSegmented(selection: $selection, options: options, disabled: disabled)
+            .frame(maxWidth: .infinity)
+            .frame(height: 24)
+            .opacity(disabled ? 0.5 : 1.0)
     }
 }
 
