@@ -399,7 +399,6 @@ jobs:
           MACOS_DMG="GProControl-${VERSION}-macOS-universal.dmg"
           MACOS_ZIP="GProControl-${VERSION}-macOS-universal.zip"
           APK_FILE="GProControlBLE-${VERSION}.apk"
-          SHA_BLOCK="$(cat dist/SHA256SUMS.txt)"
 
           ASSETS=("dist/${SETUP_EXE}" "dist/${PORTABLE_ZIP}")
           MACOS_ROWS=""
@@ -449,7 +448,6 @@ jobs:
             fi
             cat <<EOF
           | \`${APK_FILE}\` | Redmi 显示器（Android 侧） | 独立显示器端伴侣 APK（仅手动 U 盘/命令行安装时需要，横屏双栏 TV 排版 + 遥控器高对比度焦点） |
-          | \`SHA256SUMS.txt\` | 通用 | 所有发布文件的 SHA-256 校验值 |
 
           ### 首次快速安装（推荐）
 
@@ -465,13 +463,9 @@ jobs:
           - **画质预设 + 系统 HDR 联动**：支持 SDR/HDR 双槽位隔离、Windows 定向单屏 HDR 切换、macOS 外接屏 EDR 自动跟随，全端预设应用支持差量跳过未改动参数。
           - **独立可拖动遥控器弹窗**：Windows 与 macOS 均提供置顶可拖动虚拟遥控器，避免遮挡画面。
 
-          ### 说明与校验
+          ### 说明
 
           ${BADGE_NOTE}
-
-          \`\`\`text
-          ${SHA_BLOCK}
-          \`\`\`
           EOF
           } > release-notes.md
 
